@@ -113,7 +113,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          brew install automake libtool bison flex
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install bison flex
           BISON_PREFIX="$(brew --prefix bison)"
           FLEX_PREFIX="$(brew --prefix flex)"
           export PATH="${BISON_PREFIX}/bin:${FLEX_PREFIX}/bin:${PATH}"

@@ -506,6 +506,11 @@ def safe_extract_tar(tar_path: Path, dest_dir: Path) -> List[Path]:
                 shutil.copyfileobj(src, dst)
             if os.name != "nt" and member.mode:
                 os.chmod(target, member.mode & 0o777)
+            if member.mtime:
+                try:
+                    os.utime(target, (member.mtime, member.mtime))
+                except OSError:
+                    pass
             extracted.append(target)
     return extracted
 
@@ -996,12 +1001,30 @@ def build_ngspice_unix_from_source(
         build_dir.mkdir()
         stage_dir.mkdir()
 
+        # Ensure pre-generated autotools files are newer than configure.ac/Makefile.am so
+        # make never attempts to invoke version-pinned aclocal-1.16/automake-1.16 on macOS/Linux.
+        base_ts = max(
+            (p.stat().st_mtime for p in (src_dir / "configure.ac", src_dir / "Makefile.am") if p.is_file()),
+            default=0.0,
+        )
+        if base_ts > 0:
+            for offset, rels in (
+                (1.0, [src_dir / "aclocal.m4"]),
+                (2.0, [src_dir / "src" / "include" / "ngspice" / "config.h.in"]),
+                (3.0, [src_dir / "configure"]),
+                (4.0, list(src_dir.rglob("Makefile.in"))),
+            ):
+                for p in rels:
+                    if p.is_file():
+                        os.utime(p, (base_ts + offset, base_ts + offset))
+
         cmd_cfg = [str(src_dir / "configure"), f"--prefix={dest_prefix}", *configure_flags]
         log_info(f"  [build] configuring ngspice: {' '.join(configure_flags)}", quiet)
         subprocess.run(cmd_cfg, cwd=build_dir, check=True)
         jobs = str(os.cpu_count() or 2)
-        subprocess.run(["make", f"-j{jobs}"], cwd=build_dir, check=True)
-        subprocess.run(["make", f"DESTDIR={stage_dir}", "install"], cwd=build_dir, check=True)
+        make_no_autotools = ["ACLOCAL=:", "AUTOCONF=:", "AUTOMAKE=:", "AUTOHEADER=:"]
+        subprocess.run(["make", f"-j{jobs}", *make_no_autotools], cwd=build_dir, check=True)
+        subprocess.run(["make", f"DESTDIR={stage_dir}", *make_no_autotools, "install"], cwd=build_dir, check=True)
 
         staged_prefix = stage_dir / str(dest_prefix).lstrip("/")
         return copy_ngspice_minimal_tree(staged_prefix, dest_prefix, is_windows=False, quiet=quiet)
