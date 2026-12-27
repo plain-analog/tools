@@ -1,0 +1,84 @@
+# PlainAnalog Tools — Third-Party Licenses & Attribution
+
+`plain-analog/tools` itself (manifests, JSON schemas, `bootstrap.py`, shell
+wrappers, documentation, tests, and CI workflows) is licensed under the MIT
+License (see `LICENSE`).
+
+This repository aggregates, verifies, or bundles independent upstream tools and
+open execution engines. Each upstream component remains governed by its own
+license and copyright holders. PlainAnalog invokes these tools across CLI,
+file-format, or standalone Python module boundaries without relicensing them.
+
+---
+
+## 1. TOA (True-OpenAccess)
+- Upstream: https://github.com/true-openaccess/toa
+- Pinned Release: `v0.3.1`
+- License: MIT License (`Copyright (c) 2026 many-question`)
+- Notes: Upstream release archives include `LICENSE` and
+  `THIRD-PARTY-LICENSES.txt` covering Rust crate dependencies. Documentation
+  and specification assets may include CC-BY-4.0 / CC0-1.0 notices per the
+  upstream `LICENSES/` directory.
+
+## 2. RNL (Rich Netlist) & RNL Viewer
+- Upstream: https://github.com/rich-netlist/rnl
+- Pinned Releases: `core-v0.7.0` (CLI), `viewer-v0.7.1` (optional desktop viewer)
+- License: MIT License (`Copyright (c) 2026 Rich Netlist Contributors`)
+- Notes: Upstream release archives include `LICENSE`, `NOTICE.txt`, and
+  `LICENSES/` (CC0-1.0, OFL-1.1, CC-BY-4.0 for documentation/font assets).
+
+## 3. Laylark & Laylark Viewer
+- Upstream: https://layout-lark.github.io/laylark (https://github.com/layout-lark/laylark)
+- Pinned Releases: `core-v0.2.0` (CLI), `viewer-v0.2.0` (optional desktop viewer)
+- License: MIT License (`Copyright (c) 2026 Laylark Contributors`; dual-licensed MIT/Apache-2.0 crates noted in upstream `NOTICE.txt`)
+- Notes: Upstream release archives include `LICENSE-MIT`, `LICENSE-APACHE`, and `NOTICE.txt`.
+
+## 4. Seancer (Remote EDA Scheduler Client)
+- Upstream: https://many-question.github.io/seancer/ (https://github.com/many-question/seancer)
+- Pinned Release: `client/v0.2.0` (CLI + official client skill archive)
+- License: MIT License (`Copyright (c) 2026 Seancer Contributors`)
+- Notes: Upstream release archives include `LICENSE`. Remote server usage is optional for local open-only workflows.
+
+## 5. ngspice (Minimal Core Circuit Simulator)
+- Upstream: https://ngspice.sourceforge.io/ (mirror: https://github.com/ngspice/ngspice)
+- Pinned Release: `47`
+- License: Modified BSD-3-Clause (Berkeley SPICE3f5 / ngspice), with XSPICE
+  code models in the public domain and CIDER under the Berkeley BSD license.
+- Minimal Core Runtime Attribution:
+  - PlainAnalog bundles only the headless console runtime (`ngspice` /
+    `ngspice_con.exe`), `spinit` scripts, XSPICE code models (`*.cm`), and
+    OSDI compact model plugins (`*.osdi`), stripping GUI executables, manuals,
+    and example trees.
+  - On Windows (`windows-x86_64`), the official upstream console binary links
+    against bundled runtime DLLs distributed in `ngspice-47_64.7z`:
+    - `libomp140.x86_64.dll` (Microsoft Visual C++ / LLVM OpenMP runtime)
+    - `sndfile.dll` (libsndfile, LGPL-2.1-or-later — dynamically linked)
+    - `samplerate.dll` (libsamplerate, BSD-2-Clause — dynamically linked)
+  - Bundled OSDI compact models (BSIM, PSP, HICUM, VBIC, EKV, ASM-HEMT, etc.)
+    retain their respective upstream open-source licenses as distributed by
+    ngspice.
+  - Full upstream source code is available from:
+    https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/ngspice-47.tar.gz
+
+## 6. KLayout Runtime Wheels (Backing `pa-verify`)
+- Upstream: https://github.com/KLayout/klayout (https://www.klayout.de/)
+- Pinned Release: `0.30.14` (PyPI `klayout` standalone Python wheels)
+- License: GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
+- Copyright: Matthias Koefferlein and KLayout Contributors
+- Notes:
+  - PlainAnalog's read-only `pa-verify` CLI extracts unmodified official PyPI
+    `klayout==0.30.14` wheels (`klayout.db`, `klayout.rdb`, `klayout.tl`) under
+    `<prefix>/engines/pv-runtime/site-packages/` solely for headless DRC and
+    LVS physical verification without GUI/Qt installers.
+  - KLayout is distributed under GPL-3.0-or-later. Corresponding upstream
+    source code for version `0.30.14` is available at:
+    https://github.com/KLayout/klayout/releases/tag/v0.30.14
+  - PlainAnalog invokes the KLayout Python runtime strictly across an external
+    CLI/subprocess boundary; the MIT-licensed PlainAnalog scripts and schemas do
+    not link into KLayout.
+
+## 7. Open PDK Packs (`plain-analog/pdks`)
+- Upstream: https://github.com/plain-analog/pdks (Pinned Release: `v0.1.0`)
+- Synthetic teaching PDKs (`mock180` default; optional `mini`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`): Derived from `ted-team/openpdk`, MIT License (placeholder/teaching use only; not for tapeout).
+- `sky130A` (optional adapter pack): SkyWater SKY130 PDK, Apache License 2.0 (KLayout MR DRC deck: GPL-3.0-only; see `ORIGIN.md` and `LICENSE-*` inside the PDK pack).
+- `gf180mcuD` (optional adapter pack): GlobalFoundries GF180MCU PDK, Apache License 2.0 (see `ORIGIN.md` and `LICENSE-*` inside the PDK pack).

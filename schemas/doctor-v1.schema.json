@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plain-analog.github.io/schemas/doctor-v1.schema.json",
+  "title": "PlainAnalog Doctor Report v1",
+  "description": "Schema for `python bootstrap.py doctor --json` output (plain-analog-doctor/1).",
+  "type": "object",
+  "required": [
+    "schema",
+    "ok",
+    "timestamp",
+    "platform",
+    "python",
+    "prefix",
+    "tools",
+    "skills",
+    "pdks",
+    "warnings",
+    "errors"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "plain-analog-doctor/1"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "strict": {
+      "type": "boolean"
+    },
+    "timestamp": {
+      "type": "string"
+    },
+    "platform": {
+      "type": "string"
+    },
+    "python": {
+      "type": "object",
+      "required": ["version", "cp_tag", "executable"],
+      "properties": {
+        "version": { "type": "string" },
+        "cp_tag": { "type": "string" },
+        "executable": { "type": "string" }
+      }
+    },
+    "prefix": {
+      "type": "string"
+    },
+    "env_scripts": {
+      "type": "object",
+      "properties": {
+        "sh": { "type": ["string", "null"] },
+        "ps1": { "type": ["string", "null"] }
+      }
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["status", "required", "manifest_status", "source", "path", "version", "expected_version"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ok", "missing", "missing_upcoming", "optional_missing", "error"]
+          },
+          "required": { "type": "boolean" },
+          "manifest_status": { "type": "string" },
+          "source": {
+            "type": "string",
+            "enum": ["prefix", "system_path", "python_env", "none"]
+          },
+          "path": { "type": ["string", "null"] },
+          "version": { "type": ["string", "null"] },
+          "expected_version": { "type": ["string", "null"] },
+          "details": { "type": "object" }
+        }
+      }
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["status", "required", "manifest_status", "version", "path", "deployed_targets"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ok", "missing", "missing_upcoming", "optional_missing", "skipped", "invalid"]
+          },
+          "required": { "type": "boolean" },
+          "manifest_status": { "type": "string" },
+          "version": { "type": ["string", "null"] },
+          "path": { "type": ["string", "null"] },
+          "deployed_targets": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "details": { "type": "object" }
+        }
+      }
+    },
+    "pdks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["status", "default", "path", "schema", "version"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ok", "missing", "missing_upcoming", "optional_missing", "skipped", "invalid"]
+          },
+          "default": { "type": "boolean" },
+          "path": { "type": ["string", "null"] },
+          "schema": { "type": ["string", "null"] },
+          "version": { "type": ["string", "null"] },
+          "details": { "type": "object" }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "errors": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

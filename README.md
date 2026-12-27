@@ -1,0 +1,114 @@
+# PlainAnalog Tools
+
+Turnkey, version-locked distribution and one-click bootstrapper for the **PlainAnalog** open, plain-text, AI-native analog & mixed-signal (AMS) IC design workflow.
+
+This repository contains **zero tool source code and zero checked-in binaries**. Git tracks only `manifest.json` (`plain-analog-tools/1`), JSON schemas, the Python 3.9+ stdlib-only `bootstrap.py` engine, one-click shell wrappers, version-locked agent skills (`skills/plain-analog/SKILL.md` + `skills/index.json`), smoke tests, and multi-OS release workflows.
+
+---
+
+## Quick Start (One Command)
+
+Run the installer from either a cloned Lite repo (online SHA-256 download) **or** an extracted Full Offline Bundle (automatically detected — zero extra flags needed):
+
+```bash
+# Linux / macOS (auto-detects offline bundle vs. online; installs tools + engines + skills + PATH)
+./install.sh
+. "$HOME/.plain-analog/env.sh"     # activate immediately in current shell (new shells inherit PATH)
+```
+
+```powershell
+# Windows PowerShell 5.1+ (auto-detects offline bundle vs. online; configures User PATH by default)
+.\install.ps1
+. "$env:USERPROFILE\.plain-analog\env.ps1"   # activate immediately in current PowerShell window
+```
+
+Verify your installation:
+
+```bash
+python3 bootstrap.py doctor --json   # Windows: python bootstrap.py doctor --json
+```
+
+> **Opting out of PATH edits or reversing them**: Pass `--no-path` (`-NoPath` on PowerShell) to leave your shell profile / User `Path` untouched. To cleanly revert PATH edits or remove the entire prefix later, run `python3 bootstrap.py env --remove` or `python3 bootstrap.py uninstall`.
+
+Under the hood, both `install.sh` and `install.ps1` delegate directly to [`bootstrap.py`](bootstrap.py) (Python 3.9+ standard library only, zero `pip` dependencies), which AI agents and CI pipelines can invoke directly with `--json`.
+
+---
+
+## What Is Included
+
+1. **Plain-Text Core Point Tools (All Public MIT Releases Live)**
+   - **`toa`** ([`true-openaccess/toa`](https://github.com/true-openaccess/toa) `v0.3.1`) — circuit object model (`ifc`, `ckt`, `tbn`, `tpl`, `lay`, `evd`, `adp`, `lib`, `doc`), sealing, netlist assembly, and evidence ledger.
+   - **`rnl`** ([`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) `core-v0.7.0`, optional `viewer-v0.7.1`) — plain-text schematic records embedded inside SPICE/Spectre netlists.
+   - **`laylark`** ([`layout-lark/laylark`](https://layout-lark.github.io/laylark) `core-v0.2.0`, optional `viewer-v0.2.0`) — plain-text procedural AMS layout generator (`.lyk` -> GDSII) with design-intent assertions.
+   - **`seancer`** ([`many-question/seancer`](https://many-question.github.io/seancer/) `client/v0.2.0`) — lightweight (~5.7 MB) remote EDA job scheduler CLI installed across all 5 platforms; remote server use remains optional for local open-only flows.
+2. **Minimal Core Open Execution Engines** (stripped of GUI/manual/example bloat; see `THIRD-PARTY-LICENSES.txt`)
+   - **`ngspice` (`47`)** — minimal headless SPICE simulator (`ngspice` + `spinit` + XSPICE `*.cm` code models + OSDI `*.osdi` compact models, ~19 MiB uncompressed on Windows).
+   - **`pa-verify` (Headless Physical Verification CLI, runtime `0.30.14`)** — read-only DRC/LVS CLI (`pa-verify drc|lvs|self-test|version`) whose headless runtime is powered by pinned zero-dependency PyPI KLayout wheels (`GPL-3.0-or-later`), and remains cleanly swappable with external verifiers (such as Magic/Netgen or commercial DRC/LVS engines).
+3. **Version-Locked AI Agent Skills** (`skills/`)
+   - Ships the master [`plain-analog`](skills/plain-analog/SKILL.md) workflow skill plus verified upstream **`toa`** (`v0.3.1`), **`rnl`** (`core-v0.7.0`), **`laylark`** (`core-v0.2.0`), and **`seancer`** (`client/v0.2.0`) skills — all 5 install online automatically with zero overrides.
+   - Automatically installs skills into `<prefix>/skills/<name>/` and safely syncs into already-existing coding agent harnesses (`~/.codex/skills`, `~/.claude/skills`, `~/.agents/skills`, or explicit `--skills-target` / `--skills-dir`) without overwriting unrelated user skills.
+4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.1.0`)**
+   - Default synthetic reference PDK: **`mock180`** (1P4M, 180 nm, 1.8 V, MIT via `ted-team/openpdk`), installed automatically in `minimal` and included in Full Offline Bundles.
+   - Optional additional synthetic packs (`mini`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`, MIT) plus optional open foundry adapter packs (`sky130A`, `gf180mcuD`, Apache-2.0) available in `full` or via `--pdk`.
+
+---
+
+## Dual Editions
+
+| Edition | Artifact | How to Install |
+|---|---|---|
+| **Lite Edition** | This Git repo or `plainanalog-tools-<ver>-lite.zip` | Run `./install.sh` or `.\install.ps1` — downloads pinned upstream archives and verifies SHA-256 digests. |
+| **Full Offline Bundles** | `plainanalog-tools-<ver>-<platform>.{zip,tar.gz}` (GitHub Releases) | Extract archive and run `./install.sh` or `.\install.ps1` directly inside the extracted folder — auto-detects the local bundle, verifies `BUNDLE-SHA256SUMS`, and installs 100% offline. |
+
+### Selecting Extra Open PDKs or Custom Local Overrides
+
+All 4 core tools (`toa`, `rnl`, `laylark`, `seancer`), both minimal engines (`ngspice`, `pa-verify`), all 5 skills, and the default `mock180` PDK install online out of the box with zero overrides. You can optionally install extra open PDKs or mount a local checkout:
+
+```bash
+# Install mock180 + sky130A + gf180mcuD adapter packs
+python3 bootstrap.py install --pdk mock180,sky130A,gf180mcuD
+
+# Mount a custom local PDK directory during development
+python3 bootstrap.py install --local-pdk custom=/path/to/local/pdk
+```
+
+---
+
+## Unified Prefix Layout
+
+Default prefix is `~/.plain-analog` (override via `PLAIN_ANALOG_HOME` or `--prefix DIR`):
+
+```text
+<prefix>/
+  env.sh / env.ps1       # Immediate current-shell activation scripts
+  bin/                   # toa, toa-*, rnl, laylark, seancer, ngspice, pa-verify
+  lib/ngspice/           # XSPICE *.cm code models & OSDI *.osdi compact models
+  share/ngspice/scripts/ # spinit, ciderinit, devload, setplot, spectrum
+  engines/pv-runtime/    # Encapsulated read-only pa-verify CLI & runtime site-packages/
+  pdks/                  # Installed plain-analog-pdk/1 packs (mock180 by default)
+  skills/                # Installed SKILL.md dirs (plain-analog, toa, rnl, laylark, seancer) + index.json
+  installed.json         # Provenance ledger (versions, sources, SHA-256 digests, PATH status)
+```
+
+## CLI Reference (`bootstrap.py`)
+
+- `python3 bootstrap.py verify-manifest [--check-urls] [--json]` — validate `manifest.json` and `skills/index.json` SHA-256 digests.
+- `python3 bootstrap.py install [--mode auto|online|offline] [--bundle PATH] [--profile minimal|full] [--no-path] [--no-skills] [--skills-target auto|none|codex|claude|agents|project] [--skills-dir DIR] [--dry-run] [--json]` — full turnkey install.
+- `python3 bootstrap.py install-skills [--skills-target ...] [--skills-dir DIR] [--local-skill NAME=PATH] [--json]` — install/verify skills and sync to coding-agent harnesses.
+- `python3 bootstrap.py doctor [--prefix DIR] [--strict] [--ignore-skills] [--json]` — verify tools, engines, skills, and PDKs (`plain-analog-doctor/1`; automatically marks skills `"skipped"` when the prefix was installed with `--no-skills`, unless `--strict` is set without `--ignore-skills`).
+- `python3 bootstrap.py env [--prefix DIR] [--remove] [--shell-profile PATH] [--json]` — apply or cleanly revert PATH / shell profile configuration.
+- `python3 bootstrap.py uninstall [--prefix DIR] [--keep-path] [--dry-run] [--json]` — cleanly remove prefix, managed deployed skills, and PATH entries.
+- `python3 bootstrap.py render-compat [--check]` — regenerate (or verify) `COMPATIBILITY.md` from `manifest.json`.
+- `python3 bootstrap.py bundle --platform <target> --out <dir>` — build Lite Edition and self-installing Full Offline Bundle + `SHA256SUMS`.
+
+## Documentation
+
+- [INSTALL_FOR_AGENTS.md](INSTALL_FOR_AGENTS.md) — zero-human-touch bootstrap playbook for AI coding agents.
+- [COMPATIBILITY.md](COMPATIBILITY.md) — auto-generated version, license, and platform compatibility matrix.
+- [skills/README.md](skills/README.md) & [skills/plain-analog/SKILL.md](skills/plain-analog/SKILL.md) — master workflow skill and version-locked skill index.
+- [_tests/README.md](_tests/README.md) — smoke test suite and verification guide.
+- [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) — upstream licenses and minimal-engine bundling notices.
+
+## License
+
+`plain-analog/tools` is MIT-licensed ([LICENSE](LICENSE)). Aggregated upstream tools and execution engines remain under their own licenses (see [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt)).

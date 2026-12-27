@@ -1,0 +1,103 @@
+---
+name: plain-analog
+description: Master workflow skill for PlainAnalog — an open, plain-text, AI-native analog and mixed-signal (AMS) IC design workflow backed by TOA, RNL, Laylark, optional Seancer, minimal ngspice, and headless physical verification (pa-verify). Use when setting up or verifying a PlainAnalog toolchain prefix, routing tasks across sub-skills, running local open SPICE simulation or headless DRC/LVS, or mounting open/external PDKs safely.
+---
+
+# PlainAnalog — Master AMS Workflow Skill
+
+PlainAnalog is a loose, open, plain-text analog & mixed-signal (AMS) IC design workflow built from independent file formats and minimal open execution engines. Adopt one format, swap any simulator or verifier, or run the full closed loop end-to-end.
+
+---
+
+## 1. Environment Health Check (Always First)
+
+Before editing circuits, layouts, or testbenches, verify the active toolchain prefix (`PLAIN_ANALOG_HOME`, default `~/.plain-analog`):
+
+```bash
+# Activate PATH for the current shell if needed:
+# POSIX:      . "$HOME/.plain-analog/env.sh"
+# PowerShell: . "$env:USERPROFILE\.plain-analog\env.ps1"
+
+python3 bootstrap.py doctor --json
+```
+
+Interpret `plain-analog-doctor/1`:
+- Require `"ok": true`.
+- Confirm `tools.toa` (`subtools_found: 9`), `tools.rnl`, `tools.laylark`, `tools.seancer`, `tools.ngspice` (`spinit_present: true`), and `tools["pa-verify"]` (`drc_region_engine: true`, `lvs_layout_to_netlist: true`, `lvs_netlist_comparer: true`).
+- Check `skills` to verify `plain-analog`, `toa`, `rnl`, `laylark`, and `seancer` are available.
+- Check `pdks` for installed `plain-analog-pdk/1` packs under `<prefix>/pdks/`.
+
+If tools or skills are missing, consult `INSTALL_FOR_AGENTS.md` or run:
+
+```bash
+python3 bootstrap.py install --profile minimal --skills-target auto --json
+```
+
+---
+
+## 2. Sub-Skill Routing Matrix
+
+Load the focused tool skill whenever performing format-specific authoring or verification:
+
+| Task / Artifact | Sub-Skill | Primary CLI |
+|---|---|---|
+| Interfaces (`ifc`), circuits (`ckt`), testbenches (`tbn`), templates (`tpl`), layouts (`lay`), libraries (`lib`), evidence records (`evd`), hashing/sealing, netlist assembly (`toa-run.json`) | **`toa`** | `toa`, `toa-ifc`, `toa-ckt`, `toa-tbn`, `toa-tpl`, `toa-lay`, `toa-evd`, `toa-lib`, `toa-adp`, `toa-doc` |
+| Schematic placement, routing, symbol definitions, `@RNL` / `@AS` annotations inside SPICE/Spectre netlists, `.rnl` packages | **`rnl`** | `rnl check`, `rnl fmt`, `rnl render` |
+| Procedural AMS layout generation (`.lyk`), PCells, connectivity assertions (`--check-level full`), GDSII output, `eval-config.json` | **`laylark`** | `laylark check`, `laylark build`, `laylark assert`, `laylark render` |
+| Offloading remote simulation or physical verification jobs to an external compute cluster (optional; not needed for local open flows) | **`seancer`** | `seancer run`, `seancer status`, `seancer wait`, `seancer result` |
+
+---
+
+## 3. Running Minimal Core Open Execution Engines
+
+### SPICE Simulation (`ngspice`)
+
+Run headless batch SPICE simulations directly via `<prefix>/bin/ngspice`:
+
+```bash
+ngspice -b testbench.cir
+```
+
+- The bundled minimal runtime includes `spinit`, XSPICE code models (`lib/ngspice/*.cm`), and OSDI compact model plugins (`lib/ngspice/*.osdi`).
+- Always verify exit status `0` and scan stdout/stderr for `Error:` or `Fatal:` lines before trusting numeric measurements.
+- Record simulation measurements and provenance in TOA evidence records (`evd`) rather than pasting unverified numbers.
+
+### Physical Verification (`pa-verify`)
+
+PlainAnalog provides **`pa-verify`**, a read-only headless DRC/LVS CLI whose bundled runtime is powered by pinned zero-dependency KLayout wheels (swappable with external verifiers such as Magic/Netgen or commercial tools). Procedural layout authoring uses **Laylark 0.2 (`laylark`)**.
+
+```bash
+# Check CLI and headless verification runtime versions
+pa-verify version --json
+
+# Run built-in runtime health check or a PDK verification self-test
+pa-verify self-test --json
+pa-verify self-test --pdk mock180 --json
+
+# Run read-only DRC on a Laylark-generated GDSII layout
+pa-verify drc --pdk mock180 --gds layout.gds --top <cell> --json
+
+# Run read-only LVS comparing a GDSII layout against a SPICE netlist
+pa-verify lvs --pdk mock180 --gds layout.gds --top <cell> --schematic ref.spi --subckt <name> --json
+```
+
+---
+
+## 4. Mounting Open & External PDKs (Zero-NDA Discipline)
+
+PlainAnalog PDK packs follow the `plain-analog-pdk/1` schema (`<pdk-id>/pdk.json`):
+- **Open PDKs** (`plain-analog/pdks` `v0.1.0`) live under `<prefix>/pdks/<pdk-id>/`. The default reference pack is **`mock180`** (1P4M, 1.8 V synthetic MIT PDK, installed automatically in `minimal`); optional synthetic siblings (`mini`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`) and open foundry adapter packs (`sky130A`, `gf180mcuD`) can be installed via `--pdk` or overridden locally via `--local-pdk <id>=<dir>`.
+- **Private / External PDKs**: Projects may mount an external read-only foundry PDK path outside Git via `project.yaml` (`pdk.path` override).
+- **Strict Public-Safety / Zero-NDA Rule**:
+  - NEVER copy proprietary foundry models, rule decks, PDK names, hostnames, API keys, or confidential metrics into public repositories, open PDK packs, or shared skill files.
+  - Keep project secrets, raw waveforms, and local PDK paths in gitignored workspace files (`runs/`, `eval-config.json`, `toa-run.json`, `.env`).
+
+---
+
+## 5. Recommended End-to-End Closed Loop
+
+1. **Freeze Specification (`ifc`)**: Define ports, electrical targets, corners, and testbench contracts in TOA.
+2. **Author Schematic + Netlist (`ckt` + `rnl`)**: Write SPICE/Spectre circuit netlist with `@RNL` schematic records; validate with `rnl check` and `toa check`.
+3. **Simulate & Capture Evidence (`tbn` + `ngspice` + `evd`)**: Assemble netlist via TOA, run headless `ngspice -b` across target corners, and seal evidence (`evd`).
+4. **Generate & Check Layout (`lay` + `laylark`)**: Build layout from `.lyk` with `laylark build --check --check-level full --fail-on violation,unchecked`.
+5. **Physical Verification (`pa-verify`)**: Run `pa-verify drc` (`0` violations) and `pa-verify lvs` (exact netlist + parameter match), then seal layout evidence in TOA.

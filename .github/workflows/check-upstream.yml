@@ -1,0 +1,106 @@
+name: Check Upstream Releases
+
+on:
+  schedule:
+    # Weekly on Mondays at 04:00 UTC
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify manifest.json and COMPATIBILITY.md sync
+        run: |
+          python3 bootstrap.py verify-manifest --check-urls --json
+          python3 bootstrap.py render-compat --check
+
+      - name: Compare manifest.json against latest upstream releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          manifest = json.loads(open("manifest.json", encoding="utf-8").read())
+          token = os.environ.get("GH_TOKEN", "")
+
+          def fetch_json(url):
+              headers = {"User-Agent": "plain-analog-tools-ci"}
+              if token and "api.github.com" in url:
+                  headers["Authorization"] = f"Bearer {token}"
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          rows = []
+          gh_checks = [
+              ("toa", "true-openaccess/toa", None),
+              ("rnl", "rich-netlist/rnl", "core-v"),
+              ("rnl-viewer", "rich-netlist/rnl", "viewer-v"),
+              ("laylark", "layout-lark/laylark", "core-v"),
+              ("laylark-viewer", "layout-lark/laylark", "viewer-v"),
+              ("seancer", "many-question/seancer", "client/v"),
+          ]
+          for tid, repo, prefix in gh_checks:
+              pinned = manifest["tools"][tid].get("release_tag") or manifest["tools"][tid]["status"]
+              try:
+                  rels = fetch_json(f"https://api.github.com/repos/{repo}/releases?per_page=10")
+                  latest = None
+                  for r in rels:
+                      if r.get("draft"):
+                          continue
+                      tag = r.get("tag_name", "")
+                      if prefix is None or tag.startswith(prefix):
+                          latest = tag
+                          break
+                  latest = latest or "(no public release yet)"
+              except Exception as exc:
+                  latest = f"(unavailable: {exc.__class__.__name__})"
+              state = "up-to-date" if latest == pinned else ("upcoming" if pinned == "upcoming" and latest.startswith("(") else "update-available")
+              rows.append((tid, pinned, latest, state))
+
+          # PyPI klayout wheel (pa-verify runtime) check
+          pinned_kl = manifest["tools"]["pa-verify"]["version"]
+          try:
+              kl = fetch_json("https://pypi.org/pypi/klayout/json")
+              latest_kl = kl["info"]["version"]
+          except Exception as exc:
+              latest_kl = f"(error: {exc.__class__.__name__})"
+          rows.append(("pa-verify (klayout wheel)", pinned_kl, latest_kl, "up-to-date" if latest_kl == pinned_kl else "update-available"))
+
+          # plain-analog/pdks release check
+          pinned_pdks = manifest["pdks"]["mock180"].get("release_tag") or manifest["pdks"]["mock180"]["status"]
+          try:
+              pdk_rels = fetch_json("https://api.github.com/repos/plain-analog/pdks/releases?per_page=5")
+              latest_pdks = next((r["tag_name"] for r in pdk_rels if not r.get("draft")), "(none)")
+          except Exception as exc:
+              latest_pdks = f"(error: {exc.__class__.__name__})"
+          rows.append(("pdks", pinned_pdks, latest_pdks, "up-to-date" if latest_pdks == pinned_pdks else "update-available"))
+
+          lines = [
+              "## Upstream Release Audit",
+              "",
+              "| Tool | Pinned | Latest Upstream | Status |",
+              "|---|---|---|---|",
+          ]
+          for tid, pinned, latest, state in rows:
+              lines.append(f"| `{tid}` | `{pinned}` | `{latest}` | **{state}** |")
+          summary = "\n".join(lines) + "\n"
+          print(summary)
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write(summary)
+          PY

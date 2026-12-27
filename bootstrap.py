@@ -1,0 +1,3600 @@
+#!/usr/bin/env python3
+"""PlainAnalog Tools bootstrapper, skills installer, doctor, and bundle builder.
+
+Uses Python 3.9+ standard library ONLY (zero third-party pip dependencies).
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import datetime
+import hashlib
+import json
+import os
+import platform as py_platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+DEFAULT_MANIFEST = SCRIPT_DIR / "manifest.json"
+DEFAULT_SKILLS_INDEX = SCRIPT_DIR / "skills" / "index.json"
+MANIFEST_SCHEMA = "plain-analog-tools/1"
+DOCTOR_SCHEMA = "plain-analog-doctor/1"
+PDK_SCHEMA = "plain-analog-pdk/1"
+SKILLS_SCHEMA = "plain-analog-skills/1"
+SKILL_MARKER_NAME = ".plain-analog-skill.json"
+SKILL_MANAGED_BY = "plain-analog-tools"
+PATH_BLOCK_START = "# >>> plain-analog >>>"
+PATH_BLOCK_END = "# <<< plain-analog <<<"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+USER_AGENT = "plain-analog-tools-bootstrap/0.1"
+
+SKILL_SKIP_DIRS = {"bin", "__pycache__", ".git", "node_modules"}
+SKILL_SKIP_EXTS = {
+    ".exe",
+    ".dll",
+    ".so",
+    ".dylib",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".7z",
+    ".vsix",
+    ".whl",
+    ".pyc",
+}
+
+PA_VERIFY_LAUNCHER = r'''#!/usr/bin/env python3
+"""PlainAnalog read-only physical verification CLI launcher."""
+
+import runpy
+import sys
+from pathlib import Path
+
+_CLI = Path(__file__).resolve().parent.parent / "engines" / "pv-runtime" / "pa_verify_cli.py"
+if not _CLI.is_file():
+    print(f"error: pa-verify runtime not found at {_CLI}", file=sys.stderr)
+    sys.exit(2)
+
+sys.argv[0] = str(_CLI)
+runpy.run_path(str(_CLI), run_name="__main__")
+'''
+
+PA_VERIFY_CLI_PY = r'''#!/usr/bin/env python3
+"""PlainAnalog read-only physical verification CLI (pa-verify).
+
+Exposes only read-only DRC/LVS verification subcommands (`version`, `drc`,
+`lvs`, `self-test`) backed by the pinned headless runtime under
+`<prefix>/engines/pv-runtime/site-packages/`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+CLI_VERSION = "0.1.0"
+RUNTIME_DIR = Path(__file__).resolve().parent
+PREFIX_DIR = RUNTIME_DIR.parent.parent
+SITE_PACKAGES = RUNTIME_DIR / "site-packages"
+
+
+def _inject_runtime() -> Path:
+    if SITE_PACKAGES.is_dir() and str(SITE_PACKAGES) not in sys.path:
+        sys.path.insert(0, str(SITE_PACKAGES))
+    return SITE_PACKAGES
+
+
+def _load_runtime():
+    sp = _inject_runtime()
+    try:
+        import klayout  # type: ignore
+        import klayout.db as db  # type: ignore
+        return klayout, db, sp
+    except Exception as exc:
+        print(f"error: failed to load headless verification runtime ({exc})", file=sys.stderr)
+        sys.exit(2)
+
+
+def _emit_error(msg: str, as_json: bool) -> int:
+    if as_json:
+        print(json.dumps({"ok": False, "error": msg}, indent=2))
+    else:
+        print(f"error: {msg}", file=sys.stderr)
+    return 2
+
+
+def _resolve_pdk_and_runner(pdk_arg: str) -> Tuple[Path, Path]:
+    raw = Path(pdk_arg).expanduser()
+    if raw.is_dir():
+        pdk_dir = raw.resolve()
+    else:
+        cand = (PREFIX_DIR / "pdks" / pdk_arg).resolve()
+        if cand.is_dir():
+            pdk_dir = cand
+        else:
+            raise FileNotFoundError(
+                f"PDK directory not found: {pdk_arg!r} (checked path and {PREFIX_DIR / 'pdks' / pdk_arg})"
+            )
+
+    runner_rel = "verification/run_klayout.py"
+    pdk_json = pdk_dir / "pdk.json"
+    if pdk_json.is_file():
+        meta = json.loads(pdk_json.read_text(encoding="utf-8"))
+        ver = meta.get("verification")
+        if isinstance(ver, dict) and ver.get("klayout_runner"):
+            runner_rel = str(ver["klayout_runner"])
+
+    runner = (pdk_dir / runner_rel).resolve()
+    if pdk_dir not in runner.parents:
+        raise ValueError(f"Unsafe verification runner path outside PDK root: {runner_rel!r}")
+    if not runner.is_file():
+        raise FileNotFoundError(
+            f"PDK {pdk_dir.name!r} does not define a headless Python verification runner at {runner_rel!r}. "
+            "Consult pdk.json capabilities.drc/lvs for external verification decks."
+        )
+    return pdk_dir, runner
+
+
+def _runtime_env() -> dict:
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if SITE_PACKAGES.is_dir():
+        existing = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = str(SITE_PACKAGES) + (os.pathsep + existing if existing else "")
+    return env
+
+
+def _cmd_version(as_json: bool) -> int:
+    klayout, _, sp = _load_runtime()
+    rt_ver = getattr(klayout, "__version__", "unknown")
+    pyver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "schema": "plain-analog-verify-version/1",
+                    "ok": True,
+                    "cli_version": CLI_VERSION,
+                    "runtime": "klayout-db",
+                    "runtime_version": rt_ver,
+                    "python": pyver,
+                    "site_packages": str(sp) if sp.is_dir() else None,
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(f"pa-verify {CLI_VERSION} (runtime klayout-db {rt_ver}, python {pyver})")
+    return 0
+
+
+def _cmd_drc(pdk: str, gds: str, top: Optional[str], as_json: bool) -> int:
+    try:
+        _, runner = _resolve_pdk_and_runner(pdk)
+    except Exception as exc:
+        return _emit_error(str(exc), as_json)
+    gds_path = Path(gds).expanduser().resolve()
+    if not gds_path.is_file():
+        return _emit_error(f"GDS file not found: {gds}", as_json)
+
+    cmd: List[str] = [sys.executable, str(runner), "drc", "--gds", str(gds_path)]
+    if top:
+        cmd.extend(["--top", top])
+    if as_json:
+        cmd.append("--json")
+    return subprocess.run(cmd, env=_runtime_env()).returncode
+
+
+def _cmd_lvs(
+    pdk: str,
+    gds: str,
+    schematic: str,
+    top: Optional[str],
+    subckt: Optional[str],
+    as_json: bool,
+) -> int:
+    try:
+        _, runner = _resolve_pdk_and_runner(pdk)
+    except Exception as exc:
+        return _emit_error(str(exc), as_json)
+    gds_path = Path(gds).expanduser().resolve()
+    if not gds_path.is_file():
+        return _emit_error(f"GDS file not found: {gds}", as_json)
+    sch_path = Path(schematic).expanduser().resolve()
+    if not sch_path.is_file():
+        return _emit_error(f"Schematic netlist not found: {schematic}", as_json)
+
+    effective_subckt = subckt or top
+    if not effective_subckt:
+        return _emit_error("LVS requires --subckt <name> (or --top <cell>)", as_json)
+
+    cmd: List[str] = [sys.executable, str(runner), "lvs", "--gds", str(gds_path)]
+    if top:
+        cmd.extend(["--top", top])
+    cmd.extend(["--schematic", str(sch_path), "--subckt", effective_subckt])
+    if as_json:
+        cmd.append("--json")
+    return subprocess.run(cmd, env=_runtime_env()).returncode
+
+
+def _cmd_self_test(pdk: Optional[str], as_json: bool) -> int:
+    if pdk:
+        try:
+            _, runner = _resolve_pdk_and_runner(pdk)
+        except Exception as exc:
+            return _emit_error(str(exc), as_json)
+        cmd: List[str] = [sys.executable, str(runner), "--self-test"]
+        if as_json:
+            cmd.append("--json")
+        return subprocess.run(cmd, env=_runtime_env()).returncode
+
+    klayout, db, sp = _load_runtime()
+    rt_ver = getattr(klayout, "__version__", "unknown")
+    drc_engine = all(hasattr(db.Region, attr) for attr in ("width_check", "space_check", "enclosing_check"))
+    lvs_l2n = hasattr(db, "LayoutToNetlist")
+    lvs_cmp = hasattr(db, "NetlistComparer")
+
+    # Compact in-memory read-only DRC/LVS health check (writes zero files to disk)
+    ly = db.Layout()
+    ly.dbu = 0.001
+    top = ly.create_cell("PA_VERIFY_SELFTEST")
+    m1 = ly.layer(10, 0)
+    top.shapes(m1).insert(db.Box(0, 0, 200, 1000))
+    top.shapes(m1).insert(db.Box(400, 0, 600, 1000))
+    top.shapes(m1).insert(db.Box(1000, 0, 1050, 1000))
+
+    reg = db.Region(top.begin_shapes_rec(m1))
+    drc_w = len(reg.width_check(150))
+    drc_s = len(reg.space_check(150))
+
+    l2n = db.LayoutToNetlist(db.RecursiveShapeIterator(ly, top, [m1]))
+    rm1 = l2n.make_layer(m1, "M1")
+    l2n.connect(rm1)
+    l2n.extract_netlist()
+    nl = l2n.netlist()
+    net_cnt = sum(1 for _ in nl.top_circuit().each_net())
+    lvs_match = bool(db.NetlistComparer().compare(nl, nl))
+
+    checks = {
+        "drc_width_detected": drc_w == 1,
+        "drc_space_clean": drc_s == 0,
+        "lvs_nets_extracted": net_cnt,
+        "lvs_self_match": lvs_match,
+    }
+    ok = bool(drc_engine and lvs_l2n and lvs_cmp and drc_w == 1 and drc_s == 0 and net_cnt == 3 and lvs_match)
+    payload = {
+        "schema": "plain-analog-verify-selftest/1",
+        "ok": ok,
+        "version": rt_ver,
+        "cli_version": CLI_VERSION,
+        "runtime": "klayout-db",
+        "site_packages": str(sp) if sp.is_dir() else None,
+        "drc_region_engine": drc_engine,
+        "lvs_layout_to_netlist": lvs_l2n,
+        "lvs_netlist_comparer": lvs_cmp,
+        "checks": checks,
+    }
+    if as_json:
+        print(json.dumps(payload, indent=2))
+    else:
+        state = "OK" if ok else "FAILED"
+        print(f"pa-verify self-test [{state}] (runtime={rt_ver}, drc_w={drc_w}, nets={net_cnt}, lvs={lvs_match})")
+    return 0 if ok else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="pa-verify",
+        description="PlainAnalog read-only headless physical verification CLI (DRC/LVS).",
+    )
+    p.add_argument("--version", action="store_true", help="Print pa-verify and headless runtime versions")
+    sub = p.add_subparsers(dest="cmd")
+
+    p_ver = sub.add_parser("version", help="Print pa-verify and headless runtime versions")
+    p_ver.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    p_drc = sub.add_parser("drc", help="Run read-only PDK DRC on a GDSII layout")
+    p_drc.add_argument("--pdk", required=True, help="PDK directory path or installed PDK ID (e.g. mock180)")
+    p_drc.add_argument("--gds", required=True, help="Input GDSII file path")
+    p_drc.add_argument("--top", help="Optional top cell name")
+    p_drc.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    p_lvs = sub.add_parser("lvs", help="Run read-only PDK LVS comparing a GDSII layout to a SPICE netlist")
+    p_lvs.add_argument("--pdk", required=True, help="PDK directory path or installed PDK ID (e.g. mock180)")
+    p_lvs.add_argument("--gds", required=True, help="Input GDSII file path")
+    p_lvs.add_argument("--schematic", required=True, help="Reference SPICE netlist path")
+    p_lvs.add_argument("--top", help="Optional layout top cell name")
+    p_lvs.add_argument("--subckt", help="Reference subcircuit name (defaults to --top if omitted)")
+    p_lvs.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    p_st = sub.add_parser("self-test", help="Run read-only runtime or PDK verification self-test")
+    p_st.add_argument("--pdk", help="Optional PDK directory path or installed PDK ID to run PDK --self-test")
+    p_st.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    return p
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.version:
+        return _cmd_version(as_json=False)
+    if args.cmd == "version":
+        return _cmd_version(as_json=args.as_json)
+    if args.cmd == "drc":
+        return _cmd_drc(args.pdk, args.gds, args.top, args.as_json)
+    if args.cmd == "lvs":
+        return _cmd_lvs(args.pdk, args.gds, args.schematic, args.top, args.subckt, args.as_json)
+    if args.cmd == "self-test":
+        return _cmd_self_test(args.pdk, args.as_json)
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+NGSPICE_UNIX_WRAPPER = r'''#!/usr/bin/env sh
+# Relocatable PlainAnalog headless ngspice wrapper
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+PREFIX="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)"
+export SPICE_SCRIPTS="${SPICE_SCRIPTS:-${PREFIX}/share/ngspice/scripts}"
+exec "${PREFIX}/lib/ngspice/bin/ngspice" "$@"
+'''
+
+
+def utc_now_iso() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def detect_platform() -> str:
+    sys_name = py_platform.system().lower()
+    machine = py_platform.machine().lower()
+    if machine in ("x86_64", "amd64", "x64"):
+        arch = "x86_64"
+    elif machine in ("aarch64", "arm64"):
+        arch = "aarch64"
+    else:
+        arch = machine
+
+    if sys_name == "windows":
+        return f"windows-{arch}"
+    if sys_name == "linux":
+        return f"linux-{arch}"
+    if sys_name == "darwin":
+        mac_arch = "arm64" if arch == "aarch64" else arch
+        return f"macos-{mac_arch}"
+    return f"{sys_name}-{arch}"
+
+
+def python_cp_tag() -> str:
+    return f"cp{sys.version_info.major}{sys.version_info.minor}"
+
+
+def resolve_prefix(prefix_arg: Optional[str]) -> Path:
+    if prefix_arg:
+        return Path(prefix_arg).expanduser().resolve()
+    env_home = os.environ.get("PLAIN_ANALOG_HOME")
+    if env_home:
+        return Path(env_home).expanduser().resolve()
+    return (Path.home() / ".plain-analog").resolve()
+
+
+def detect_self_bundle_root(script_dir: Path = SCRIPT_DIR) -> Optional[Path]:
+    """Return script_dir if bootstrap.py is running inside an extracted Full Offline Bundle."""
+    if (
+        (script_dir / "bundle-meta.json").is_file()
+        and (script_dir / "BUNDLE-SHA256SUMS").is_file()
+        and (script_dir / "bin").is_dir()
+    ):
+        return script_dir
+    return None
+
+
+def resolve_install_mode(
+    requested_mode: str, bundle_arg: Optional[Path], script_dir: Path = SCRIPT_DIR
+) -> Tuple[str, Optional[Path], bool]:
+    """Resolve effective install mode ('online'|'offline'), bundle path, and whether bundle was self-detected."""
+    if bundle_arg is not None:
+        return "offline", bundle_arg.expanduser().resolve(), False
+    self_bundle = detect_self_bundle_root(script_dir)
+    if requested_mode == "auto":
+        if self_bundle is not None:
+            return "offline", self_bundle, True
+        return "online", None, False
+    if requested_mode == "offline":
+        if self_bundle is not None:
+            return "offline", self_bundle, True
+        raise RuntimeError(
+            "--mode offline requires --bundle PATH when not running inside an extracted offline bundle directory"
+        )
+    return "online", None, False
+
+
+def is_windows_platform(plat: str) -> bool:
+    return plat.startswith("windows-")
+
+
+def exe_name(base: str, plat: Optional[str] = None) -> str:
+    p = plat or detect_platform()
+    if is_windows_platform(p) and not base.lower().endswith((".exe", ".cmd", ".bat")):
+        return base + ".exe"
+    return base
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(262144), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_manifest(path: Path) -> Dict[str, Any]:
+    with path.open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def load_skills_index(path: Path = DEFAULT_SKILLS_INDEX) -> Dict[str, Any]:
+    if not path.is_file():
+        return {"schema": SKILLS_SCHEMA, "skills": {}}
+    with path.open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def log_info(msg: str, quiet: bool) -> None:
+    if not quiet:
+        print(msg, file=sys.stderr)
+
+
+def safe_extract_zip(zip_path: Path, dest_dir: Path) -> List[Path]:
+    extracted: List[Path] = []
+    dest_resolved = dest_dir.resolve()
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            name = info.filename
+            if not name or name.endswith("/"):
+                continue
+            target = (dest_resolved / name).resolve()
+            if not (target == dest_resolved or dest_resolved in target.parents):
+                raise RuntimeError(f"Unsafe zip entry path traversal: {name}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, target.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            unix_mode = (info.external_attr >> 16) & 0o777
+            if unix_mode and os.name != "nt":
+                os.chmod(target, unix_mode)
+            extracted.append(target)
+    return extracted
+
+
+def safe_extract_tar(tar_path: Path, dest_dir: Path) -> List[Path]:
+    extracted: List[Path] = []
+    dest_resolved = dest_dir.resolve()
+    with tarfile.open(tar_path, "r:*") as tf:
+        for member in tf.getmembers():
+            if member.issym() or member.islnk():
+                continue
+            if not member.isfile():
+                continue
+            target = (dest_resolved / member.name).resolve()
+            if not (target == dest_resolved or dest_resolved in target.parents):
+                raise RuntimeError(f"Unsafe tar entry path traversal: {member.name}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            with src, target.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            if os.name != "nt" and member.mode:
+                os.chmod(target, member.mode & 0o777)
+            extracted.append(target)
+    return extracted
+
+
+def mark_executable(path: Path) -> None:
+    if os.name != "nt" and path.is_file():
+        st = path.stat()
+        os.chmod(path, st.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def download_verified(
+    url: str,
+    expected_sha256: str,
+    cache_dir: Path,
+    filename: str,
+    quiet: bool = False,
+    expected_size: Optional[int] = None,
+) -> Path:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached = cache_dir / filename
+    if cached.is_file():
+        actual = sha256_file(cached)
+        if actual == expected_sha256.lower():
+            log_info(f"  [cache hit] {filename} (sha256 verified)", quiet)
+            return cached
+        log_info(f"  [cache mismatch] re-downloading {filename}", quiet)
+        cached.unlink()
+
+    log_info(f"  [download] {filename} <- {url}", quiet)
+    tmp_path = cache_dir / (filename + ".part")
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp, tmp_path.open("wb") as out:
+            shutil.copyfileobj(resp, out, length=262144)
+    except Exception as exc:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        raise RuntimeError(f"Failed to download {url}: {exc}") from exc
+
+    actual = sha256_file(tmp_path)
+    if actual != expected_sha256.lower():
+        tmp_path.unlink()
+        raise RuntimeError(
+            f"SHA-256 verification failed for {filename}: "
+            f"expected {expected_sha256.lower()}, got {actual}"
+        )
+    if expected_size is not None and tmp_path.stat().st_size != expected_size:
+        log_info(
+            f"  [warn] size difference for {filename}: expected {expected_size}, got {tmp_path.stat().st_size}",
+            quiet,
+        )
+    os.replace(tmp_path, cached)
+    log_info(f"  [verified] {filename} sha256={actual[:16]}...", quiet)
+    return cached
+
+
+# ---------------------------------------------------------------------------
+# Environment activation scripts & idempotent PATH / shell profile management
+# ---------------------------------------------------------------------------
+
+
+def write_env_scripts(prefix: Path) -> Dict[str, str]:
+    """Write <prefix>/env.sh and <prefix>/env.ps1 for immediate shell activation."""
+    prefix.mkdir(parents=True, exist_ok=True)
+    posix_prefix = prefix.as_posix()
+    sh_path = prefix / "env.sh"
+    sh_content = (
+        f'# PlainAnalog environment activation (run: . "{posix_prefix}/env.sh")\n'
+        f'export PLAIN_ANALOG_HOME="{posix_prefix}"\n'
+        'case ":${PATH}:" in\n'
+        '  *":${PLAIN_ANALOG_HOME}/bin:"*) ;;\n'
+        '  *) export PATH="${PLAIN_ANALOG_HOME}/bin:${PATH}" ;;\n'
+        'esac\n'
+    )
+    sh_path.write_text(sh_content, encoding="utf-8", newline="\n")
+    mark_executable(sh_path)
+
+    ps_path = prefix / "env.ps1"
+    win_prefix = str(prefix)
+    ps_content = (
+        f'# PlainAnalog environment activation (dot-source: . "{win_prefix}\\env.ps1")\r\n'
+        f'$env:PLAIN_ANALOG_HOME = "{win_prefix}"\r\n'
+        '$paBin = Join-Path $env:PLAIN_ANALOG_HOME "bin"\r\n'
+        'if (($env:Path -split ";") -notcontains $paBin) {\r\n'
+        '    $env:Path = "$paBin;$env:Path"\r\n'
+        '}\r\n'
+    )
+    ps_path.write_text(ps_content, encoding="utf-8", newline="")
+    return {"sh": str(sh_path), "ps1": str(ps_path)}
+
+
+def detect_posix_shell_profile(home: Optional[Path] = None) -> Path:
+    h = (home or Path.home()).expanduser().resolve()
+    shell_name = Path(os.environ.get("SHELL", "")).name.lower()
+    if shell_name == "zsh":
+        return h / ".zshrc"
+    if shell_name == "bash":
+        if sys.platform == "darwin" and (h / ".bash_profile").is_file() and not (h / ".bashrc").is_file():
+            return h / ".bash_profile"
+        return h / ".bashrc"
+    for cand in (".zshrc", ".bashrc", ".profile"):
+        p = h / cand
+        if p.is_file():
+            return p
+    return h / ".profile"
+
+
+def _render_posix_profile_block(prefix: Path) -> str:
+    posix_prefix = prefix.as_posix()
+    return (
+        f"{PATH_BLOCK_START}\n"
+        f'export PLAIN_ANALOG_HOME="{posix_prefix}"\n'
+        'export PATH="$PLAIN_ANALOG_HOME/bin:$PATH"\n'
+        f"{PATH_BLOCK_END}\n"
+    )
+
+
+def update_posix_profile(profile_path: Path, prefix: Path, dry_run: bool = False) -> Dict[str, Any]:
+    block = _render_posix_profile_block(prefix)
+    existing = profile_path.read_text(encoding="utf-8") if profile_path.is_file() else ""
+    norm = existing.replace("\r\n", "\n")
+
+    pat = re.compile(
+        re.escape(PATH_BLOCK_START) + r".*?" + re.escape(PATH_BLOCK_END) + r"\n?",
+        re.DOTALL,
+    )
+    if pat.search(norm):
+        updated = pat.sub(block, norm, count=1)
+        action = "unchanged" if updated == norm else "updated"
+    else:
+        sep = "" if (not norm or norm.endswith("\n\n")) else ("\n" if norm.endswith("\n") else "\n\n")
+        updated = norm + sep + block
+        action = "added"
+
+    if not dry_run and action != "unchanged":
+        profile_path.parent.mkdir(parents=True, exist_ok=True)
+        profile_path.write_text(updated, encoding="utf-8", newline="\n")
+
+    return {"method": "posix_profile", "target": str(profile_path), "action": action}
+
+
+def remove_posix_profile_block(profile_path: Path, dry_run: bool = False) -> Dict[str, Any]:
+    if not profile_path.is_file():
+        return {"method": "posix_profile", "target": str(profile_path), "removed": False}
+    norm = profile_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    pat = re.compile(
+        r"\n?" + re.escape(PATH_BLOCK_START) + r".*?" + re.escape(PATH_BLOCK_END) + r"\n?",
+        re.DOTALL,
+    )
+    if not pat.search(norm):
+        return {"method": "posix_profile", "target": str(profile_path), "removed": False}
+    cleaned = pat.sub("\n", norm, count=1)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    if cleaned.strip() == "":
+        cleaned = ""
+    elif not cleaned.endswith("\n"):
+        cleaned += "\n"
+    if not dry_run:
+        profile_path.write_text(cleaned, encoding="utf-8", newline="\n")
+    return {"method": "posix_profile", "target": str(profile_path), "removed": True}
+
+
+def _broadcast_windows_env_change() -> None:
+    try:
+        import ctypes  # type: ignore
+
+        HWND_BROADCAST = 0xFFFF
+        WM_SETTINGCHANGE = 0x001A
+        SMTO_ABORTIFHUNG = 0x0002
+        result = ctypes.c_long(0)
+        ctypes.windll.user32.SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            "Environment",
+            SMTO_ABORTIFHUNG,
+            2000,
+            ctypes.byref(result),
+        )
+    except Exception:
+        pass
+
+
+def _norm_win_path(p: str) -> str:
+    return os.path.normcase(os.path.normpath(p.strip().rstrip("\\/")))
+
+
+def update_windows_user_path(prefix: Path, dry_run: bool = False) -> Dict[str, Any]:
+    import winreg  # type: ignore
+
+    bin_dir = str((prefix / "bin").resolve())
+    norm_bin = _norm_win_path(bin_dir)
+    prefix_str = str(prefix.resolve())
+
+    access = winreg.KEY_READ if dry_run else (winreg.KEY_READ | winreg.KEY_WRITE)
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment", 0, access) as key:
+        try:
+            cur_path, path_type = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            cur_path, path_type = "", winreg.REG_EXPAND_SZ
+        try:
+            cur_home, _ = winreg.QueryValueEx(key, "PLAIN_ANALOG_HOME")
+        except FileNotFoundError:
+            cur_home = ""
+
+        segments = [s for s in str(cur_path).split(";") if s.strip()]
+        has_bin = any(_norm_win_path(s) == norm_bin for s in segments)
+        home_matches = _norm_win_path(str(cur_home)) == _norm_win_path(prefix_str) if cur_home else False
+
+        if has_bin and home_matches:
+            return {
+                "method": "windows_hkcu_environment",
+                "target": r"HKCU\Environment",
+                "action": "unchanged",
+                "bin_dir": bin_dir,
+            }
+
+        new_segments = segments if has_bin else [bin_dir, *segments]
+        new_path = ";".join(new_segments)
+        action = "updated" if (has_bin or bool(cur_home)) else "added"
+        if not dry_run:
+            winreg.SetValueEx(
+                key,
+                "Path",
+                0,
+                path_type if path_type in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) else winreg.REG_EXPAND_SZ,
+                new_path,
+            )
+            winreg.SetValueEx(key, "PLAIN_ANALOG_HOME", 0, winreg.REG_SZ, prefix_str)
+            _broadcast_windows_env_change()
+        return {
+            "method": "windows_hkcu_environment",
+            "target": r"HKCU\Environment",
+            "action": action,
+            "bin_dir": bin_dir,
+        }
+
+
+def remove_windows_user_path(prefix: Path, dry_run: bool = False) -> Dict[str, Any]:
+    import winreg  # type: ignore
+
+    bin_dir = str((prefix / "bin").resolve())
+    norm_bin = _norm_win_path(bin_dir)
+    norm_prefix = _norm_win_path(str(prefix.resolve()))
+
+    access = winreg.KEY_READ if dry_run else (winreg.KEY_READ | winreg.KEY_WRITE)
+    removed_path = False
+    removed_home = False
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment", 0, access) as key:
+        try:
+            cur_path, path_type = winreg.QueryValueEx(key, "Path")
+            segments = [s for s in str(cur_path).split(";") if s.strip()]
+            filtered = [s for s in segments if _norm_win_path(s) != norm_bin]
+            if len(filtered) != len(segments):
+                removed_path = True
+                if not dry_run:
+                    winreg.SetValueEx(
+                        key,
+                        "Path",
+                        0,
+                        path_type if path_type in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) else winreg.REG_EXPAND_SZ,
+                        ";".join(filtered),
+                    )
+        except FileNotFoundError:
+            pass
+
+        try:
+            cur_home, _ = winreg.QueryValueEx(key, "PLAIN_ANALOG_HOME")
+            if _norm_win_path(str(cur_home)) == norm_prefix:
+                removed_home = True
+                if not dry_run:
+                    winreg.DeleteValue(key, "PLAIN_ANALOG_HOME")
+        except FileNotFoundError:
+            pass
+
+    if (removed_path or removed_home) and not dry_run:
+        _broadcast_windows_env_change()
+    return {
+        "method": "windows_hkcu_environment",
+        "target": r"HKCU\Environment",
+        "removed": removed_path or removed_home,
+        "removed_path_entry": removed_path,
+        "removed_plain_analog_home": removed_home,
+    }
+
+
+def configure_environment_path(
+    prefix: Path, shell_profile: Optional[Path] = None, dry_run: bool = False
+) -> Dict[str, Any]:
+    if shell_profile is not None:
+        return update_posix_profile(shell_profile.expanduser().resolve(), prefix, dry_run=dry_run)
+    if os.name == "nt":
+        return update_windows_user_path(prefix, dry_run=dry_run)
+    return update_posix_profile(detect_posix_shell_profile(), prefix, dry_run=dry_run)
+
+
+def remove_environment_path(
+    prefix: Path, shell_profile: Optional[Path] = None, dry_run: bool = False
+) -> Dict[str, Any]:
+    if shell_profile is not None:
+        return remove_posix_profile_block(shell_profile.expanduser().resolve(), dry_run=dry_run)
+    if os.name == "nt":
+        return remove_windows_user_path(prefix, dry_run=dry_run)
+    return remove_posix_profile_block(detect_posix_shell_profile(), dry_run=dry_run)
+
+
+# ---------------------------------------------------------------------------
+# Engine extraction & binary installation helpers
+# ---------------------------------------------------------------------------
+
+
+def find_7z_binary() -> Optional[str]:
+    for cand in ("7z", "7za", "7zz"):
+        found = shutil.which(cand)
+        if found:
+            return found
+    if os.name == "nt":
+        for p in (
+            Path(r"C:\Program Files\7-Zip\7z.exe"),
+            Path(r"C:\Program Files (x86)\7-Zip\7z.exe"),
+            Path.home() / "scoop" / "shims" / "7z.exe",
+        ):
+            if p.is_file():
+                return str(p)
+    return None
+
+
+def extract_ngspice_windows_minimal(archive_7z: Path, dest_prefix: Path, quiet: bool) -> Dict[str, Any]:
+    """Extract only minimal headless ngspice runtime from official ngspice-47_64.7z."""
+    seven_z = find_7z_binary()
+    with tempfile.TemporaryDirectory(prefix="pa-ngspice-") as td:
+        tmp = Path(td)
+        if seven_z:
+            patterns = [
+                "Spice64/bin/ngspice_con.exe",
+                "Spice64/bin/libomp140.x86_64.dll",
+                "Spice64/bin/sndfile.dll",
+                "Spice64/bin/samplerate.dll",
+                "Spice64/lib/ngspice/*.cm",
+                "Spice64/lib/ngspice/*.osdi",
+                "Spice64/share/ngspice/scripts/spinit",
+                "Spice64/share/ngspice/scripts/ciderinit",
+                "Spice64/share/ngspice/scripts/devload",
+                "Spice64/share/ngspice/scripts/setplot",
+                "Spice64/share/ngspice/scripts/spectrum",
+            ]
+            cmd = [seven_z, "x", "-y", f"-o{tmp}", str(archive_7z), *patterns]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            if proc.returncode != 0:
+                raise RuntimeError(f"7z extraction failed: {proc.stderr or proc.stdout}")
+        else:
+            try:
+                import py7zr  # type: ignore
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Extracting upstream ngspice-47_64.7z in online mode requires `7z` on PATH "
+                    "(e.g. `winget install 7zip.7zip`) or using the PlainAnalog Windows Full Offline Bundle (.zip)."
+                ) from exc
+            with py7zr.SevenZipFile(archive_7z, mode="r") as sz:
+                sz.extractall(path=tmp)
+
+        spice_root = tmp / "Spice64"
+        if not (spice_root / "bin" / "ngspice_con.exe").is_file():
+            raise RuntimeError("Extracted ngspice archive missing Spice64/bin/ngspice_con.exe")
+
+        return copy_ngspice_minimal_tree(spice_root, dest_prefix, is_windows=True, quiet=quiet)
+
+
+def relocate_ngspice_unix(prefix: Path) -> None:
+    """Rewrite absolute codemodel/osdi paths in Unix spinit to match <prefix>/lib/ngspice."""
+    spinit = prefix / "share" / "ngspice" / "scripts" / "spinit"
+    if not spinit.is_file():
+        return
+    lib_ng = (prefix / "lib" / "ngspice").resolve().as_posix()
+    text = spinit.read_text(encoding="utf-8", errors="replace")
+
+    def _repl(match: re.Match) -> str:
+        kw = match.group(1)
+        fname = match.group(2)
+        target = f"{lib_ng}/{fname}"
+        if " " in target:
+            target = f'"{target}"'
+        return f"{kw} {target}"
+
+    updated = re.sub(
+        r'(?im)\b(codemodel|osdi)\s+["\']?[^\s"\']*lib/ngspice/([^\s"\']+\.(?:cm|osdi))["\']?',
+        _repl,
+        text,
+    )
+    if updated != text:
+        spinit.write_text(updated, encoding="utf-8", newline="\n")
+
+
+def copy_ngspice_minimal_tree(
+    src_root: Path, dest_prefix: Path, is_windows: bool, quiet: bool
+) -> Dict[str, Any]:
+    """Install stripped minimal ngspice runtime into <dest_prefix>/{bin,lib/ngspice,share/ngspice/scripts}."""
+    bin_dir = dest_prefix / "bin"
+    lib_dir = dest_prefix / "lib" / "ngspice"
+    scripts_dir = dest_prefix / "share" / "ngspice" / "scripts"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    lib_dir.mkdir(parents=True, exist_ok=True)
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+
+    installed_files: List[str] = []
+    if is_windows:
+        con_exe = src_root / "bin" / "ngspice_con.exe"
+        alt_exe = src_root / "bin" / "ngspice.exe"
+        src_exe = con_exe if con_exe.is_file() else alt_exe
+        if not src_exe.is_file():
+            raise RuntimeError(f"ngspice executable not found under {src_root / 'bin'}")
+        dst_exe = bin_dir / "ngspice.exe"
+        shutil.copy2(src_exe, dst_exe)
+        installed_files.append("bin/ngspice.exe")
+        for dll in ("libomp140.x86_64.dll", "sndfile.dll", "samplerate.dll"):
+            src_dll = src_root / "bin" / dll
+            if src_dll.is_file():
+                shutil.copy2(src_dll, bin_dir / dll)
+                installed_files.append(f"bin/{dll}")
+    else:
+        # Preserve real binary under lib/ngspice/bin/ngspice (keeping basename 'ngspice' for spinit $program)
+        # and install a relocatable wrapper at bin/ngspice that sets SPICE_SCRIPTS dynamically.
+        staged_real = src_root / "lib" / "ngspice" / "bin" / "ngspice"
+        src_exe = staged_real if staged_real.is_file() else (src_root / "bin" / "ngspice")
+        if not src_exe.is_file():
+            raise RuntimeError(f"ngspice executable not found under {src_root / 'bin'}")
+        real_dir = lib_dir / "bin"
+        real_dir.mkdir(parents=True, exist_ok=True)
+        dst_real = real_dir / "ngspice"
+        shutil.copy2(src_exe, dst_real)
+        mark_executable(dst_real)
+        installed_files.append("lib/ngspice/bin/ngspice")
+
+        dst_wrapper = bin_dir / "ngspice"
+        dst_wrapper.write_text(NGSPICE_UNIX_WRAPPER, encoding="utf-8", newline="\n")
+        mark_executable(dst_wrapper)
+        installed_files.append("bin/ngspice")
+
+    src_lib = src_root / "lib" / "ngspice"
+    cm_count = 0
+    osdi_count = 0
+    if src_lib.is_dir():
+        for f in sorted(src_lib.iterdir()):
+            if f.is_file() and f.suffix.lower() in (".cm", ".osdi"):
+                shutil.copy2(f, lib_dir / f.name)
+                installed_files.append(f"lib/ngspice/{f.name}")
+                if f.suffix.lower() == ".cm":
+                    cm_count += 1
+                else:
+                    osdi_count += 1
+
+    src_scripts = src_root / "share" / "ngspice" / "scripts"
+    script_names = ("spinit", "ciderinit", "devload", "setplot", "spectrum", "devaxis")
+    if src_scripts.is_dir():
+        for name in script_names:
+            sf = src_scripts / name
+            if sf.is_file():
+                shutil.copy2(sf, scripts_dir / name)
+                installed_files.append(f"share/ngspice/scripts/{name}")
+
+    if not is_windows:
+        relocate_ngspice_unix(dest_prefix)
+
+    log_info(
+        f"  [installed] ngspice minimal runtime ({cm_count} XSPICE .cm, {osdi_count} OSDI models)",
+        quiet,
+    )
+    return {
+        "files": installed_files,
+        "codemodels": cm_count,
+        "osdi_models": osdi_count,
+    }
+
+
+def build_ngspice_unix_from_source(
+    source_tarball: Path, dest_prefix: Path, configure_flags: List[str], quiet: bool
+) -> Dict[str, Any]:
+    """Compile minimal headless ngspice on Linux/macOS from verified source tarball."""
+    with tempfile.TemporaryDirectory(prefix="pa-ngspice-build-") as td:
+        tmp = Path(td)
+        safe_extract_tar(source_tarball, tmp)
+        src_dirs = [p for p in tmp.iterdir() if p.is_dir() and p.name.startswith("ngspice")]
+        if not src_dirs:
+            raise RuntimeError("Unexpected ngspice source archive structure")
+        src_dir = src_dirs[0]
+        build_dir = tmp / "build"
+        stage_dir = tmp / "stage"
+        build_dir.mkdir()
+        stage_dir.mkdir()
+
+        cmd_cfg = [str(src_dir / "configure"), f"--prefix={dest_prefix}", *configure_flags]
+        log_info(f"  [build] configuring ngspice: {' '.join(configure_flags)}", quiet)
+        subprocess.run(cmd_cfg, cwd=build_dir, check=True)
+        jobs = str(os.cpu_count() or 2)
+        subprocess.run(["make", f"-j{jobs}"], cwd=build_dir, check=True)
+        subprocess.run(["make", f"DESTDIR={stage_dir}", "install"], cwd=build_dir, check=True)
+
+        staged_prefix = stage_dir / str(dest_prefix).lstrip("/")
+        return copy_ngspice_minimal_tree(staged_prefix, dest_prefix, is_windows=False, quiet=quiet)
+
+
+def install_pa_verify_cli(prefix: Path, plat: str) -> Path:
+    """Install read-only pa-verify CLI under engines/pv-runtime/ and thin launchers under bin/."""
+    bin_dir = prefix / "bin"
+    runtime_dir = prefix / "engines" / "pv-runtime"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+
+    # Clean up legacy klayout-py shims if upgrading an older prefix
+    for legacy in ("klayout-py", "klayout-py.cmd"):
+        leg_path = bin_dir / legacy
+        if leg_path.is_file():
+            leg_path.unlink()
+
+    cli_py = runtime_dir / "pa_verify_cli.py"
+    cli_py.write_text(PA_VERIFY_CLI_PY, encoding="utf-8", newline="\n")
+    mark_executable(cli_py)
+
+    posix_launcher = bin_dir / "pa-verify"
+    posix_launcher.write_text(PA_VERIFY_LAUNCHER, encoding="utf-8", newline="\n")
+    mark_executable(posix_launcher)
+
+    if is_windows_platform(plat):
+        cmd_shim = bin_dir / "pa-verify.cmd"
+        cmd_content = (
+            "@echo off\r\n"
+            "setlocal\r\n"
+            "set \"PA_PY=python\"\r\n"
+            "where python >nul 2>nul || set \"PA_PY=py -3\"\r\n"
+            "%PA_PY% \"%~dp0..\\engines\\pv-runtime\\pa_verify_cli.py\" %*\r\n"
+            "exit /b %ERRORLEVEL%\r\n"
+        )
+        cmd_shim.write_text(cmd_content, encoding="utf-8", newline="")
+        return cmd_shim
+    return posix_launcher
+
+
+def install_pv_runtime_wheel(wheel_path: Path, prefix: Path, plat: str, quiet: bool) -> Dict[str, Any]:
+    sp_dir = prefix / "engines" / "pv-runtime" / "site-packages"
+    if sp_dir.exists():
+        shutil.rmtree(sp_dir)
+    sp_dir.mkdir(parents=True, exist_ok=True)
+    extracted = safe_extract_zip(wheel_path, sp_dir)
+    cli_bin = install_pa_verify_cli(prefix, plat)
+    log_info(
+        f"  [installed] pa-verify runtime -> {sp_dir} ({len(extracted)} files) + CLI {cli_bin.name}",
+        quiet,
+    )
+    return {
+        "site_packages": str(sp_dir),
+        "cli": str(cli_bin),
+        "wheel": wheel_path.name,
+        "file_count": len(extracted),
+    }
+
+
+def install_binaries_from_archive(
+    archive_path: Path, archive_type: str, expected_bins: List[str], bin_dir: Path, plat: str
+) -> List[str]:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    wanted = {exe_name(b, plat).lower(): exe_name(b, plat) for b in expected_bins}
+    found_names: List[str] = []
+    with tempfile.TemporaryDirectory(prefix="pa-extract-") as td:
+        tmp = Path(td)
+        if archive_type == "zip":
+            files = safe_extract_zip(archive_path, tmp)
+        elif archive_type in ("tar.gz", "tgz"):
+            files = safe_extract_tar(archive_path, tmp)
+        else:
+            raise RuntimeError(f"Unsupported binary archive type: {archive_type}")
+
+        for f in files:
+            key = f.name.lower()
+            if key in wanted:
+                dst = bin_dir / wanted[key]
+                shutil.copy2(f, dst)
+                mark_executable(dst)
+                found_names.append(dst.name)
+
+    missing = [v for v in wanted.values() if v not in found_names]
+    if missing:
+        raise RuntimeError(
+            f"Archive {archive_path.name} did not contain expected binaries: {', '.join(missing)}"
+        )
+    return sorted(found_names)
+
+
+def parse_kv_overrides(items: Optional[List[str]]) -> Dict[str, Path]:
+    result: Dict[str, Path] = {}
+    for raw in items or []:
+        if "=" not in raw:
+            raise ValueError(f"Expected NAME=PATH override, got: {raw!r}")
+        name, val = raw.split("=", 1)
+        name = name.strip()
+        path = Path(val.strip()).expanduser().resolve()
+        if not name:
+            raise ValueError(f"Empty key in override: {raw!r}")
+        result[name] = path
+    return result
+
+
+def install_local_bin_override(
+    tool_id: str,
+    tool_spec: Dict[str, Any],
+    src_path: Path,
+    prefix: Path,
+    plat: str,
+    quiet: bool,
+) -> Dict[str, Any]:
+    if not src_path.exists():
+        raise RuntimeError(f"--local-bin {tool_id}={src_path} does not exist")
+
+    bin_dir = prefix / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    expected_bins = tool_spec.get("binaries") or [tool_id]
+
+    if tool_id == "ngspice" and src_path.is_dir() and (src_path / "bin").is_dir():
+        info = copy_ngspice_minimal_tree(src_path, prefix, is_windows_platform(plat), quiet)
+        return {"source": "local-dir", "origin": str(src_path), **info}
+
+    if src_path.is_file():
+        lower = src_path.name.lower()
+        if lower.endswith(".zip"):
+            bins = install_binaries_from_archive(src_path, "zip", expected_bins, bin_dir, plat)
+            log_info(f"  [local-bin] {tool_id} extracted from {src_path.name} -> {', '.join(bins)}", quiet)
+            return {"source": "local-archive", "origin": str(src_path), "binaries": bins}
+        if lower.endswith(".tar.gz") or lower.endswith(".tgz"):
+            bins = install_binaries_from_archive(src_path, "tar.gz", expected_bins, bin_dir, plat)
+            log_info(f"  [local-bin] {tool_id} extracted from {src_path.name} -> {', '.join(bins)}", quiet)
+            return {"source": "local-archive", "origin": str(src_path), "binaries": bins}
+        target_name = exe_name(expected_bins[0], plat)
+        dst = bin_dir / target_name
+        shutil.copy2(src_path, dst)
+        mark_executable(dst)
+        log_info(f"  [local-bin] {tool_id} copied -> {dst}", quiet)
+        return {
+            "source": "local-bin",
+            "origin": str(src_path),
+            "binaries": [dst.name],
+            "sha256": sha256_file(dst),
+        }
+
+    if src_path.is_dir():
+        wanted = {exe_name(b, plat).lower(): exe_name(b, plat) for b in expected_bins}
+        copied: List[str] = []
+        for f in src_path.iterdir():
+            if f.is_file() and f.name.lower() in wanted:
+                dst = bin_dir / wanted[f.name.lower()]
+                shutil.copy2(f, dst)
+                mark_executable(dst)
+                copied.append(dst.name)
+        if not copied:
+            raise RuntimeError(
+                f"--local-bin {tool_id}={src_path} directory contains none of: {', '.join(wanted.values())}"
+            )
+        log_info(f"  [local-bin] {tool_id} copied {len(copied)} binary(ies) from {src_path}", quiet)
+        return {"source": "local-dir", "origin": str(src_path), "binaries": sorted(copied)}
+
+    raise RuntimeError(f"Unsupported --local-bin path for {tool_id}: {src_path}")
+
+
+def install_local_pdk(pdk_id: str, src_dir: Path, prefix: Path, quiet: bool) -> Dict[str, Any]:
+    if not src_dir.is_dir():
+        raise RuntimeError(f"--local-pdk {pdk_id}={src_dir} is not a directory")
+    meta_file = src_dir / "pdk.json"
+    if not meta_file.is_file():
+        raise RuntimeError(f"--local-pdk {pdk_id}={src_dir} missing pdk.json")
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    if meta.get("schema") != PDK_SCHEMA:
+        raise RuntimeError(
+            f"PDK {pdk_id} has invalid schema {meta.get('schema')!r}; expected {PDK_SCHEMA!r}"
+        )
+    dst_dir = prefix / "pdks" / pdk_id
+    if dst_dir.exists():
+        shutil.rmtree(dst_dir)
+    dst_dir.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    log_info(f"  [local-pdk] {pdk_id} -> {dst_dir}", quiet)
+    return {
+        "source": "local-pdk",
+        "origin": str(src_dir),
+        "path": str(dst_dir),
+        "version": meta.get("version"),
+        "schema": meta.get("schema"),
+    }
+
+
+def extract_pdk_archive(
+    archive_path: Path, archive_type: str, pdk_id: str, prefix: Path, quiet: bool, sha256: Optional[str] = None
+) -> Dict[str, Any]:
+    """Extract a release PDK archive cleanly into <prefix>/pdks/<pdk_id>/ without double-nesting."""
+    with tempfile.TemporaryDirectory(prefix=f"pa-pdk-{pdk_id}-") as td:
+        tmp = Path(td)
+        if archive_type == "zip":
+            safe_extract_zip(archive_path, tmp)
+        elif archive_type in ("tar.gz", "tgz"):
+            safe_extract_tar(archive_path, tmp)
+        else:
+            raise RuntimeError(f"Unsupported PDK archive type: {archive_type}")
+
+        if (tmp / pdk_id / "pdk.json").is_file():
+            src_root = tmp / pdk_id
+        elif (tmp / "pdk.json").is_file():
+            src_root = tmp
+        else:
+            subdirs = [d for d in tmp.iterdir() if d.is_dir() and (d / "pdk.json").is_file()]
+            if len(subdirs) == 1:
+                src_root = subdirs[0]
+            else:
+                raise RuntimeError(f"PDK archive {archive_path.name} missing pdk.json at expected root")
+
+        meta = json.loads((src_root / "pdk.json").read_text(encoding="utf-8"))
+        if meta.get("schema") != PDK_SCHEMA:
+            raise RuntimeError(
+                f"PDK {pdk_id} archive has invalid schema {meta.get('schema')!r}; expected {PDK_SCHEMA!r}"
+            )
+        dst_dir = prefix / "pdks" / pdk_id
+        if dst_dir.exists():
+            shutil.rmtree(dst_dir)
+        dst_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src_root, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
+    log_info(f"  [installed] pdk {pdk_id} {meta.get('version')} -> {dst_dir}", quiet)
+    return {
+        "source": "github-release",
+        "version": meta.get("version"),
+        "schema": meta.get("schema"),
+        "sha256": sha256,
+        "path": str(dst_dir),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Real Skills installation, verification, bundling, and agent harness syncing
+# ---------------------------------------------------------------------------
+
+
+def _should_skip_skill_relpath(rel_parts: Tuple[str, ...]) -> bool:
+    if not rel_parts:
+        return True
+    for part in rel_parts[:-1]:
+        if part.lower() in SKILL_SKIP_DIRS:
+            return True
+    fname = rel_parts[-1]
+    if fname == SKILL_MARKER_NAME:
+        return True
+    if Path(fname).suffix.lower() in SKILL_SKIP_EXTS:
+        return True
+    return False
+
+
+def copy_skill_tree(src_dir: Path, dst_dir: Path) -> int:
+    if not (src_dir / "SKILL.md").is_file():
+        raise RuntimeError(f"Skill directory missing SKILL.md: {src_dir}")
+    if src_dir.resolve() == dst_dir.resolve():
+        return sum(1 for f in dst_dir.rglob("*") if f.is_file() and f.name != SKILL_MARKER_NAME)
+    if dst_dir.exists():
+        shutil.rmtree(dst_dir)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for f in sorted(src_dir.rglob("*")):
+        if not f.is_file():
+            continue
+        rel = f.relative_to(src_dir)
+        if _should_skip_skill_relpath(rel.parts):
+            continue
+        target = dst_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, target)
+        count += 1
+    if not (dst_dir / "SKILL.md").is_file():
+        raise RuntimeError(f"Copied skill missing SKILL.md: {dst_dir}")
+    return count
+
+
+def extract_skill_subdir_from_archive(
+    archive_path: Path, archive_type: str, subdir: Optional[str], dst_dir: Path
+) -> int:
+    with tempfile.TemporaryDirectory(prefix="pa-skill-extract-") as td:
+        tmp = Path(td)
+        if archive_type == "zip":
+            safe_extract_zip(archive_path, tmp)
+        elif archive_type in ("tar.gz", "tgz"):
+            safe_extract_tar(archive_path, tmp)
+        else:
+            raise RuntimeError(f"Unsupported skill archive type: {archive_type}")
+
+        if subdir:
+            skill_root = (tmp / subdir).resolve()
+            if not (skill_root / "SKILL.md").is_file():
+                raise RuntimeError(f"Archive {archive_path.name} missing {subdir}/SKILL.md")
+        else:
+            candidates = sorted(tmp.rglob("SKILL.md"))
+            if not candidates:
+                raise RuntimeError(f"Archive {archive_path.name} contains no SKILL.md")
+            skill_root = candidates[0].parent
+        return copy_skill_tree(skill_root, dst_dir)
+
+
+def write_skill_marker(
+    skill_dir: Path,
+    skill_name: str,
+    version: str,
+    source: str,
+    sha256: Optional[str] = None,
+) -> None:
+    marker = {
+        "schema": "plain-analog-skill-marker/1",
+        "managed_by": SKILL_MANAGED_BY,
+        "skill": skill_name,
+        "version": version,
+        "source": source,
+        "sha256": sha256,
+        "installed_at": utc_now_iso(),
+    }
+    (skill_dir / SKILL_MARKER_NAME).write_text(
+        json.dumps(marker, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+
+
+def is_managed_skill_dir(skill_dir: Path) -> bool:
+    marker_path = skill_dir / SKILL_MARKER_NAME
+    if not marker_path.is_file():
+        return False
+    try:
+        data = json.loads(marker_path.read_text(encoding="utf-8"))
+        return data.get("managed_by") == SKILL_MANAGED_BY
+    except Exception:
+        return False
+
+
+def install_local_skill_override(
+    skill_name: str, src_path: Path, dst_dir: Path, version: str, quiet: bool
+) -> Dict[str, Any]:
+    if not src_path.exists():
+        raise RuntimeError(f"--local-skill {skill_name}={src_path} does not exist")
+    if src_path.is_dir():
+        count = copy_skill_tree(src_path, dst_dir)
+        write_skill_marker(dst_dir, skill_name, version, source=f"local-dir:{src_path}")
+        log_info(f"  [local-skill] {skill_name} -> {dst_dir} ({count} files)", quiet)
+        return {
+            "source": "local-dir",
+            "origin": str(src_path),
+            "path": str(dst_dir / "SKILL.md"),
+            "version": version,
+            "file_count": count,
+        }
+    if src_path.is_file():
+        lower = src_path.name.lower()
+        arc_type = "zip" if lower.endswith(".zip") else ("tar.gz" if lower.endswith((".tar.gz", ".tgz")) else "")
+        if not arc_type:
+            raise RuntimeError(f"Unsupported --local-skill archive format: {src_path}")
+        digest = sha256_file(src_path)
+        count = extract_skill_subdir_from_archive(src_path, arc_type, None, dst_dir)
+        write_skill_marker(dst_dir, skill_name, version, source=f"local-archive:{src_path.name}", sha256=digest)
+        log_info(f"  [local-skill] {skill_name} extracted -> {dst_dir} ({count} files)", quiet)
+        return {
+            "source": "local-archive",
+            "origin": str(src_path),
+            "path": str(dst_dir / "SKILL.md"),
+            "version": version,
+            "sha256": digest,
+            "file_count": count,
+        }
+    raise RuntimeError(f"Unsupported --local-skill path for {skill_name}: {src_path}")
+
+
+def resolve_skill_target_dirs(
+    targets: List[str],
+    custom_dirs: List[Path],
+    cwd: Optional[Path] = None,
+    home: Optional[Path] = None,
+) -> List[Path]:
+    h = (home or Path.home()).expanduser().resolve()
+    work = (cwd or Path.cwd()).resolve()
+    resolved: List[Path] = []
+
+    def _add(p: Path) -> None:
+        rp = p.expanduser().resolve()
+        if rp not in resolved:
+            resolved.append(rp)
+
+    tokens: List[str] = []
+    for raw in targets:
+        for tok in raw.split(","):
+            t = tok.strip().lower()
+            if t:
+                tokens.append(t)
+
+    for tok in tokens:
+        if tok == "none":
+            continue
+        if tok == "auto":
+            for parent, skills_sub in (
+                (h / ".codex", h / ".codex" / "skills"),
+                (h / ".claude", h / ".claude" / "skills"),
+                (h / ".agents", h / ".agents" / "skills"),
+                (work / ".agents", work / ".agents" / "skills"),
+            ):
+                if parent.is_dir():
+                    _add(skills_sub)
+        elif tok == "codex":
+            _add(h / ".codex" / "skills")
+        elif tok == "claude":
+            _add(h / ".claude" / "skills")
+        elif tok == "agents":
+            _add(h / ".agents" / "skills")
+        elif tok == "project":
+            _add(work / ".agents" / "skills")
+        else:
+            raise ValueError(
+                f"Unknown --skills-target {tok!r}; expected one of auto, none, codex, claude, agents, project"
+            )
+
+    for cdir in custom_dirs:
+        _add(cdir)
+
+    return resolved
+
+
+def sync_skills_to_targets(
+    prefix: Path,
+    skill_names: List[str],
+    target_dirs: List[Path],
+    dry_run: bool,
+    quiet: bool,
+) -> Tuple[Dict[str, List[str]], List[str]]:
+    deployed: Dict[str, List[str]] = {name: [] for name in skill_names}
+    warnings: List[str] = []
+    skills_root = prefix / "skills"
+
+    for tdir in target_dirs:
+        for name in skill_names:
+            src_dir = skills_root / name
+            if not dry_run and not (src_dir / "SKILL.md").is_file():
+                continue
+            dst_dir = tdir / name
+            if dst_dir.exists() and not is_managed_skill_dir(dst_dir):
+                msg = (
+                    f"Skipping skill sync '{name}' -> {dst_dir}: directory already exists without "
+                    f"PlainAnalog marker ({SKILL_MARKER_NAME}); refusing to overwrite user skill"
+                )
+                warnings.append(msg)
+                log_info(f"  [warn] {msg}", quiet)
+                continue
+            if not dry_run:
+                tdir.mkdir(parents=True, exist_ok=True)
+                if dst_dir.exists():
+                    shutil.rmtree(dst_dir)
+                shutil.copytree(src_dir, dst_dir)
+                log_info(f"  [sync-skill] {name} -> {dst_dir}", quiet)
+            deployed[name].append(str(dst_dir / "SKILL.md"))
+
+    if not dry_run:
+        deployed_file = skills_root / "deployed.json"
+        skills_root.mkdir(parents=True, exist_ok=True)
+        prev_skills: Dict[str, List[str]] = {}
+        if deployed_file.is_file():
+            try:
+                prev_data = json.loads(deployed_file.read_text(encoding="utf-8"))
+                prev_skills = prev_data.get("skills", {})
+            except Exception:
+                prev_skills = {}
+        merged: Dict[str, List[str]] = {}
+        for k in set(prev_skills) | set(deployed):
+            seen: List[str] = []
+            for p in prev_skills.get(k, []) + deployed.get(k, []):
+                if p not in seen and Path(p).is_file():
+                    seen.append(p)
+            if seen:
+                merged[k] = seen
+        ledger = {
+            "schema": "plain-analog-skills-deployed/1",
+            "updated_at": utc_now_iso(),
+            "targets": [str(t) for t in target_dirs],
+            "skills": merged,
+        }
+        deployed_file.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    return deployed, warnings
+
+
+def install_skills_into_prefix(
+    skills_index: Dict[str, Any],
+    prefix: Path,
+    mode: str,
+    bundle_root: Optional[Path],
+    local_skills: Dict[str, Path],
+    skills_targets: List[str],
+    skills_dirs: List[Path],
+    cache_dir: Path,
+    dry_run: bool,
+    quiet: bool,
+) -> Dict[str, Any]:
+    skills_root = prefix / "skills"
+    installed: Dict[str, Any] = {}
+    actions: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+
+    if not dry_run:
+        skills_root.mkdir(parents=True, exist_ok=True)
+        src_skills_meta_dir = (bundle_root / "skills") if (bundle_root and (bundle_root / "skills").is_dir()) else (SCRIPT_DIR / "skills")
+        for meta_name in ("index.json", "README.md"):
+            mf = src_skills_meta_dir / meta_name
+            if mf.is_file() and mf.resolve() != (skills_root / meta_name).resolve():
+                shutil.copy2(mf, skills_root / meta_name)
+
+    skill_entries = skills_index.get("skills", {})
+    ordered_names = list(skill_entries.keys())
+    for extra in local_skills:
+        if extra not in ordered_names:
+            ordered_names.append(extra)
+
+    for sname in ordered_names:
+        spec = skill_entries.get(sname, {})
+        ver = str(spec.get("tool_version") or "local")
+        dst_dir = skills_root / sname
+
+        if sname in local_skills:
+            actions.append({"skill": sname, "action": "local-skill", "source": str(local_skills[sname])})
+            if not dry_run:
+                installed[sname] = install_local_skill_override(sname, local_skills[sname], dst_dir, ver, quiet)
+            continue
+
+        if mode == "offline" and bundle_root is not None:
+            bundled_skill_dir = bundle_root / "skills" / sname
+            if (bundled_skill_dir / "SKILL.md").is_file():
+                actions.append({"skill": sname, "action": "install_from_bundle", "source": str(bundled_skill_dir)})
+                if not dry_run:
+                    count = copy_skill_tree(bundled_skill_dir, dst_dir)
+                    write_skill_marker(dst_dir, sname, ver, source="offline-bundle")
+                    log_info(f"  [skill] {sname} ({ver}) <- bundle ({count} files)", quiet)
+                    installed[sname] = {
+                        "source": "offline-bundle",
+                        "path": str(dst_dir / "SKILL.md"),
+                        "version": ver,
+                        "file_count": count,
+                    }
+                continue
+            if spec.get("status") == "upcoming":
+                msg = f"Skipping skill '{sname}' (status=upcoming; not in bundle; pass --local-skill {sname}=<dir>)"
+                warnings.append(msg)
+                actions.append({"skill": sname, "action": "skip_upcoming", "note": msg})
+                log_info(f"  [skip] {msg}", quiet)
+                continue
+            msg = f"Skill '{sname}' not present inside offline bundle {bundle_root}"
+            warnings.append(msg)
+            actions.append({"skill": sname, "action": "missing_in_bundle", "note": msg})
+            log_info(f"  [warn] {msg}", quiet)
+            continue
+
+        # Online mode
+        if spec.get("status") == "upcoming":
+            msg = f"Skipping skill '{sname}' (status=upcoming). Supply --local-skill {sname}=<dir> to install locally."
+            warnings.append(msg)
+            actions.append({"skill": sname, "action": "skip_upcoming", "note": msg})
+            log_info(f"  [skip] {msg}", quiet)
+            continue
+
+        stype = spec.get("source_type")
+        if stype == "bundled_local":
+            local_rel = spec.get("local_path") or f"skills/{sname}"
+            src_dir = (SCRIPT_DIR / local_rel).resolve()
+            actions.append({"skill": sname, "action": "install_bundled_local", "source": str(src_dir)})
+            if not dry_run:
+                count = copy_skill_tree(src_dir, dst_dir)
+                write_skill_marker(dst_dir, sname, ver, source="bundled-local")
+                log_info(f"  [skill] {sname} ({ver}) -> {dst_dir} ({count} files)", quiet)
+                installed[sname] = {
+                    "source": "bundled-local",
+                    "path": str(dst_dir / "SKILL.md"),
+                    "version": ver,
+                    "file_count": count,
+                }
+            continue
+
+        src_arc = spec.get("source_archive")
+        if isinstance(src_arc, dict) and src_arc.get("url"):
+            actions.append({
+                "skill": sname,
+                "action": "download_and_extract_skill",
+                "url": src_arc["url"],
+                "sha256": src_arc["sha256"],
+            })
+            if not dry_run:
+                arc_file = download_verified(
+                    src_arc["url"],
+                    src_arc["sha256"],
+                    cache_dir,
+                    src_arc["filename"],
+                    quiet=quiet,
+                    expected_size=src_arc.get("size"),
+                )
+                count = extract_skill_subdir_from_archive(
+                    arc_file, src_arc["archive_type"], src_arc.get("extract_subdir"), dst_dir
+                )
+                write_skill_marker(dst_dir, sname, ver, source="upstream-archive", sha256=src_arc["sha256"])
+                log_info(f"  [skill] {sname} ({ver}) verified & installed -> {dst_dir} ({count} files)", quiet)
+                installed[sname] = {
+                    "source": "upstream-archive",
+                    "path": str(dst_dir / "SKILL.md"),
+                    "version": ver,
+                    "sha256": src_arc["sha256"],
+                    "file_count": count,
+                }
+            continue
+
+        msg = f"No installable archive defined for skill '{sname}'"
+        warnings.append(msg)
+        actions.append({"skill": sname, "action": "skip_no_source", "note": msg})
+
+    # Target sync
+    effective_targets = skills_targets if skills_targets else (["none"] if dry_run else ["auto"])
+    target_dirs = resolve_skill_target_dirs(effective_targets, skills_dirs)
+    installed_names = list(installed.keys()) if not dry_run else [
+        a["skill"] for a in actions if a["action"] not in ("skip_upcoming", "missing_in_bundle", "skip_no_source")
+    ]
+    deployed_map, sync_warnings = sync_skills_to_targets(
+        prefix, installed_names, target_dirs, dry_run=dry_run, quiet=quiet
+    )
+    warnings.extend(sync_warnings)
+
+    return {
+        "schema": "plain-analog-skills-install/1",
+        "ok": True,
+        "mode": mode,
+        "dry_run": dry_run,
+        "prefix": str(prefix),
+        "actions": actions,
+        "installed_skills": installed,
+        "target_dirs": [str(t) for t in target_dirs],
+        "deployed_targets": deployed_map,
+        "warnings": warnings,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Manifest verification & compatibility matrix rendering
+# ---------------------------------------------------------------------------
+
+
+def verify_manifest_data(
+    manifest: Dict[str, Any],
+    skills_index: Optional[Dict[str, Any]] = None,
+    check_urls: bool = False,
+) -> Dict[str, Any]:
+    errors: List[str] = []
+    warnings: List[str] = []
+    checked_artifacts = 0
+    urls_to_check: List[Tuple[str, str]] = []
+
+    if manifest.get("schema") != MANIFEST_SCHEMA:
+        errors.append(f"Invalid schema: expected {MANIFEST_SCHEMA!r}, got {manifest.get('schema')!r}")
+
+    dist = manifest.get("distribution")
+    if not isinstance(dist, dict):
+        errors.append("Missing or invalid 'distribution' object")
+    else:
+        for req in ("name", "version", "channel", "updated_at", "default_prefix"):
+            if not dist.get(req):
+                errors.append(f"distribution.{req} is required")
+
+    platforms = manifest.get("platforms")
+    if not isinstance(platforms, list) or not platforms:
+        errors.append("Missing or empty 'platforms' list")
+        platforms = []
+
+    tools = manifest.get("tools")
+    if not isinstance(tools, dict) or not tools:
+        errors.append("Missing or empty 'tools' object")
+        tools = {}
+
+    pdks = manifest.get("pdks")
+    if not isinstance(pdks, dict) or not pdks:
+        errors.append("Missing or empty 'pdks' object")
+        pdks = {}
+
+    profiles = manifest.get("profiles")
+    if not isinstance(profiles, dict):
+        errors.append("Missing or invalid 'profiles' object")
+    else:
+        for prof_name in ("minimal", "full"):
+            if prof_name not in profiles:
+                errors.append(f"Missing required profile '{prof_name}'")
+        for prof_name, prof in profiles.items():
+            for t in prof.get("tools", []):
+                if t not in tools:
+                    errors.append(f"Profile '{prof_name}' references unknown tool '{t}'")
+            for p in prof.get("pdks", []):
+                if p not in pdks:
+                    errors.append(f"Profile '{prof_name}' references unknown PDK '{p}'")
+
+    def _validate_artifact(label: str, art: Dict[str, Any]) -> None:
+        nonlocal checked_artifacts
+        if "url" not in art and art.get("acquisition") in ("bundle_or_source_or_system", "system"):
+            return
+        checked_artifacts += 1
+        url = art.get("url", "")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            errors.append(f"{label}: URL must start with https:// (got {url!r})")
+        sha = art.get("sha256", "")
+        if not isinstance(sha, str) or not SHA256_RE.match(sha):
+            errors.append(f"{label}: invalid sha256 digest {sha!r}")
+        size = art.get("size")
+        if not isinstance(size, int) or size <= 0:
+            errors.append(f"{label}: size must be a positive integer")
+        if not art.get("filename"):
+            errors.append(f"{label}: missing filename")
+        if check_urls and isinstance(url, str) and url.startswith("https://"):
+            urls_to_check.append((label, url))
+
+    for tid, tspec in tools.items():
+        status = tspec.get("status")
+        if status not in ("available", "upcoming", "deprecated"):
+            errors.append(f"tools.{tid}: invalid status {status!r}")
+        for req in ("name", "role", "category", "license", "version"):
+            if not tspec.get(req):
+                errors.append(f"tools.{tid}.{req} is required")
+
+        if isinstance(tspec.get("source"), dict):
+            _validate_artifact(f"tools.{tid}.source", tspec["source"])
+
+        artifacts = tspec.get("artifacts", {})
+        if isinstance(artifacts, dict):
+            for p_key, art in artifacts.items():
+                if p_key not in platforms:
+                    errors.append(f"tools.{tid}.artifacts.{p_key}: unknown platform")
+                if isinstance(art, dict):
+                    _validate_artifact(f"tools.{tid}.artifacts.{p_key}", art)
+            if status == "available" and not artifacts and not tspec.get("python_wheels"):
+                errors.append(f"tools.{tid}: marked available but defines neither artifacts nor python_wheels")
+
+        skill_artifacts = tspec.get("skill_artifacts", {})
+        if isinstance(skill_artifacts, dict):
+            for p_key, art in skill_artifacts.items():
+                if p_key not in platforms:
+                    errors.append(f"tools.{tid}.skill_artifacts.{p_key}: unknown platform")
+                if isinstance(art, dict):
+                    _validate_artifact(f"tools.{tid}.skill_artifacts.{p_key}", art)
+
+        wheels = tspec.get("python_wheels", {})
+        if isinstance(wheels, dict):
+            for p_key, py_map in wheels.items():
+                if p_key not in platforms:
+                    errors.append(f"tools.{tid}.python_wheels.{p_key}: unknown platform")
+                if isinstance(py_map, dict):
+                    for py_tag, art in py_map.items():
+                        _validate_artifact(f"tools.{tid}.python_wheels.{p_key}.{py_tag}", art)
+
+        if status == "upcoming":
+            warnings.append(f"tools.{tid} is marked 'upcoming' (local override supported via --local-bin)")
+
+    for pid, pspec in pdks.items():
+        if pspec.get("pdk_schema") != PDK_SCHEMA:
+            errors.append(f"pdks.{pid}: pdk_schema must be {PDK_SCHEMA!r}")
+        if pspec.get("status") == "available" and not isinstance(pspec.get("artifact"), dict):
+            errors.append(f"pdks.{pid}: marked available but artifact is null")
+        if isinstance(pspec.get("artifact"), dict):
+            _validate_artifact(f"pdks.{pid}.artifact", pspec["artifact"])
+        if pspec.get("status") == "upcoming":
+            warnings.append(f"pdks.{pid} is marked 'upcoming' (local override supported via --local-pdk)")
+
+    # Validate skills/index.json entries if present
+    skill_count = 0
+    if isinstance(skills_index, dict) and skills_index.get("skills"):
+        if skills_index.get("schema") != SKILLS_SCHEMA:
+            errors.append(f"skills/index.json: invalid schema {skills_index.get('schema')!r}")
+        for sname, sspec in skills_index["skills"].items():
+            skill_count += 1
+            if sspec.get("source_type") == "bundled_local":
+                lpath = SCRIPT_DIR / (sspec.get("local_path") or f"skills/{sname}") / "SKILL.md"
+                if not lpath.is_file():
+                    errors.append(f"skills.{sname}: bundled local SKILL.md missing at {lpath}")
+            if isinstance(sspec.get("source_archive"), dict):
+                _validate_artifact(f"skills.{sname}.source_archive", sspec["source_archive"])
+
+    checked_urls = 0
+    if check_urls and urls_to_check:
+        def _probe_url(item: Tuple[str, str]) -> Optional[str]:
+            label, url = item
+            req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    if resp.status >= 400:
+                        return f"{label}: HTTP {resp.status} for {url}"
+                    return None
+            except Exception as exc:
+                return f"{label}: URL check failed for {url}: {exc}"
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            for err_msg in pool.map(_probe_url, urls_to_check):
+                checked_urls += 1
+                if err_msg:
+                    errors.append(err_msg)
+
+    return {
+        "schema": "plain-analog-manifest-verify/1",
+        "ok": len(errors) == 0,
+        "manifest_schema": manifest.get("schema"),
+        "distribution_version": (dist or {}).get("version"),
+        "tool_count": len(tools),
+        "pdk_count": len(pdks),
+        "skill_count": skill_count,
+        "verified_artifact_entries": checked_artifacts,
+        "checked_urls": checked_urls,
+        "warnings": warnings,
+        "errors": errors,
+    }
+
+
+def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
+    dist = manifest["distribution"]
+    platforms = manifest["platforms"]
+    tools = manifest["tools"]
+    pdks = manifest["pdks"]
+
+    lines: List[str] = [
+        "# PlainAnalog Toolchain Compatibility Matrix",
+        "",
+        "<!-- Auto-generated from manifest.json via `python bootstrap.py render-compat`. Do not hand-edit. -->",
+        "",
+        f"- **Manifest Schema**: `{manifest['schema']}`",
+        f"- **Distribution**: `{dist['name']}` `{dist['version']}` (`{dist['channel']}`)",
+        f"- **Updated**: `{dist['updated_at']}`",
+        f"- **Default Prefix**: `{dist['default_prefix']}`",
+        "",
+        "## Core Tools & Minimal Execution Engines",
+        "",
+        "| Tool | Category | Version | Format | Status | License | Upstream |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for tid, spec in tools.items():
+        fmt = spec.get("format_version") or "—"
+        repo = spec.get("upstream_repo") or spec.get("homepage") or "—"
+        if "/" in repo and not repo.startswith("http"):
+            repo_col = f"[`{repo}`](https://github.com/{repo})"
+        elif repo.startswith("http"):
+            repo_col = f"[{repo}]({repo})"
+        else:
+            repo_col = repo
+        lines.append(
+            f"| `{tid}` | {spec['category']} | `{spec['version']}` | `{fmt}` | **{spec['status']}** | `{spec['license']}` | {repo_col} |"
+        )
+
+    lines.extend([
+        "",
+        "## Platform Support Matrix",
+        "",
+        "| Tool | " + " | ".join(f"`{p}`" for p in platforms) + " |",
+        "|---|" + "|".join("---" for _ in platforms) + "|",
+    ])
+    for tid, spec in tools.items():
+        cells = []
+        wheels = spec.get("python_wheels", {})
+        arts = spec.get("artifacts", {})
+        for p in platforms:
+            if spec["status"] == "upcoming":
+                cells.append("Upcoming (`--local-bin`)")
+            elif p in wheels and wheels[p]:
+                tags = sorted(wheels[p].keys())
+                cells.append(f"PyPI wheel ({tags[0]}–{tags[-1]})")
+            elif p in arts:
+                art = arts[p]
+                acq = art.get("acquisition", "")
+                if acq == "bundle_or_source_or_system":
+                    cells.append("Offline bundle / source / system")
+                elif acq == "strip_7z":
+                    cells.append("Stripped minimal `.7z` / bundle")
+                else:
+                    cells.append(f"Prebuilt (`{art.get('archive_type', 'bin')}`)")
+            else:
+                cells.append("`--local-bin`")
+        lines.append(f"| `{tid}` | " + " | ".join(cells) + " |")
+
+    lines.extend([
+        "",
+        "## Open PDK Packs (`plain-analog-pdk/1`)",
+        "",
+        "| PDK ID | Default Profile | Version | Status | License | Upstream |",
+        "|---|---|---|---|---|---|",
+    ])
+    full_pdks = set(manifest.get("profiles", {}).get("full", {}).get("pdks", []))
+    for pid, spec in pdks.items():
+        repo = spec.get("upstream_repo", "plain-analog/pdks")
+        if spec.get("default"):
+            is_def = "Yes (`minimal`)"
+        elif pid in full_pdks:
+            is_def = "Optional (`full`)"
+        else:
+            is_def = "Optional (`--pdk`)"
+        lines.append(
+            f"| `{pid}` | {is_def} | `{spec['version']}` | **{spec['status']}** | `{spec['license']}` | [`{repo}`](https://github.com/{repo}) |"
+        )
+
+    lines.extend([
+        "",
+        "## Profiles",
+        "",
+        "| Profile | Tools | PDKs |",
+        "|---|---|---|",
+    ])
+    for pname, pspec in manifest["profiles"].items():
+        tlist = ", ".join(f"`{t}`" for t in pspec["tools"])
+        plist = ", ".join(f"`{p}`" for p in pspec["pdks"])
+        lines.append(f"| `{pname}` | {tlist} | {plist} |")
+
+    lines.extend([
+        "",
+        "## Minimal Engine Packaging Notes",
+        "",
+        "- **ngspice (`47`)**: Strips GUI executables, PDF manuals, and example trees. Keeps only the headless simulator binary (`ngspice`), `spinit` scripts, XSPICE code models (`*.cm`), and OSDI compact model plugins (`*.osdi`) (~19 MiB uncompressed on Windows). Linux and macOS Full Offline Bundles compile relocatable minimal headless `ngspice-47` from verified `ngspice-47.tar.gz`.",
+        "- **`pa-verify` (Headless Physical Verification CLI, runtime `0.30.14`)**: Read-only DRC/LVS CLI (`pa-verify drc|lvs|self-test|version`) powered by unmodified official zero-dependency PyPI `klayout` wheels (`GPL-3.0-or-later`, 13–28 MiB) extracted under `<prefix>/engines/pv-runtime/site-packages/`. Layout authoring uses Laylark 0.2 (`laylark`); verification engines remain swappable with external tools such as Magic/Netgen or commercial verifiers.",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Doctor diagnostics
+# ---------------------------------------------------------------------------
+
+
+def find_tool_binary(bin_name: str, prefix: Path, plat: str) -> Tuple[Optional[Path], str]:
+    target = exe_name(bin_name, plat)
+    if is_windows_platform(plat) and bin_name == "pa-verify":
+        cand_cmd = prefix / "bin" / "pa-verify.cmd"
+        if cand_cmd.is_file():
+            return cand_cmd, "prefix"
+    cand = prefix / "bin" / target
+    if cand.is_file():
+        return cand, "prefix"
+    found = shutil.which(bin_name)
+    if found:
+        return Path(found), "system_path"
+    return None, "none"
+
+
+def run_cmd(cmd: List[str], timeout: int = 20, env: Optional[Dict[str, str]] = None) -> Tuple[int, str, str]:
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+        return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+    except Exception as exc:
+        return -1, "", str(exc)
+
+
+def probe_pa_verify(prefix: Path, plat: str) -> Dict[str, Any]:
+    """Probe read-only pa-verify CLI and its encapsulated headless DRC/LVS runtime."""
+    cli_path, cli_src = find_tool_binary("pa-verify", prefix, plat)
+    prefix_cli_py = prefix / "engines" / "pv-runtime" / "pa_verify_cli.py"
+
+    if cli_path:
+        if cli_src == "prefix" and prefix_cli_py.is_file():
+            cmd = [sys.executable, str(prefix_cli_py), "self-test", "--json"]
+        else:
+            cmd = [str(cli_path), "self-test", "--json"]
+        rc, out, err = run_cmd(cmd, timeout=20)
+        if rc == 0 and out:
+            try:
+                info = json.loads(out)
+                drc_ok = bool(info.get("drc_region_engine"))
+                lvs_ok = bool(info.get("lvs_layout_to_netlist") and info.get("lvs_netlist_comparer"))
+                healthy = bool(info.get("ok") and drc_ok and lvs_ok)
+                return {
+                    "status": "ok" if healthy else "error",
+                    "source": cli_src,
+                    "path": str(cli_path),
+                    "version": info.get("version"),
+                    "details": {
+                        "cli_version": info.get("cli_version"),
+                        "runtime": info.get("runtime"),
+                        "site_packages": info.get("site_packages"),
+                        "drc_region_engine": drc_ok,
+                        "lvs_layout_to_netlist": bool(info.get("lvs_layout_to_netlist")),
+                        "lvs_netlist_comparer": bool(info.get("lvs_netlist_comparer")),
+                        "checks": info.get("checks", {}),
+                    },
+                }
+            except Exception as exc:
+                return {
+                    "status": "error",
+                    "source": cli_src,
+                    "path": str(cli_path),
+                    "version": None,
+                    "details": {"error": f"Failed to parse pa-verify self-test JSON: {exc}", "stderr": err},
+                }
+        return {
+            "status": "error",
+            "source": cli_src,
+            "path": str(cli_path),
+            "version": None,
+            "details": {"returncode": rc, "stderr": err[:400], "stdout": out[:400]},
+        }
+
+    return {
+        "status": "missing",
+        "source": "none",
+        "path": None,
+        "version": None,
+        "details": {},
+    }
+
+
+def load_installed_ledger(prefix: Path) -> Dict[str, Any]:
+    ledger = prefix / "installed.json"
+    if not ledger.is_file():
+        return {}
+    try:
+        data = json.loads(ledger.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def probe_skills(
+    skills_index: Dict[str, Any],
+    prefix: Path,
+    strict: bool,
+    warnings: List[str],
+    errors: List[str],
+    ignore_skills: bool = False,
+    skills_skipped_in_ledger: bool = False,
+) -> Dict[str, Any]:
+    skills_root = prefix / "skills"
+    deployed_file = skills_root / "deployed.json"
+    deployed_map: Dict[str, List[str]] = {}
+    if deployed_file.is_file():
+        try:
+            deployed_map = json.loads(deployed_file.read_text(encoding="utf-8")).get("skills", {})
+        except Exception:
+            deployed_map = {}
+
+    skip_missing_skills = bool(ignore_skills or (skills_skipped_in_ledger and not strict))
+    skip_reason = "ignored_by_flag" if ignore_skills else "installed_with_no_skills"
+
+    report: Dict[str, Any] = {}
+    entries = skills_index.get("skills", {})
+    known_names = list(entries.keys())
+    if skills_root.is_dir():
+        for child in sorted(skills_root.iterdir()):
+            if child.is_dir() and (child / "SKILL.md").is_file() and child.name not in known_names:
+                known_names.append(child.name)
+
+    for sname in known_names:
+        spec = entries.get(sname, {})
+        required = bool(spec.get("required", False))
+        m_status = str(spec.get("status", "local"))
+        skill_dir = skills_root / sname
+        skill_md = skill_dir / "SKILL.md"
+        marker_file = skill_dir / SKILL_MARKER_NAME
+        active_targets = [p for p in deployed_map.get(sname, []) if Path(p).is_file()]
+
+        if skill_md.is_file():
+            ver = spec.get("tool_version")
+            source = "prefix"
+            if marker_file.is_file():
+                try:
+                    mdata = json.loads(marker_file.read_text(encoding="utf-8"))
+                    ver = mdata.get("version") or ver
+                    source = mdata.get("source") or source
+                except Exception:
+                    pass
+            report[sname] = {
+                "status": "ok",
+                "required": required,
+                "manifest_status": m_status,
+                "version": str(ver) if ver else None,
+                "path": str(skill_md),
+                "deployed_targets": active_targets,
+                "details": {"source": source, "managed_marker": marker_file.is_file()},
+            }
+        elif skip_missing_skills:
+            report[sname] = {
+                "status": "skipped",
+                "required": required,
+                "manifest_status": m_status,
+                "version": None,
+                "path": None,
+                "deployed_targets": active_targets,
+                "details": {"reason": skip_reason},
+            }
+        else:
+            if not required:
+                status = "optional_missing"
+            elif m_status == "upcoming":
+                status = "missing_upcoming"
+                msg = f"Skill '{sname}' is marked 'upcoming' and not yet installed (pass --local-skill {sname}=<dir>)"
+                if strict:
+                    errors.append(msg)
+                else:
+                    warnings.append(msg)
+            else:
+                status = "missing"
+                errors.append(f"Required skill '{sname}' missing from {skills_root} (run `bootstrap.py install-skills`)")
+            report[sname] = {
+                "status": status,
+                "required": required,
+                "manifest_status": m_status,
+                "version": None,
+                "path": None,
+                "deployed_targets": active_targets,
+                "details": {},
+            }
+    return report
+
+
+def run_doctor(
+    manifest: Dict[str, Any],
+    prefix: Path,
+    strict: bool = False,
+    skills_index: Optional[Dict[str, Any]] = None,
+    ignore_skills: bool = False,
+) -> Dict[str, Any]:
+    plat = detect_platform()
+    warnings: List[str] = []
+    errors: List[str] = []
+    tools_report: Dict[str, Any] = {}
+    pdks_report: Dict[str, Any] = {}
+
+    for tid, spec in manifest["tools"].items():
+        if spec.get("category") == "viewer":
+            viewer_dir = prefix / "engines" / tid
+            present = viewer_dir.is_dir() and any(viewer_dir.iterdir())
+            tools_report[tid] = {
+                "status": "ok" if present else "optional_missing",
+                "required": False,
+                "manifest_status": spec["status"],
+                "source": "prefix" if present else "none",
+                "path": str(viewer_dir) if present else None,
+                "version": spec["version"] if present else None,
+                "expected_version": spec["version"],
+                "details": {"optional": True},
+            }
+            continue
+
+        required = bool(spec.get("required", False))
+        m_status = spec["status"]
+        expected_ver = spec.get("version")
+
+        if tid == "pa-verify":
+            pvres = probe_pa_verify(prefix, plat)
+            entry = {
+                "status": pvres["status"],
+                "required": required,
+                "manifest_status": m_status,
+                "source": pvres["source"],
+                "path": pvres["path"],
+                "version": pvres["version"],
+                "expected_version": expected_ver,
+                "details": pvres.get("details", {}),
+            }
+            tools_report[tid] = entry
+            if entry["status"] != "ok":
+                errors.append("pa-verify headless physical verification runtime is missing or unhealthy")
+            continue
+
+        vc = spec.get("version_check") or {}
+        bin_name = vc.get("binary") or (spec.get("binaries") or [tid])[0]
+        bin_path, src = find_tool_binary(bin_name, prefix, plat)
+        if bin_path is None:
+            if not required:
+                status = "optional_missing"
+            elif m_status == "upcoming":
+                status = "missing_upcoming"
+                msg = f"{tid} is marked 'upcoming' and not yet installed (pass --local-bin {tid}=<path>)"
+                if strict:
+                    errors.append(msg)
+                else:
+                    warnings.append(msg)
+            else:
+                status = "missing"
+                errors.append(f"Required tool '{tid}' not found in {prefix / 'bin'} or PATH")
+            tools_report[tid] = {
+                "status": status,
+                "required": required,
+                "manifest_status": m_status,
+                "source": "none",
+                "path": None,
+                "version": None,
+                "expected_version": expected_ver,
+                "details": {},
+            }
+            continue
+
+        env = os.environ.copy()
+        prefix_bin = str(prefix / "bin")
+        env["PATH"] = prefix_bin + os.pathsep + env.get("PATH", "")
+        rc, out, err = run_cmd([str(bin_path), *(vc.get("args") or ["--version"])], timeout=20, env=env)
+        combined = out or err
+        parsed_ver: Optional[str] = None
+        details: Dict[str, Any] = {}
+
+        if rc != 0:
+            tools_report[tid] = {
+                "status": "error",
+                "required": required,
+                "manifest_status": m_status,
+                "source": src,
+                "path": str(bin_path),
+                "version": None,
+                "expected_version": expected_ver,
+                "details": {"returncode": rc, "stderr": err[:400], "stdout": out[:400]},
+            }
+            if required or strict:
+                errors.append(f"Tool '{tid}' failed version probe (rc={rc})")
+            else:
+                warnings.append(f"Optional tool '{tid}' failed version probe (rc={rc})")
+            continue
+
+        parse_mode = vc.get("parse", "stdout")
+        if parse_mode == "json":
+            for line in out.splitlines():
+                line = line.strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if vc.get("field", "version") in obj:
+                    parsed_ver = str(obj[vc.get("field", "version")])
+                    if tid == "toa" and isinstance(obj.get("tools"), list):
+                        details["subtools_found"] = len(obj["tools"])
+                        details["subtools_prefixes"] = [t.get("prefix") for t in obj["tools"]]
+                        details["format_version"] = obj.get("toa")
+                    break
+        elif parse_mode == "regex":
+            m = re.search(vc.get("pattern", r"([0-9]+\.[0-9]+(?:\.[0-9]+)?)"), combined)
+            if m:
+                parsed_ver = m.group(1)
+            meaningful = [ln.strip() for ln in combined.splitlines() if ln.strip() and set(ln.strip()) != {"*"}]
+            details["raw_version_line"] = meaningful[0] if meaningful else ""
+        else:
+            parsed_ver = combined.splitlines()[0] if combined else None
+
+        if tid == "toa":
+            expected_sub = len(spec.get("binaries", [])) - 1
+            found_sub = details.get("subtools_found", 0)
+            if found_sub < expected_sub:
+                warnings.append(
+                    f"toa reported {found_sub}/{expected_sub} sub-tools (expected all 9 toa-* binaries in prefix/bin)"
+                )
+
+        if tid == "ngspice" and src == "prefix":
+            spinit = prefix / "share" / "ngspice" / "scripts" / "spinit"
+            lib_dir = prefix / "lib" / "ngspice"
+            cms = list(lib_dir.glob("*.cm")) if lib_dir.is_dir() else []
+            osdis = list(lib_dir.glob("*.osdi")) if lib_dir.is_dir() else []
+            details["spinit_present"] = spinit.is_file()
+            details["codemodels_count"] = len(cms)
+            details["osdi_count"] = len(osdis)
+            if not spinit.is_file():
+                warnings.append("ngspice installed in prefix without share/ngspice/scripts/spinit")
+
+        tools_report[tid] = {
+            "status": "ok",
+            "required": required,
+            "manifest_status": m_status,
+            "source": src,
+            "path": str(bin_path),
+            "version": parsed_ver,
+            "expected_version": expected_ver,
+            "details": details,
+        }
+
+    # Check skills (auto-skip if prefix was installed with --no-skills unless --strict demands them)
+    s_index = skills_index if skills_index is not None else load_skills_index()
+    ledger = load_installed_ledger(prefix)
+    skills_skipped_in_ledger = ledger.get("skills_installed") is False
+    skills_report = probe_skills(
+        s_index,
+        prefix,
+        strict=strict,
+        warnings=warnings,
+        errors=errors,
+        ignore_skills=ignore_skills,
+        skills_skipped_in_ledger=skills_skipped_in_ledger,
+    )
+
+    # Check PDKs in manifest and any extra directories under <prefix>/pdks
+    pdks_root = prefix / "pdks"
+    known_pdk_ids = list(manifest["pdks"].keys())
+    if pdks_root.is_dir():
+        for child in sorted(pdks_root.iterdir()):
+            if child.is_dir() and child.name not in known_pdk_ids:
+                known_pdk_ids.append(child.name)
+
+    for pid in known_pdk_ids:
+        pspec = manifest["pdks"].get(pid, {})
+        is_default = bool(pspec.get("default", False))
+        m_status = pspec.get("status", "local")
+        pdir = pdks_root / pid
+        pjson = pdir / "pdk.json"
+        if pjson.is_file():
+            try:
+                pmeta = json.loads(pjson.read_text(encoding="utf-8"))
+                valid = pmeta.get("schema") == PDK_SCHEMA
+                pdks_report[pid] = {
+                    "status": "ok" if valid else "invalid",
+                    "default": is_default,
+                    "path": str(pdir),
+                    "schema": pmeta.get("schema"),
+                    "version": pmeta.get("version"),
+                    "details": {"id": pmeta.get("id", pid)},
+                }
+                if not valid:
+                    errors.append(f"PDK '{pid}' has unexpected schema {pmeta.get('schema')!r}")
+            except Exception as exc:
+                pdks_report[pid] = {
+                    "status": "invalid",
+                    "default": is_default,
+                    "path": str(pdir),
+                    "schema": None,
+                    "version": None,
+                    "details": {"error": str(exc)},
+                }
+                errors.append(f"PDK '{pid}' pdk.json failed to parse: {exc}")
+        else:
+            if not is_default:
+                status = "optional_missing"
+            elif m_status == "upcoming":
+                status = "missing_upcoming"
+                msg = f"Default PDK '{pid}' is marked 'upcoming' and not yet installed (pass --local-pdk {pid}=<dir>)"
+                if strict:
+                    errors.append(msg)
+                else:
+                    warnings.append(msg)
+            else:
+                status = "missing"
+                errors.append(f"Default PDK '{pid}' is missing from {pdks_root}")
+            pdks_report[pid] = {
+                "status": status,
+                "default": is_default,
+                "path": None,
+                "schema": None,
+                "version": None,
+                "details": {},
+            }
+
+    env_sh = prefix / "env.sh"
+    env_ps1 = prefix / "env.ps1"
+    return {
+        "schema": DOCTOR_SCHEMA,
+        "ok": len(errors) == 0,
+        "strict": strict,
+        "timestamp": utc_now_iso(),
+        "platform": plat,
+        "python": {
+            "version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
+            "cp_tag": python_cp_tag(),
+            "executable": sys.executable,
+        },
+        "prefix": str(prefix),
+        "env_scripts": {
+            "sh": str(env_sh) if env_sh.is_file() else None,
+            "ps1": str(env_ps1) if env_ps1.is_file() else None,
+        },
+        "tools": tools_report,
+        "skills": skills_report,
+        "pdks": pdks_report,
+        "warnings": warnings,
+        "errors": errors,
+    }
+
+
+def write_installed_ledger(prefix: Path, payload: Dict[str, Any]) -> None:
+    prefix.mkdir(parents=True, exist_ok=True)
+    ledger = prefix / "installed.json"
+    ledger.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Online & Offline install commands
+# ---------------------------------------------------------------------------
+
+
+def cmd_install_online(
+    manifest: Dict[str, Any],
+    skills_index: Dict[str, Any],
+    prefix: Path,
+    profile_name: str,
+    requested_pdks: List[str],
+    local_bins: Dict[str, Path],
+    local_pdks: Dict[str, Path],
+    local_skills: Dict[str, Path],
+    skip_skills: bool,
+    skills_targets: List[str],
+    skills_dirs: List[Path],
+    configure_path: bool,
+    shell_profile: Optional[Path],
+    build_ngspice: bool,
+    dry_run: bool,
+    quiet: bool,
+) -> Dict[str, Any]:
+    plat = detect_platform()
+    cp = python_cp_tag()
+    if profile_name not in manifest["profiles"]:
+        raise RuntimeError(f"Unknown profile {profile_name!r}; expected one of {list(manifest['profiles'])}")
+
+    profile = manifest["profiles"][profile_name]
+    selected_tools: List[str] = list(profile["tools"])
+    for extra_t in local_bins:
+        if extra_t in manifest["tools"] and extra_t not in selected_tools:
+            selected_tools.append(extra_t)
+
+    selected_pdks: List[str] = list(requested_pdks) if requested_pdks else list(profile["pdks"])
+    for extra_p in local_pdks:
+        if extra_p not in selected_pdks:
+            selected_pdks.append(extra_p)
+
+    cache_dir = prefix / ".cache"
+    actions: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+    installed_tools: Dict[str, Any] = {}
+    installed_pdks: Dict[str, Any] = {}
+
+    log_info(
+        f"PlainAnalog online install -> prefix={prefix} platform={plat} python={cp} profile={profile_name}",
+        quiet,
+    )
+
+    for tid in selected_tools:
+        spec = manifest["tools"][tid]
+        if tid in local_bins:
+            src = local_bins[tid]
+            actions.append({"tool": tid, "action": "local-bin", "source": str(src)})
+            if not dry_run:
+                installed_tools[tid] = install_local_bin_override(tid, spec, src, prefix, plat, quiet)
+            continue
+
+        if spec["status"] == "upcoming":
+            msg = f"Skipping '{tid}' (status=upcoming). Supply --local-bin {tid}=<path> to install locally."
+            warnings.append(msg)
+            actions.append({"tool": tid, "action": "skip_upcoming", "note": msg})
+            log_info(f"  [skip] {msg}", quiet)
+            continue
+
+        if tid == "pa-verify":
+            wheels_for_plat = spec.get("python_wheels", {}).get(plat, {})
+            wheel_art = wheels_for_plat.get(cp)
+            if not wheel_art:
+                msg = (
+                    f"No pinned pa-verify runtime wheel for ({plat}, {cp}); "
+                    f"supported Python tags: {', '.join(sorted(wheels_for_plat.keys()))}"
+                )
+                warnings.append(msg)
+                actions.append({"tool": tid, "action": "skip_unsupported_python", "note": msg})
+                log_info(f"  [warn] {msg}", quiet)
+                continue
+            actions.append({
+                "tool": tid,
+                "action": "download_and_extract_wheel",
+                "url": wheel_art["url"],
+                "sha256": wheel_art["sha256"],
+            })
+            if not dry_run:
+                whl = download_verified(
+                    wheel_art["url"],
+                    wheel_art["sha256"],
+                    cache_dir,
+                    wheel_art["filename"],
+                    quiet=quiet,
+                    expected_size=wheel_art.get("size"),
+                )
+                installed_tools[tid] = {
+                    "version": spec["version"],
+                    "sha256": wheel_art["sha256"],
+                    **install_pv_runtime_wheel(whl, prefix, plat, quiet),
+                }
+            continue
+
+        if tid == "ngspice":
+            art = spec.get("artifacts", {}).get(plat)
+            if not art:
+                warnings.append(f"No ngspice entry for platform {plat}")
+                continue
+            acq = art.get("acquisition", "")
+            if acq == "strip_7z":
+                actions.append({
+                    "tool": tid,
+                    "action": "download_and_strip_7z",
+                    "url": art["url"],
+                    "sha256": art["sha256"],
+                })
+                if not dry_run:
+                    arc = download_verified(
+                        art["url"],
+                        art["sha256"],
+                        cache_dir,
+                        art["filename"],
+                        quiet=quiet,
+                        expected_size=art.get("size"),
+                    )
+                    res = extract_ngspice_windows_minimal(arc, prefix, quiet)
+                    installed_tools[tid] = {
+                        "version": spec["version"],
+                        "source": "upstream-7z-stripped",
+                        "sha256": art["sha256"],
+                        **res,
+                    }
+            elif acq == "bundle_or_source_or_system":
+                sys_ng = shutil.which("ngspice")
+                if build_ngspice:
+                    src_art = spec["source"]
+                    actions.append({
+                        "tool": tid,
+                        "action": "build_from_source",
+                        "url": src_art["url"],
+                        "sha256": src_art["sha256"],
+                    })
+                    if not dry_run:
+                        tar = download_verified(
+                            src_art["url"],
+                            src_art["sha256"],
+                            cache_dir,
+                            src_art["filename"],
+                            quiet=quiet,
+                            expected_size=src_art.get("size"),
+                        )
+                        flags = spec.get("minimal_strip_spec", {}).get("unix_configure_flags", [])
+                        res = build_ngspice_unix_from_source(tar, prefix, flags, quiet)
+                        installed_tools[tid] = {
+                            "version": spec["version"],
+                            "source": "source-build",
+                            "sha256": src_art["sha256"],
+                            **res,
+                        }
+                elif sys_ng:
+                    actions.append({"tool": tid, "action": "use_system_path", "path": sys_ng})
+                    log_info(f"  [system] ngspice found on PATH: {sys_ng}", quiet)
+                    installed_tools[tid] = {"version": "system", "source": "system_path", "path": sys_ng}
+                else:
+                    hint = art.get("system_install_hint", "Install ngspice or use the Full Offline Bundle")
+                    msg = f"ngspice not found on PATH for {plat}. Hint: {hint} (or pass --build-ngspice)"
+                    warnings.append(msg)
+                    actions.append({"tool": tid, "action": "missing_hint", "note": msg})
+                    log_info(f"  [warn] {msg}", quiet)
+            continue
+
+        if spec.get("category") == "viewer":
+            art = spec.get("artifacts", {}).get(plat)
+            if not art:
+                warnings.append(f"No {tid} artifact for platform {plat}")
+                continue
+            actions.append({"tool": tid, "action": "download_optional", "url": art["url"], "sha256": art["sha256"]})
+            if not dry_run:
+                arc = download_verified(
+                    art["url"],
+                    art["sha256"],
+                    cache_dir,
+                    art["filename"],
+                    quiet=quiet,
+                    expected_size=art.get("size"),
+                )
+                vdir = prefix / "engines" / tid
+                vdir.mkdir(parents=True, exist_ok=True)
+                if art["archive_type"] == "zip":
+                    safe_extract_zip(arc, vdir)
+                else:
+                    dst = vdir / art["filename"]
+                    shutil.copy2(arc, dst)
+                    mark_executable(dst)
+                installed_tools[tid] = {"version": spec["version"], "path": str(vdir), "sha256": art["sha256"]}
+            continue
+
+        art = spec.get("artifacts", {}).get(plat)
+        if not art:
+            msg = f"No prebuilt artifact for '{tid}' on {plat} (supply --local-bin {tid}=<path>)"
+            warnings.append(msg)
+            actions.append({"tool": tid, "action": "skip_unsupported_platform", "note": msg})
+            log_info(f"  [warn] {msg}", quiet)
+            continue
+
+        actions.append({
+            "tool": tid,
+            "action": "download_and_extract",
+            "url": art["url"],
+            "sha256": art["sha256"],
+        })
+        if not dry_run:
+            arc = download_verified(
+                art["url"],
+                art["sha256"],
+                cache_dir,
+                art["filename"],
+                quiet=quiet,
+                expected_size=art.get("size"),
+            )
+            bins = install_binaries_from_archive(
+                arc, art["archive_type"], spec.get("binaries") or [tid], prefix / "bin", plat
+            )
+            log_info(f"  [installed] {tid} {spec['version']} -> {len(bins)} binary(ies)", quiet)
+            installed_tools[tid] = {
+                "version": spec["version"],
+                "release_tag": spec.get("release_tag"),
+                "source": "github-release",
+                "sha256": art["sha256"],
+                "binaries": bins,
+            }
+
+    # Skills installation & optional harness sync
+    skills_res: Optional[Dict[str, Any]] = None
+    if not skip_skills:
+        skills_res = install_skills_into_prefix(
+            skills_index=skills_index,
+            prefix=prefix,
+            mode="online",
+            bundle_root=None,
+            local_skills=local_skills,
+            skills_targets=skills_targets,
+            skills_dirs=skills_dirs,
+            cache_dir=cache_dir,
+            dry_run=dry_run,
+            quiet=quiet,
+        )
+        warnings.extend(skills_res.get("warnings", []))
+
+    # PDKs
+    for pid in selected_pdks:
+        if pid in local_pdks:
+            actions.append({"pdk": pid, "action": "local-pdk", "source": str(local_pdks[pid])})
+            if not dry_run:
+                installed_pdks[pid] = install_local_pdk(pid, local_pdks[pid], prefix, quiet)
+            continue
+        pspec = manifest["pdks"].get(pid)
+        if not pspec:
+            warnings.append(f"Unknown PDK '{pid}' requested (supply --local-pdk {pid}=<dir>)")
+            continue
+        if pspec["status"] == "upcoming" or not pspec.get("artifact"):
+            msg = f"Skipping PDK '{pid}' (status={pspec['status']}). Supply --local-pdk {pid}=<dir> to install locally."
+            warnings.append(msg)
+            actions.append({"pdk": pid, "action": "skip_upcoming", "note": msg})
+            log_info(f"  [skip] {msg}", quiet)
+            continue
+        art = pspec["artifact"]
+        actions.append({"pdk": pid, "action": "download_and_extract_pdk", "url": art["url"], "sha256": art["sha256"]})
+        if not dry_run:
+            arc = download_verified(
+                art["url"], art["sha256"], cache_dir, art["filename"], quiet=quiet, expected_size=art.get("size")
+            )
+            installed_pdks[pid] = extract_pdk_archive(
+                arc, art["archive_type"], pid, prefix, quiet, sha256=art["sha256"]
+            )
+
+    env_scripts: Dict[str, str] = {}
+    path_config: Dict[str, Any] = {"action": "skipped"}
+    if not dry_run:
+        env_scripts = write_env_scripts(prefix)
+    if configure_path:
+        path_config = configure_environment_path(prefix, shell_profile=shell_profile, dry_run=dry_run)
+        if not dry_run:
+            log_info(f"  [path] {path_config['method']} ({path_config['action']}) -> {path_config['target']}", quiet)
+
+    result = {
+        "schema": "plain-analog-install/1",
+        "ok": True,
+        "mode": "online",
+        "dry_run": dry_run,
+        "timestamp": utc_now_iso(),
+        "distribution_version": manifest["distribution"]["version"],
+        "platform": plat,
+        "python_cp": cp,
+        "profile": profile_name,
+        "prefix": str(prefix),
+        "env_scripts": env_scripts,
+        "path_config": path_config,
+        "actions": actions,
+        "installed_tools": installed_tools,
+        "skills_installed": not skip_skills,
+        "installed_skills": (skills_res or {}).get("installed_skills", {}),
+        "skills_deployed_targets": (skills_res or {}).get("deployed_targets", {}),
+        "installed_pdks": installed_pdks,
+        "warnings": warnings,
+    }
+    if not dry_run:
+        write_installed_ledger(prefix, result)
+    return result
+
+
+def verify_bundle_checksums(bundle_root: Path, quiet: bool) -> int:
+    sums_file = bundle_root / "BUNDLE-SHA256SUMS"
+    if not sums_file.is_file():
+        return 0
+    verified = 0
+    for line in sums_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        expected, rel = parts[0].strip().lower(), parts[1].strip().lstrip("*")
+        fpath = (bundle_root / rel).resolve()
+        if not fpath.is_file():
+            raise RuntimeError(f"Bundle integrity error: missing file {rel}")
+        actual = sha256_file(fpath)
+        if actual != expected:
+            raise RuntimeError(f"Bundle integrity error for {rel}: expected {expected}, got {actual}")
+        verified += 1
+    log_info(f"  [verified] {verified} bundled files matched BUNDLE-SHA256SUMS", quiet)
+    return verified
+
+
+def cmd_install_offline(
+    manifest: Dict[str, Any],
+    skills_index: Dict[str, Any],
+    bundle_path: Path,
+    auto_detected: bool,
+    prefix: Path,
+    local_bins: Dict[str, Path],
+    local_pdks: Dict[str, Path],
+    local_skills: Dict[str, Path],
+    skip_skills: bool,
+    skills_targets: List[str],
+    skills_dirs: List[Path],
+    configure_path: bool,
+    shell_profile: Optional[Path],
+    dry_run: bool,
+    quiet: bool,
+) -> Dict[str, Any]:
+    plat = detect_platform()
+    cp = python_cp_tag()
+    if not bundle_path.exists():
+        raise RuntimeError(f"Offline bundle not found: {bundle_path}")
+
+    tag = " (auto-detected self-bundle)" if auto_detected else ""
+    log_info(f"PlainAnalog offline install{tag} <- bundle={bundle_path} -> prefix={prefix}", quiet)
+    warnings: List[str] = []
+    installed_tools: Dict[str, Any] = {}
+    installed_pdks: Dict[str, Any] = {}
+    skills_res: Optional[Dict[str, Any]] = None
+
+    with tempfile.TemporaryDirectory(prefix="pa-offline-") as td:
+        if bundle_path.is_dir():
+            root = bundle_path
+        else:
+            root = Path(td) / "bundle"
+            root.mkdir()
+            lower = bundle_path.name.lower()
+            if lower.endswith(".zip"):
+                safe_extract_zip(bundle_path, root)
+            elif lower.endswith(".tar.gz") or lower.endswith(".tgz"):
+                safe_extract_tar(bundle_path, root)
+            else:
+                raise RuntimeError(f"Unsupported offline bundle format: {bundle_path.name}")
+            entries = list(root.iterdir())
+            if len(entries) == 1 and entries[0].is_dir():
+                root = entries[0]
+
+        verified_files = verify_bundle_checksums(root, quiet)
+        meta_path = root / "bundle-meta.json"
+        bundle_meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+        if bundle_meta.get("platform") and bundle_meta["platform"] != plat:
+            warnings.append(
+                f"Bundle platform is {bundle_meta['platform']}, current host is {plat}"
+            )
+
+        if not dry_run:
+            # Copy bin/, lib/, share/, pdks/ (skills handled via install_skills_into_prefix so markers & sync work)
+            for sub in ("bin", "lib", "share", "pdks"):
+                src_sub = root / sub
+                if src_sub.is_dir():
+                    dst_sub = prefix / sub
+                    shutil.copytree(src_sub, dst_sub, dirs_exist_ok=True)
+                    if sub == "bin":
+                        for f in dst_sub.iterdir():
+                            if f.is_file():
+                                mark_executable(f)
+
+            if not is_windows_platform(plat):
+                ng_real = prefix / "lib" / "ngspice" / "bin" / "ngspice"
+                if ng_real.is_file():
+                    mark_executable(ng_real)
+                relocate_ngspice_unix(prefix)
+
+            wheels_dir = root / "wheels" / "pv-runtime"
+            if not wheels_dir.is_dir():
+                wheels_dir = root / "wheels" / "klayout"
+            if wheels_dir.is_dir():
+                matches = sorted(wheels_dir.glob(f"klayout-*-{cp}-*.whl"))
+                if matches:
+                    installed_tools["pa-verify"] = install_pv_runtime_wheel(matches[0], prefix, plat, quiet)
+                else:
+                    avail = [p.name for p in sorted(wheels_dir.glob("*.whl"))]
+                    warnings.append(
+                        f"Offline bundle has no pa-verify runtime wheel for {cp}; available: {', '.join(avail) or 'none'}"
+                    )
+
+            for tid, src in local_bins.items():
+                if tid in manifest["tools"]:
+                    installed_tools[tid] = install_local_bin_override(
+                        tid, manifest["tools"][tid], src, prefix, plat, quiet
+                    )
+            for pid, src in local_pdks.items():
+                installed_pdks[pid] = install_local_pdk(pid, src, prefix, quiet)
+
+            bin_dir = prefix / "bin"
+            if bin_dir.is_dir():
+                installed_tools["_bundled_binaries"] = sorted(f.name for f in bin_dir.iterdir() if f.is_file())
+            pdks_dir = prefix / "pdks"
+            if pdks_dir.is_dir():
+                for child in sorted(pdks_dir.iterdir()):
+                    pjson = child / "pdk.json"
+                    if child.is_dir() and pjson.is_file() and child.name not in installed_pdks:
+                        try:
+                            pmeta = json.loads(pjson.read_text(encoding="utf-8"))
+                            installed_pdks[child.name] = {
+                                "source": "bundle",
+                                "path": str(child),
+                                "version": pmeta.get("version"),
+                                "schema": pmeta.get("schema"),
+                            }
+                        except Exception:
+                            pass
+
+        if not skip_skills:
+            bundle_skills_idx = load_skills_index(root / "skills" / "index.json") if (root / "skills" / "index.json").is_file() else skills_index
+            skills_res = install_skills_into_prefix(
+                skills_index=bundle_skills_idx,
+                prefix=prefix,
+                mode="offline",
+                bundle_root=root,
+                local_skills=local_skills,
+                skills_targets=skills_targets,
+                skills_dirs=skills_dirs,
+                cache_dir=prefix / ".cache",
+                dry_run=dry_run,
+                quiet=quiet,
+            )
+            warnings.extend(skills_res.get("warnings", []))
+
+    env_scripts: Dict[str, str] = {}
+    path_config: Dict[str, Any] = {"action": "skipped"}
+    if not dry_run:
+        env_scripts = write_env_scripts(prefix)
+    if configure_path:
+        path_config = configure_environment_path(prefix, shell_profile=shell_profile, dry_run=dry_run)
+        if not dry_run:
+            log_info(f"  [path] {path_config['method']} ({path_config['action']}) -> {path_config['target']}", quiet)
+
+    result = {
+        "schema": "plain-analog-install/1",
+        "ok": True,
+        "mode": "offline",
+        "auto_detected_bundle": auto_detected,
+        "dry_run": dry_run,
+        "timestamp": utc_now_iso(),
+        "bundle": str(bundle_path),
+        "bundle_verified_files": verified_files,
+        "platform": plat,
+        "python_cp": cp,
+        "prefix": str(prefix),
+        "env_scripts": env_scripts,
+        "path_config": path_config,
+        "installed_tools": installed_tools,
+        "skills_installed": not skip_skills,
+        "installed_skills": (skills_res or {}).get("installed_skills", {}),
+        "skills_deployed_targets": (skills_res or {}).get("deployed_targets", {}),
+        "installed_pdks": installed_pdks,
+        "warnings": warnings,
+    }
+    if not dry_run:
+        write_installed_ledger(prefix, result)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Uninstall & env management
+# ---------------------------------------------------------------------------
+
+
+def cmd_uninstall(
+    prefix: Path,
+    keep_path: bool,
+    shell_profile: Optional[Path],
+    force: bool,
+    dry_run: bool,
+    quiet: bool,
+) -> Dict[str, Any]:
+    resolved = prefix.resolve()
+    home = Path.home().resolve()
+    if resolved == home or resolved == resolved.anchor or str(resolved) == str(resolved.anchor):
+        raise RuntimeError(f"Refusing to uninstall dangerous prefix path: {resolved}")
+
+    if resolved.exists() and not force:
+        if not ((resolved / "installed.json").is_file() or (resolved / "bin").is_dir()):
+            raise RuntimeError(
+                f"Directory {resolved} does not look like a PlainAnalog prefix (missing installed.json or bin/); "
+                "pass --force to override"
+            )
+
+    path_result: Dict[str, Any] = {"action": "kept"}
+    if not keep_path:
+        path_result = remove_environment_path(resolved, shell_profile=shell_profile, dry_run=dry_run)
+        log_info(f"  [path] removed={path_result.get('removed')} ({path_result.get('target')})", quiet)
+
+    # Remove managed deployed skills recorded in <prefix>/skills/deployed.json
+    removed_deployed: List[str] = []
+    deployed_file = resolved / "skills" / "deployed.json"
+    if deployed_file.is_file():
+        try:
+            ddata = json.loads(deployed_file.read_text(encoding="utf-8"))
+            for paths in ddata.get("skills", {}).values():
+                for skill_md_str in paths:
+                    sdir = Path(skill_md_str).parent
+                    if sdir.is_dir() and is_managed_skill_dir(sdir):
+                        if not dry_run:
+                            shutil.rmtree(sdir)
+                        removed_deployed.append(str(sdir))
+                        log_info(f"  [uninstall] removed managed deployed skill {sdir}", quiet)
+        except Exception:
+            pass
+
+    removed_prefix = False
+    if resolved.is_dir():
+        removed_prefix = True
+        if not dry_run:
+            shutil.rmtree(resolved)
+        log_info(f"  [uninstall] removed prefix {resolved}", quiet)
+
+    return {
+        "schema": "plain-analog-uninstall/1",
+        "ok": True,
+        "dry_run": dry_run,
+        "prefix": str(resolved),
+        "removed_prefix": removed_prefix,
+        "removed_deployed_skills": removed_deployed,
+        "path_config": path_result,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Bundle builder (Lite Edition + Full Offline Bundle)
+# ---------------------------------------------------------------------------
+
+
+def write_directory_zip(src_dir: Path, out_zip: Path, arc_root: str) -> None:
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for f in sorted(src_dir.rglob("*")):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(src_dir).as_posix()
+            zf.write(f, f"{arc_root}/{rel}")
+
+
+def write_directory_targz(src_dir: Path, out_tgz: Path, arc_root: str) -> None:
+    out_tgz.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(out_tgz, "w:gz") as tf:
+        for f in sorted(src_dir.rglob("*")):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(src_dir).as_posix()
+            tf.add(f, arcname=f"{arc_root}/{rel}")
+
+
+def copy_lite_files(repo_root: Path, dest_dir: Path) -> None:
+    lite_files = [
+        "README.md",
+        "LICENSE",
+        "THIRD-PARTY-LICENSES.txt",
+        "COMPATIBILITY.md",
+        "INSTALL_FOR_AGENTS.md",
+        "manifest.json",
+        "bootstrap.py",
+        "install.sh",
+        "install.ps1",
+    ]
+    for name in lite_files:
+        src = repo_root / name
+        if src.is_file():
+            dst = dest_dir / name
+            shutil.copy2(src, dst)
+            if name in ("bootstrap.py", "install.sh"):
+                mark_executable(dst)
+    for sub in ("schemas", "skills"):
+        src_sub = repo_root / sub
+        if src_sub.is_dir():
+            shutil.copytree(
+                src_sub,
+                dest_dir / sub,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+
+
+def write_bundle_internal_sums(bundle_root: Path) -> None:
+    lines: List[str] = []
+    for f in sorted(bundle_root.rglob("*")):
+        if not f.is_file() or f.name == "BUNDLE-SHA256SUMS":
+            continue
+        rel = f.relative_to(bundle_root).as_posix()
+        lines.append(f"{sha256_file(f)}  {rel}")
+    (bundle_root / "BUNDLE-SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def cmd_bundle(
+    manifest: Dict[str, Any],
+    skills_index: Dict[str, Any],
+    target_platform: str,
+    out_dir: Path,
+    version_override: Optional[str],
+    include_engines: bool,
+    include_skills: bool,
+    include_default_pdks: bool,
+    include_pdks: Dict[str, Path],
+    local_bins: Dict[str, Path],
+    local_skills: Dict[str, Path],
+    python_tags: Optional[List[str]],
+    lite_only: bool,
+    quiet: bool,
+) -> Dict[str, Any]:
+    if target_platform not in manifest["platforms"]:
+        raise RuntimeError(f"Unsupported platform {target_platform!r}; expected one of {manifest['platforms']}")
+
+    ver = version_override or manifest["distribution"]["version"]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    produced: List[Dict[str, Any]] = []
+
+    with tempfile.TemporaryDirectory(prefix="pa-bundle-") as td:
+        tmp = Path(td)
+        cache_dir = tmp / "cache"
+
+        # 1. Lite Edition zip
+        lite_stage = tmp / "lite"
+        lite_stage.mkdir()
+        copy_lite_files(SCRIPT_DIR, lite_stage)
+        lite_name = f"plainanalog-tools-{ver}-lite.zip"
+        lite_path = out_dir / lite_name
+        write_directory_zip(lite_stage, lite_path, f"plainanalog-tools-{ver}-lite")
+        produced.append({
+            "kind": "lite",
+            "filename": lite_name,
+            "path": str(lite_path),
+            "size": lite_path.stat().st_size,
+            "sha256": sha256_file(lite_path),
+        })
+        log_info(f"[bundle] built {lite_name} ({lite_path.stat().st_size} bytes)", quiet)
+
+        # 2. Platform Full Offline Bundle
+        if not lite_only:
+            full_stage = tmp / "full"
+            full_stage.mkdir()
+            copy_lite_files(SCRIPT_DIR, full_stage)
+            bundled_tools: Dict[str, Any] = {}
+            bundled_pdks: Dict[str, Any] = {}
+            bundled_skills: Dict[str, Any] = {}
+            warnings: List[str] = []
+
+            for tid in ("toa", "rnl", "laylark", "seancer"):
+                spec = manifest["tools"][tid]
+                if tid in local_bins:
+                    bundled_tools[tid] = install_local_bin_override(
+                        tid, spec, local_bins[tid], full_stage, target_platform, quiet
+                    )
+                    continue
+                if spec["status"] != "available":
+                    warnings.append(f"Tool '{tid}' is {spec['status']} and no --local-bin was provided")
+                    continue
+                art = spec.get("artifacts", {}).get(target_platform)
+                if not art:
+                    warnings.append(f"No upstream artifact for '{tid}' on {target_platform}")
+                    continue
+                arc = download_verified(
+                    art["url"], art["sha256"], cache_dir, art["filename"], quiet=quiet, expected_size=art.get("size")
+                )
+                bins = install_binaries_from_archive(
+                    arc, art["archive_type"], spec.get("binaries") or [tid], full_stage / "bin", target_platform
+                )
+                bundled_tools[tid] = {"version": spec["version"], "sha256": art["sha256"], "binaries": bins}
+
+            if include_engines:
+                ng_spec = manifest["tools"]["ngspice"]
+                if "ngspice" in local_bins:
+                    bundled_tools["ngspice"] = install_local_bin_override(
+                        "ngspice", ng_spec, local_bins["ngspice"], full_stage, target_platform, quiet
+                    )
+                else:
+                    ng_art = ng_spec.get("artifacts", {}).get(target_platform, {})
+                    if ng_art.get("acquisition") == "strip_7z":
+                        arc = download_verified(
+                            ng_art["url"],
+                            ng_art["sha256"],
+                            cache_dir,
+                            ng_art["filename"],
+                            quiet=quiet,
+                            expected_size=ng_art.get("size"),
+                        )
+                        bundled_tools["ngspice"] = {
+                            "version": ng_spec["version"],
+                            **extract_ngspice_windows_minimal(arc, full_stage, quiet),
+                        }
+                    else:
+                        warnings.append(
+                            f"ngspice for {target_platform} was not provided via --local-bin ngspice=<staged-dir>; "
+                            "CI should compile ngspice-47.tar.gz and pass --local-bin ngspice=<dir>"
+                        )
+
+                pv_spec = manifest["tools"]["pa-verify"]
+                plat_wheels = pv_spec.get("python_wheels", {}).get(target_platform, {})
+                tags = python_tags or sorted(plat_wheels.keys())
+                wheels_out = full_stage / "wheels" / "pv-runtime"
+                wheels_out.mkdir(parents=True, exist_ok=True)
+                bundled_wheels: List[str] = []
+                for tag in tags:
+                    wart = plat_wheels.get(tag)
+                    if not wart:
+                        continue
+                    whl = download_verified(
+                        wart["url"], wart["sha256"], cache_dir, wart["filename"], quiet=quiet, expected_size=wart.get("size")
+                    )
+                    shutil.copy2(whl, wheels_out / whl.name)
+                    bundled_wheels.append(whl.name)
+                install_pa_verify_cli(full_stage, target_platform)
+                bundled_tools["pa-verify"] = {
+                    "version": pv_spec["version"],
+                    "wheels": bundled_wheels,
+                }
+
+            # Stage verified skills inside the offline bundle
+            if include_skills:
+                sres = install_skills_into_prefix(
+                    skills_index=skills_index,
+                    prefix=full_stage,
+                    mode="online",
+                    bundle_root=None,
+                    local_skills=local_skills,
+                    skills_targets=["none"],
+                    skills_dirs=[],
+                    cache_dir=cache_dir,
+                    dry_run=False,
+                    quiet=quiet,
+                )
+                bundled_skills = sres.get("installed_skills", {})
+                # Remove temporary deployed.json from staged bundle (generated per user on offline install)
+                dep_f = full_stage / "skills" / "deployed.json"
+                if dep_f.is_file():
+                    dep_f.unlink()
+                warnings.extend(sres.get("warnings", []))
+
+            # Stage default minimal-profile PDKs from live manifest.json (unless overridden by --include-pdk or disabled via --no-pdks)
+            if include_default_pdks:
+                for pid in manifest.get("profiles", {}).get("minimal", {}).get("pdks", []):
+                    if pid in include_pdks:
+                        continue
+                    pspec = manifest.get("pdks", {}).get(pid, {})
+                    art = pspec.get("artifact")
+                    if pspec.get("status") == "available" and isinstance(art, dict) and art.get("url"):
+                        arc = download_verified(
+                            art["url"], art["sha256"], cache_dir, art["filename"], quiet=quiet, expected_size=art.get("size")
+                        )
+                        bundled_pdks[pid] = extract_pdk_archive(
+                            arc, art["archive_type"], pid, full_stage, quiet, sha256=art["sha256"]
+                        )
+
+            for pid, pdir in include_pdks.items():
+                bundled_pdks[pid] = install_local_pdk(pid, pdir, full_stage, quiet)
+
+            bundle_meta = {
+                "schema": "plain-analog-bundle/1",
+                "version": ver,
+                "platform": target_platform,
+                "created_at": utc_now_iso(),
+                "include_engines": include_engines,
+                "include_skills": include_skills,
+                "tools": bundled_tools,
+                "skills": bundled_skills,
+                "pdks": bundled_pdks,
+                "warnings": warnings,
+            }
+            (full_stage / "bundle-meta.json").write_text(
+                json.dumps(bundle_meta, indent=2) + "\n", encoding="utf-8", newline="\n"
+            )
+            write_bundle_internal_sums(full_stage)
+
+            arc_root = f"plainanalog-tools-{ver}-{target_platform}"
+            if is_windows_platform(target_platform):
+                full_name = f"{arc_root}.zip"
+                full_path = out_dir / full_name
+                write_directory_zip(full_stage, full_path, arc_root)
+            else:
+                full_name = f"{arc_root}.tar.gz"
+                full_path = out_dir / full_name
+                write_directory_targz(full_stage, full_path, arc_root)
+
+            produced.append({
+                "kind": "offline-bundle",
+                "platform": target_platform,
+                "filename": full_name,
+                "path": str(full_path),
+                "size": full_path.stat().st_size,
+                "sha256": sha256_file(full_path),
+                "warnings": warnings,
+            })
+            log_info(f"[bundle] built {full_name} ({full_path.stat().st_size} bytes)", quiet)
+
+    sums_lines = [f"{item['sha256']}  {item['filename']}" for item in produced]
+    sums_path = out_dir / "SHA256SUMS"
+    sums_path.write_text("\n".join(sums_lines) + "\n", encoding="utf-8", newline="\n")
+
+    return {
+        "schema": "plain-analog-bundle-result/1",
+        "ok": True,
+        "out_dir": str(out_dir),
+        "checksums_file": str(sums_path),
+        "artifacts": produced,
+    }
+
+
+def print_doctor_human(report: Dict[str, Any]) -> None:
+    status_str = "OK" if report["ok"] else "FAILED"
+    print(f"PlainAnalog Doctor [{status_str}]")
+    print(f"  Prefix  : {report['prefix']}")
+    print(f"  Platform: {report['platform']} (Python {report['python']['version']} / {report['python']['cp_tag']})")
+    print("  Tools:")
+    for tid, info in report["tools"].items():
+        ver = info.get("version") or "-"
+        src = info.get("source") or "none"
+        print(f"    - {tid:12s} : {info['status']:17s} version={ver:12s} source={src}")
+    print("  Skills:")
+    for sid, info in report.get("skills", {}).items():
+        ver = info.get("version") or "-"
+        dep = len(info.get("deployed_targets") or [])
+        print(f"    - {sid:12s} : {info['status']:17s} version={ver:12s} synced={dep}")
+    print("  PDKs:")
+    for pid, info in report["pdks"].items():
+        ver = info.get("version") or "-"
+        print(f"    - {pid:12s} : {info['status']:17s} version={ver}")
+    if report["warnings"]:
+        print("  Warnings:")
+        for w in report["warnings"]:
+            print(f"    ! {w}")
+    if report["errors"]:
+        print("  Errors:")
+        for e in report["errors"]:
+            print(f"    x {e}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="bootstrap.py",
+        description="PlainAnalog open analog toolchain bootstrapper (Python 3.9+ stdlib only).",
+    )
+    p.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST, help="Path to manifest.json")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    # install
+    p_inst = sub.add_parser("install", help="Install PlainAnalog tools, engines, skills, and PDKs")
+    p_inst.add_argument(
+        "--mode",
+        choices=["auto", "online", "offline"],
+        default="auto",
+        help="Install mode: auto (default; self-detects extracted offline bundle), online, or offline",
+    )
+    p_inst.add_argument("--bundle", type=Path, help="Offline bundle archive or directory (implies offline mode)")
+    p_inst.add_argument("--profile", choices=["minimal", "full"], default="minimal")
+    p_inst.add_argument("--pdk", default="", help="Comma-separated PDK IDs (overrides profile default PDKs)")
+    p_inst.add_argument("--local-bin", action="append", default=[], metavar="NAME=PATH", help="Local binary/dir/archive override")
+    p_inst.add_argument("--local-pdk", action="append", default=[], metavar="ID=PATH", help="Local PDK directory override")
+    p_inst.add_argument("--local-skill", action="append", default=[], metavar="NAME=PATH", help="Local skill dir/archive override")
+    p_inst.add_argument("--prefix", help="Install prefix (default: $PLAIN_ANALOG_HOME or ~/.plain-analog)")
+    p_inst.add_argument("--no-skills", "--skip-skills", dest="skip_skills", action="store_true", help="Skip installing skills")
+    p_inst.add_argument(
+        "--skills-target",
+        action="append",
+        default=[],
+        help="Agent harness target(s) for skill sync: auto (default), none, codex, claude, agents, project",
+    )
+    p_inst.add_argument("--skills-dir", action="append", default=[], type=Path, help="Custom agent skills directory (repeatable)")
+    p_inst.add_argument("--no-path", action="store_true", help="Do not modify user PATH or shell profile")
+    p_inst.add_argument("--shell-profile", type=Path, help="Explicit POSIX shell profile file to update (overrides auto-detection)")
+    p_inst.add_argument("--build-ngspice", action="store_true", help="On Linux/macOS online mode, compile minimal ngspice from verified source")
+    p_inst.add_argument("--dry-run", action="store_true", help="Resolve plan without downloading or writing files")
+    p_inst.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    # install-skills
+    p_sk = sub.add_parser("install-skills", help="Fetch, verify, install, and sync PlainAnalog agent skills")
+    p_sk.add_argument("--mode", choices=["auto", "online", "offline"], default="auto")
+    p_sk.add_argument("--bundle", type=Path, help="Offline bundle archive or directory")
+    p_sk.add_argument("--prefix", help="Install prefix (default: $PLAIN_ANALOG_HOME or ~/.plain-analog)")
+    p_sk.add_argument("--local-skill", action="append", default=[], metavar="NAME=PATH", help="Local skill dir/archive override")
+    p_sk.add_argument(
+        "--skills-target",
+        action="append",
+        default=[],
+        help="Agent harness target(s): auto (default), none, codex, claude, agents, project",
+    )
+    p_sk.add_argument("--skills-dir", action="append", default=[], type=Path, help="Custom agent skills directory (repeatable)")
+    p_sk.add_argument("--dry-run", action="store_true", help="Preview skill plan without modifying disk")
+    p_sk.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    # doctor
+    p_doc = sub.add_parser("doctor", help="Inspect installed tools, engines, skills, and PDKs")
+    p_doc.add_argument("--prefix", help="Install prefix (default: $PLAIN_ANALOG_HOME or ~/.plain-analog)")
+    p_doc.add_argument("--strict", action="store_true", help="Treat upcoming tools, skills, and default PDKs as required errors")
+    p_doc.add_argument(
+        "--ignore-skills",
+        action="store_true",
+        help="Treat missing skills as skipped (non-failing), even under --strict",
+    )
+    p_doc.add_argument("--json", action="store_true", dest="as_json", help="Emit plain-analog-doctor/1 JSON")
+
+    # uninstall
+    p_un = sub.add_parser("uninstall", help="Remove PlainAnalog prefix, managed deployed skills, and PATH edits")
+    p_un.add_argument("--prefix", help="Install prefix to remove (default: $PLAIN_ANALOG_HOME or ~/.plain-analog)")
+    p_un.add_argument("--keep-path", action="store_true", help="Leave PATH / shell profile entries untouched")
+    p_un.add_argument("--shell-profile", type=Path, help="Explicit POSIX shell profile file to clean")
+    p_un.add_argument("--force", action="store_true", help="Remove prefix even if installed.json/bin marker is missing")
+    p_un.add_argument("--dry-run", action="store_true", help="Preview uninstall actions without deleting anything")
+    p_un.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    # env
+    p_env = sub.add_parser("env", help="Apply or cleanly remove PlainAnalog PATH / shell profile configuration")
+    p_env.add_argument("--prefix", help="Install prefix (default: $PLAIN_ANALOG_HOME or ~/.plain-analog)")
+    p_env.add_argument("--remove", action="store_true", help="Remove PlainAnalog PATH / shell profile entries")
+    p_env.add_argument("--shell-profile", type=Path, help="Explicit POSIX shell profile file")
+    p_env.add_argument("--dry-run", action="store_true", help="Preview without modifying files or registry")
+    p_env.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    # verify-manifest
+    p_ver = sub.add_parser("verify-manifest", help="Validate manifest.json and skills/index.json integrity")
+    p_ver.add_argument("--check-urls", action="store_true", help="Perform live HTTP HEAD check on all artifact URLs")
+    p_ver.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    # render-compat
+    p_ren = sub.add_parser("render-compat", help="Generate COMPATIBILITY.md from manifest.json")
+    p_ren.add_argument("--out", type=Path, default=SCRIPT_DIR / "COMPATIBILITY.md", help="Output Markdown path")
+    p_ren.add_argument("--check", action="store_true", help="Exit non-zero if COMPATIBILITY.md is out of date")
+
+    # bundle
+    p_bun = sub.add_parser("bundle", help="Build Lite Edition and Full Offline Bundle archives + SHA256SUMS")
+    p_bun.add_argument("--platform", required=True, help="Target platform (e.g. windows-x86_64, linux-x86_64, macos-arm64)")
+    p_bun.add_argument("--out", type=Path, required=True, help="Output directory for release archives")
+    p_bun.add_argument("--version", dest="bundle_version", help="Override distribution version string")
+    p_bun.add_argument("--include-engines", action="store_true", default=True, help="Include minimal ngspice and pa-verify runtime wheels (default: true)")
+    p_bun.add_argument("--no-engines", action="store_false", dest="include_engines", help="Exclude ngspice and pa-verify runtime wheels")
+    p_bun.add_argument("--include-skills", action="store_true", default=True, help="Bundle verified upstream skills (default: true)")
+    p_bun.add_argument("--no-skills", action="store_false", dest="include_skills", help="Exclude upstream skill downloads from bundle")
+    p_bun.add_argument("--include-default-pdks", action="store_true", default=True, help="Bundle available minimal-profile PDKs from manifest.json (default: true)")
+    p_bun.add_argument("--no-pdks", action="store_false", dest="include_default_pdks", help="Exclude default manifest PDK downloads from bundle")
+    p_bun.add_argument("--include-pdk", action="append", default=[], metavar="ID=PATH", help="Bundle a local PDK directory (overrides default manifest PDK if same ID)")
+    p_bun.add_argument("--local-bin", action="append", default=[], metavar="NAME=PATH", help="Bundle local binary or staged engine dir")
+    p_bun.add_argument("--local-skill", action="append", default=[], metavar="NAME=PATH", help="Bundle a local skill directory/archive")
+    p_bun.add_argument("--python-tags", default="", help="Comma-separated Python wheel tags for pa-verify runtime (default: all pinned)")
+    p_bun.add_argument("--lite-only", action="store_true", help="Build only the Lite Edition archive")
+    p_bun.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+    return p
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    manifest = load_manifest(args.manifest)
+    skills_index = load_skills_index(args.manifest.parent / "skills" / "index.json")
+
+    if args.command == "verify-manifest":
+        res = verify_manifest_data(manifest, skills_index=skills_index, check_urls=args.check_urls)
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(
+                f"Manifest verify: {'OK' if res['ok'] else 'FAILED'} "
+                f"({res['verified_artifact_entries']} artifacts, {res['skill_count']} skills checked)"
+            )
+            for w in res["warnings"]:
+                print(f"  warn: {w}")
+            for e in res["errors"]:
+                print(f"  error: {e}")
+        return 0 if res["ok"] else 1
+
+    if args.command == "render-compat":
+        rendered = render_compatibility_markdown(manifest)
+        if args.check:
+            if not args.out.is_file():
+                print(f"error: {args.out} does not exist", file=sys.stderr)
+                return 1
+            existing = args.out.read_text(encoding="utf-8").replace("\r\n", "\n")
+            if existing != rendered:
+                print(
+                    f"error: {args.out} is out of sync with {args.manifest}; run `python bootstrap.py render-compat`",
+                    file=sys.stderr,
+                )
+                return 1
+            print(f"COMPATIBILITY.md is up to date ({args.out})")
+            return 0
+        args.out.write_text(rendered, encoding="utf-8", newline="\n")
+        print(f"Rendered {args.out}")
+        return 0
+
+    if args.command == "doctor":
+        prefix = resolve_prefix(args.prefix)
+        report = run_doctor(
+            manifest,
+            prefix,
+            strict=args.strict,
+            skills_index=skills_index,
+            ignore_skills=args.ignore_skills,
+        )
+        if args.as_json:
+            print(json.dumps(report, indent=2))
+        else:
+            print_doctor_human(report)
+        return 0 if report["ok"] else 1
+
+    if args.command == "env":
+        prefix = resolve_prefix(args.prefix)
+        if args.remove:
+            res = remove_environment_path(prefix, shell_profile=args.shell_profile, dry_run=args.dry_run)
+        else:
+            env_scripts = {} if args.dry_run else write_env_scripts(prefix)
+            res = {
+                **configure_environment_path(prefix, shell_profile=args.shell_profile, dry_run=args.dry_run),
+                "env_scripts": env_scripts,
+            }
+        payload = {"schema": "plain-analog-env/1", "ok": True, "prefix": str(prefix), "dry_run": args.dry_run, **res}
+        if args.as_json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(json.dumps(payload, indent=2))
+        return 0
+
+    if args.command == "uninstall":
+        prefix = resolve_prefix(args.prefix)
+        res = cmd_uninstall(
+            prefix=prefix,
+            keep_path=args.keep_path,
+            shell_profile=args.shell_profile,
+            force=args.force,
+            dry_run=args.dry_run,
+            quiet=bool(args.as_json),
+        )
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"Uninstall complete (prefix={res['prefix']}, removed_prefix={res['removed_prefix']}).")
+        return 0
+
+    if args.command == "install-skills":
+        prefix = resolve_prefix(args.prefix)
+        local_skills = parse_kv_overrides(args.local_skill)
+        eff_mode, bundle_path, _ = resolve_install_mode(args.mode, args.bundle)
+        quiet = bool(args.as_json)
+        if eff_mode == "offline" and bundle_path is not None and bundle_path.is_file():
+            with tempfile.TemporaryDirectory(prefix="pa-skills-bundle-") as td:
+                root = Path(td) / "bundle"
+                root.mkdir()
+                if bundle_path.name.lower().endswith(".zip"):
+                    safe_extract_zip(bundle_path, root)
+                else:
+                    safe_extract_tar(bundle_path, root)
+                entries = list(root.iterdir())
+                if len(entries) == 1 and entries[0].is_dir():
+                    root = entries[0]
+                verify_bundle_checksums(root, quiet)
+                b_idx = load_skills_index(root / "skills" / "index.json") if (root / "skills" / "index.json").is_file() else skills_index
+                res = install_skills_into_prefix(
+                    skills_index=b_idx,
+                    prefix=prefix,
+                    mode="offline",
+                    bundle_root=root,
+                    local_skills=local_skills,
+                    skills_targets=args.skills_target,
+                    skills_dirs=args.skills_dir,
+                    cache_dir=prefix / ".cache",
+                    dry_run=args.dry_run,
+                    quiet=quiet,
+                )
+        else:
+            res = install_skills_into_prefix(
+                skills_index=skills_index,
+                prefix=prefix,
+                mode=eff_mode,
+                bundle_root=bundle_path if (eff_mode == "offline" and bundle_path and bundle_path.is_dir()) else None,
+                local_skills=local_skills,
+                skills_targets=args.skills_target,
+                skills_dirs=args.skills_dir,
+                cache_dir=prefix / ".cache",
+                dry_run=args.dry_run,
+                quiet=quiet,
+            )
+        if not args.dry_run and res.get("ok"):
+            ledger = load_installed_ledger(prefix)
+            if ledger:
+                ledger["skills_installed"] = True
+                ledger["installed_skills"] = res.get("installed_skills", {})
+                ledger["skills_deployed_targets"] = res.get("deployed_targets", {})
+                ledger["skills_updated_at"] = utc_now_iso()
+                write_installed_ledger(prefix, ledger)
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"Skills install complete ({len(res['installed_skills'])} installed into {prefix / 'skills'}).")
+            if res["target_dirs"]:
+                print(f"Synced targets: {', '.join(res['target_dirs'])}")
+        return 0 if res.get("ok") else 1
+
+    if args.command == "install":
+        prefix = resolve_prefix(args.prefix)
+        local_bins = parse_kv_overrides(args.local_bin)
+        local_pdks = parse_kv_overrides(args.local_pdk)
+        local_skills = parse_kv_overrides(args.local_skill)
+        quiet = bool(args.as_json)
+        eff_mode, bundle_path, auto_detected = resolve_install_mode(args.mode, args.bundle)
+        if eff_mode == "offline":
+            assert bundle_path is not None
+            res = cmd_install_offline(
+                manifest=manifest,
+                skills_index=skills_index,
+                bundle_path=bundle_path,
+                auto_detected=auto_detected,
+                prefix=prefix,
+                local_bins=local_bins,
+                local_pdks=local_pdks,
+                local_skills=local_skills,
+                skip_skills=args.skip_skills,
+                skills_targets=args.skills_target,
+                skills_dirs=args.skills_dir,
+                configure_path=not args.no_path,
+                shell_profile=args.shell_profile,
+                dry_run=args.dry_run,
+                quiet=quiet,
+            )
+        else:
+            req_pdks = [p.strip() for p in args.pdk.split(",") if p.strip()]
+            res = cmd_install_online(
+                manifest=manifest,
+                skills_index=skills_index,
+                prefix=prefix,
+                profile_name=args.profile,
+                requested_pdks=req_pdks,
+                local_bins=local_bins,
+                local_pdks=local_pdks,
+                local_skills=local_skills,
+                skip_skills=args.skip_skills,
+                skills_targets=args.skills_target,
+                skills_dirs=args.skills_dir,
+                configure_path=not args.no_path,
+                shell_profile=args.shell_profile,
+                build_ngspice=args.build_ngspice,
+                dry_run=args.dry_run,
+                quiet=quiet,
+            )
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"\nInstall complete ({res['mode']}, prefix={res['prefix']}).")
+            if res.get("env_scripts"):
+                if os.name == "nt":
+                    print(f'Activate in this PowerShell now : . "{res["env_scripts"]["ps1"]}"')
+                else:
+                    print(f'Activate in this shell now      : . "{res["env_scripts"]["sh"]}"')
+            if res.get("path_config", {}).get("action") in ("added", "updated", "unchanged"):
+                print(f"Persistent PATH configured via  : {res['path_config']['target']} (new terminals inherit it automatically)")
+            print(f'Verify with                     : python bootstrap.py doctor --prefix "{res["prefix"]}" --json')
+        return 0 if res.get("ok") else 1
+
+    if args.command == "bundle":
+        local_bins = parse_kv_overrides(args.local_bin)
+        include_pdks = parse_kv_overrides(args.include_pdk)
+        local_skills = parse_kv_overrides(args.local_skill)
+        py_tags = [t.strip() for t in args.python_tags.split(",") if t.strip()] or None
+        res = cmd_bundle(
+            manifest=manifest,
+            skills_index=skills_index,
+            target_platform=args.platform,
+            out_dir=args.out.resolve(),
+            version_override=args.bundle_version,
+            include_engines=args.include_engines,
+            include_skills=args.include_skills,
+            include_default_pdks=args.include_default_pdks,
+            include_pdks=include_pdks,
+            local_bins=local_bins,
+            local_skills=local_skills,
+            python_tags=py_tags,
+            lite_only=args.lite_only,
+            quiet=bool(args.as_json),
+        )
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"Bundle build complete in {res['out_dir']} (SHA256SUMS written).")
+        return 0
+
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)

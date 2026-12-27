@@ -1,0 +1,215 @@
+name: Build and Release Bundles
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Bundle version override (defaults to manifest.json version)"
+        required: false
+        default: ""
+      include_all_python_wheels:
+        description: "Include all pinned Python pa-verify runtime wheels (cp310-cp314) in each offline bundle"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify manifest.json and COMPATIBILITY.md
+        run: |
+          python3 bootstrap.py verify-manifest --json
+          python3 bootstrap.py render-compat --check
+
+      - name: Build Lite Edition archive
+        run: |
+          VERSION_ARG=""
+          if [ -n "${{ inputs.version }}" ]; then
+            VERSION_ARG="--version ${{ inputs.version }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_ARG="--version ${GITHUB_REF#refs/tags/v}"
+          fi
+          python3 bootstrap.py bundle --platform linux-x86_64 --lite-only --out dist/lite ${VERSION_ARG} --json
+
+      - name: Upload Lite Edition artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-lite
+          path: dist/lite/*
+
+  build-platform-bundle:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x86_64
+            os: windows-latest
+            ext: zip
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            ext: tar.gz
+          - platform: linux-aarch64
+            os: ubuntu-24.04-arm
+            ext: tar.gz
+          - platform: macos-arm64
+            os: macos-15
+            ext: tar.gz
+          - platform: macos-x86_64
+            os: macos-15-intel
+            ext: tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build minimal headless ngspice (Linux)
+        if: startsWith(matrix.platform, 'linux-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential autoconf automake libtool bison flex libreadline-dev
+          mkdir -p "${RUNNER_TEMP}/ngspice-stage" "${RUNNER_TEMP}/ngspice-src"
+          python3 - <<'PY'
+          import json, os, pathlib, bootstrap
+          rtmp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          m = json.loads(pathlib.Path("manifest.json").read_text(encoding="utf-8"))
+          src = m["tools"]["ngspice"]["source"]
+          tar = bootstrap.download_verified(
+              src["url"], src["sha256"], rtmp / "cache", src["filename"]
+          )
+          flags = m["tools"]["ngspice"]["minimal_strip_spec"]["unix_configure_flags"]
+          bootstrap.build_ngspice_unix_from_source(
+              tar, rtmp / "ngspice-stage", flags, quiet=False
+          )
+          PY
+
+      - name: Build minimal headless ngspice (macOS)
+        if: startsWith(matrix.platform, 'macos-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install automake libtool bison flex
+          BISON_PREFIX="$(brew --prefix bison)"
+          FLEX_PREFIX="$(brew --prefix flex)"
+          export PATH="${BISON_PREFIX}/bin:${FLEX_PREFIX}/bin:${PATH}"
+          mkdir -p "${RUNNER_TEMP}/ngspice-stage"
+          python3 - <<'PY'
+          import json, os, pathlib, bootstrap
+          rtmp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          m = json.loads(pathlib.Path("manifest.json").read_text(encoding="utf-8"))
+          src = m["tools"]["ngspice"]["source"]
+          tar = bootstrap.download_verified(
+              src["url"], src["sha256"], rtmp / "cache", src["filename"]
+          )
+          # macOS clang without libomp uses --disable-openmp unless libomp is bundled
+          flags = [f for f in m["tools"]["ngspice"]["minimal_strip_spec"]["unix_configure_flags"] if f != "--enable-openmp"]
+          bootstrap.build_ngspice_unix_from_source(
+              tar, rtmp / "ngspice-stage", flags, quiet=False
+          )
+          PY
+
+      - name: Build Full Offline Bundle (${{ matrix.platform }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY_BIN="python3"
+          command -v python3 >/dev/null 2>&1 || PY_BIN="python"
+          ARGS=(bundle --platform "${{ matrix.platform }}" --out "dist/${{ matrix.platform }}" --include-engines)
+          if [ -n "${{ inputs.version }}" ]; then
+            ARGS+=(--version "${{ inputs.version }}")
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            ARGS+=(--version "${GITHUB_REF#refs/tags/v}")
+          fi
+          if [ "${{ inputs.include_all_python_wheels }}" = "false" ]; then
+            ARGS+=(--python-tags cp312)
+          fi
+          if [ -d "${RUNNER_TEMP}/ngspice-stage/bin" ]; then
+            ARGS+=(--local-bin "ngspice=${RUNNER_TEMP}/ngspice-stage")
+          fi
+          "${PY_BIN}" bootstrap.py "${ARGS[@]}" --json
+
+      - name: Offline install (self-detected bundle) and run smoke_test.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY_BIN="python3"
+          command -v python3 >/dev/null 2>&1 || PY_BIN="python"
+          BUNDLE_FILE="$(ls dist/${{ matrix.platform }}/plainanalog-tools-*-${{ matrix.platform }}.${{ matrix.ext }})"
+          UNPACK_DIR="${RUNNER_TEMP}/pa-bundle-unpacked"
+          TEST_PREFIX="${RUNNER_TEMP}/pa-test-prefix"
+          rm -rf "${UNPACK_DIR}" "${TEST_PREFIX}"
+          mkdir -p "${UNPACK_DIR}"
+          if [ "${{ matrix.ext }}" = "zip" ]; then
+            "${PY_BIN}" -m zipfile -e "${BUNDLE_FILE}" "${UNPACK_DIR}"
+          else
+            tar -xzf "${BUNDLE_FILE}" -C "${UNPACK_DIR}"
+          fi
+          BUNDLE_ROOT="$(find "${UNPACK_DIR}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          # Run inside unpacked bundle with default --mode auto (no --mode/--bundle flags!)
+          "${PY_BIN}" "${BUNDLE_ROOT}/bootstrap.py" install --prefix "${TEST_PREFIX}" --no-path --skills-target none --json
+          if [ "${{ matrix.platform }}" = "linux-aarch64" ]; then
+            # Upstream rnl core-v0.7.0 and laylark core-v0.2.0 do not yet publish linux-aarch64; verify toa, seancer, ngspice, pa-verify, mock180, and all 5 skills until upstream adds arm64
+            "${PY_BIN}" bootstrap.py doctor --prefix "${TEST_PREFIX}" --json || true
+            "${PY_BIN}" _tests/smoke_test.py --prefix "${TEST_PREFIX}" --allow-missing-platform-arm64 --json
+          else
+            "${PY_BIN}" bootstrap.py doctor --prefix "${TEST_PREFIX}" --strict --json
+            "${PY_BIN}" _tests/smoke_test.py --prefix "${TEST_PREFIX}" --check-no-skills-doctor --json
+          fi
+
+      - name: Upload platform bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.platform }}
+          path: dist/${{ matrix.platform }}/plainanalog-tools-*-${{ matrix.platform }}.${{ matrix.ext }}
+
+  publish-release:
+    needs: [validate, build-platform-bundle]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all bundle artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd release-assets
+          rm -f SHA256SUMS
+          sha256sum plainanalog-tools-* | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" release-assets/* \
+            --title "PlainAnalog Tools ${GITHUB_REF_NAME}" \
+            --generate-notes

@@ -1,0 +1,41 @@
+# Build, bundle, and test outputs (never commit binaries or archives)
+dist/
+build/
+out/
+.cache/
+.tmp/
+tmp/
+*.zip
+*.tar.gz
+*.tgz
+*.7z
+*.whl
+*.exe
+*.dll
+*.so
+*.dylib
+*.AppImage
+*.dmg
+*.deb
+*.msi
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Local test prefixes
+.plain-analog-test/
+installed.json
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.vscode/
+.idea/

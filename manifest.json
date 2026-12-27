@@ -1,0 +1,929 @@
+{
+  "schema": "plain-analog-tools/1",
+  "distribution": {
+    "name": "plain-analog-tools",
+    "version": "0.1.0",
+    "channel": "stable",
+    "updated_at": "2026-12-27",
+    "default_prefix": "~/.plain-analog",
+    "repository": "https://github.com/plain-analog/tools",
+    "license": "MIT"
+  },
+  "platforms": [
+    "windows-x86_64",
+    "linux-x86_64",
+    "linux-aarch64",
+    "macos-arm64",
+    "macos-x86_64"
+  ],
+  "profiles": {
+    "minimal": {
+      "description": "Headless end-to-end open AMS flow: all four plain-text core CLIs (toa, rnl, laylark, seancer), minimal ngspice simulator, read-only pa-verify physical verification CLI, and the synthetic mock180 reference PDK. Remote server use via seancer remains optional.",
+      "tools": [
+        "toa",
+        "rnl",
+        "laylark",
+        "seancer",
+        "ngspice",
+        "pa-verify"
+      ],
+      "pdks": [
+        "mock180"
+      ]
+    },
+    "full": {
+      "description": "Complete open AMS distribution adding optional RNL & Laylark Desktop Viewers and open PDK packs (mock180, sky130A, gf180mcuD; plus optional synthetic packs mini, mock130, mock90, mock65, mock40, mock28 via --pdk).",
+      "tools": [
+        "toa",
+        "rnl",
+        "rnl-viewer",
+        "laylark",
+        "laylark-viewer",
+        "seancer",
+        "ngspice",
+        "pa-verify"
+      ],
+      "pdks": [
+        "mock180",
+        "sky130A",
+        "gf180mcuD"
+      ]
+    }
+  },
+  "tools": {
+    "toa": {
+      "name": "TOA (True-OpenAccess)",
+      "role": "Plain-text circuit object model, sealing, netlist assembly, and evidence ledger",
+      "category": "plain-text-core",
+      "status": "available",
+      "required": true,
+      "license": "MIT",
+      "upstream_repo": "true-openaccess/toa",
+      "homepage": "https://github.com/true-openaccess/toa",
+      "version": "0.3.1",
+      "release_tag": "v0.3.1",
+      "format_version": "0.3",
+      "checksums_url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/SHA256SUMS",
+      "binaries": [
+        "toa",
+        "toa-adp",
+        "toa-ckt",
+        "toa-doc",
+        "toa-evd",
+        "toa-ifc",
+        "toa-lay",
+        "toa-lib",
+        "toa-tbn",
+        "toa-tpl"
+      ],
+      "version_check": {
+        "binary": "toa",
+        "args": [
+          "--version",
+          "--json"
+        ],
+        "parse": "json",
+        "field": "version"
+      },
+      "artifacts": {
+        "windows-x86_64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-v0.3.1-x86_64-pc-windows-msvc.zip",
+          "filename": "toa-v0.3.1-x86_64-pc-windows-msvc.zip",
+          "archive_type": "zip",
+          "size": 14877600,
+          "sha256": "f240e39d34c365c958ade4322b5def94b1db640392a82909c0a391d36753271a"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-v0.3.1-x86_64-unknown-linux-musl.tar.gz",
+          "filename": "toa-v0.3.1-x86_64-unknown-linux-musl.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 16949140,
+          "sha256": "960d1a23a065ff5462853ea5c4cee1a2a28bc94e4245131493290e5ffa5f1e40"
+        },
+        "linux-aarch64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-v0.3.1-aarch64-unknown-linux-musl.tar.gz",
+          "filename": "toa-v0.3.1-aarch64-unknown-linux-musl.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 15473847,
+          "sha256": "9cdc808929853fdc144c78f45791f4df651658d9fef1905dc1266fcbea30c507"
+        },
+        "macos-arm64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-v0.3.1-aarch64-apple-darwin.tar.gz",
+          "filename": "toa-v0.3.1-aarch64-apple-darwin.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 14259021,
+          "sha256": "dc3b2df7585bfda3b8431244e23773e99f694e9bae218b516e4af59f9eb7b5e2"
+        },
+        "macos-x86_64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-v0.3.1-x86_64-apple-darwin.tar.gz",
+          "filename": "toa-v0.3.1-x86_64-apple-darwin.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 15611823,
+          "sha256": "7eb21fb7522da5105b5124d4d1bca53cd462f88caaa8c8098635f0e7fc32b6e9"
+        }
+      },
+      "skill_artifacts": {
+        "windows-x86_64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-skill-x86_64-pc-windows-msvc.zip",
+          "filename": "toa-skill-x86_64-pc-windows-msvc.zip",
+          "archive_type": "zip",
+          "size": 15444397,
+          "sha256": "008911e622962deca461590c31c3f141979867308203058f189450d278b66bf2"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-skill-x86_64-unknown-linux-musl.zip",
+          "filename": "toa-skill-x86_64-unknown-linux-musl.zip",
+          "archive_type": "zip",
+          "size": 16993524,
+          "sha256": "815522a1b5da244a973024d82d9e40853e1a64d1d488b3738660722335d4de84"
+        },
+        "linux-aarch64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-skill-aarch64-unknown-linux-musl.zip",
+          "filename": "toa-skill-aarch64-unknown-linux-musl.zip",
+          "archive_type": "zip",
+          "size": 15526130,
+          "sha256": "0d1385624836eba24262c7a9ff9e1f655dc454e2257fdf26f3b45fdef108aea5"
+        },
+        "macos-arm64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-skill-aarch64-apple-darwin.zip",
+          "filename": "toa-skill-aarch64-apple-darwin.zip",
+          "archive_type": "zip",
+          "size": 14305865,
+          "sha256": "2e44cba60d5b19c0939160f38c8608ad28d7d57026133db2a2d542617df42e82"
+        },
+        "macos-x86_64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-skill-x86_64-apple-darwin.zip",
+          "filename": "toa-skill-x86_64-apple-darwin.zip",
+          "archive_type": "zip",
+          "size": 15663629,
+          "sha256": "b4229fad46dda5c44a6c7e2d1176f4bbd5aae6a51653df12f010061cfbda18ce"
+        }
+      }
+    },
+    "rnl": {
+      "name": "RNL (Rich Netlist) CLI",
+      "role": "Plain-text schematic annotations embedded inside SPICE/Spectre netlists",
+      "category": "plain-text-core",
+      "status": "available",
+      "required": true,
+      "license": "MIT",
+      "upstream_repo": "rich-netlist/rnl",
+      "homepage": "https://github.com/rich-netlist/rnl",
+      "version": "0.7.0",
+      "release_tag": "core-v0.7.0",
+      "format_version": "0.4",
+      "checksums_url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/SHA256SUMS.txt",
+      "binaries": [
+        "rnl"
+      ],
+      "version_check": {
+        "binary": "rnl",
+        "args": [
+          "--version"
+        ],
+        "parse": "regex",
+        "pattern": "rnl\\s+([0-9]+\\.[0-9]+\\.[0-9]+)"
+      },
+      "notes": "Upstream core-v0.7.0 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin rnl=/path/to/rnl.",
+      "artifacts": {
+        "windows-x86_64": {
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-pc-windows-msvc.zip",
+          "filename": "rnl-x86_64-pc-windows-msvc.zip",
+          "archive_type": "zip",
+          "size": 11799943,
+          "sha256": "9d30ebf13baf246b7d5d72d4ef0546230c128200b119966f96f8166cfea7af0e"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-unknown-linux-musl.tar.gz",
+          "filename": "rnl-x86_64-unknown-linux-musl.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 12969109,
+          "sha256": "c71f1c8f5eaba4de002641bbd5e8b700f78aa35ebc6c30c6c4af8bb250c02667"
+        },
+        "macos-arm64": {
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-aarch64-apple-darwin.tar.gz",
+          "filename": "rnl-aarch64-apple-darwin.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 11489293,
+          "sha256": "a77c80719c0a88e0c744562d51908319ea31b4dd73e503dd4bb9a05a5e3bed75"
+        },
+        "macos-x86_64": {
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-apple-darwin.tar.gz",
+          "filename": "rnl-x86_64-apple-darwin.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 12312948,
+          "sha256": "7b7da1182e4f71ca60906b7d3787d942f9c1acc2b386199a3c16a5e9012ff36d"
+        }
+      }
+    },
+    "rnl-viewer": {
+      "name": "RNL Desktop Viewer (Optional)",
+      "role": "Optional interactive desktop viewer for RNL schematics and TOA libraries",
+      "category": "viewer",
+      "status": "available",
+      "required": false,
+      "optional": true,
+      "license": "MIT",
+      "upstream_repo": "rich-netlist/rnl",
+      "homepage": "https://github.com/rich-netlist/rnl",
+      "version": "0.7.1",
+      "release_tag": "viewer-v0.7.1",
+      "checksums_url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.1/SHA256SUMS.txt",
+      "binaries": [],
+      "notes": "Optional desktop GUI artifact included only in the 'full' profile; headless flows do not require it.",
+      "artifacts": {
+        "windows-x86_64": {
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.1/RNL-Viewer-0.7.1-with-packages-windows-x64.zip",
+          "filename": "RNL-Viewer-0.7.1-with-packages-windows-x64.zip",
+          "archive_type": "zip",
+          "size": 32624714,
+          "sha256": "f91407bf7a5facc34a8a2cd99af0e3f3ee413c72168f135125507a978d79c377"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.1/RNL-Viewer-0.7.1-with-packages-linux-x86_64.AppImage",
+          "filename": "RNL-Viewer-0.7.1-with-packages-linux-x86_64.AppImage",
+          "archive_type": "raw",
+          "size": 111946232,
+          "sha256": "5a7b014fe451d9ae422784fcc6197370f5be7c2f593a820f4450a966ab25c934"
+        },
+        "macos-arm64": {
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.1/RNL-Viewer-0.7.1-with-packages-macos-arm64.dmg",
+          "filename": "RNL-Viewer-0.7.1-with-packages-macos-arm64.dmg",
+          "archive_type": "raw",
+          "size": 32851744,
+          "sha256": "e05ae9c38731c8afe8409fc5708b6c3afa3a8ecfb74b2041defdaa8028c28511"
+        },
+        "macos-x86_64": {
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.1/RNL-Viewer-0.7.1-with-packages-macos-x86_64.dmg",
+          "filename": "RNL-Viewer-0.7.1-with-packages-macos-x86_64.dmg",
+          "archive_type": "raw",
+          "size": 33942023,
+          "sha256": "91377390eabe2757d373d185009f3250b02cc4c9ba8d1ff9b7690c86fd811d4e"
+        }
+      }
+    },
+    "laylark": {
+      "name": "Laylark CLI",
+      "role": "Plain-text procedural analog/mixed-signal layout language (.lyk), assertions, and GDSII generator",
+      "category": "plain-text-core",
+      "status": "available",
+      "required": true,
+      "license": "MIT",
+      "upstream_repo": "layout-lark/laylark",
+      "homepage": "https://layout-lark.github.io/laylark",
+      "version": "0.2.0",
+      "release_tag": "core-v0.2.0",
+      "format_version": "0.2",
+      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.0/SHA256SUMS.txt",
+      "binaries": [
+        "laylark"
+      ],
+      "local_override_supported": true,
+      "version_check": {
+        "binary": "laylark",
+        "args": [
+          "--version"
+        ],
+        "parse": "regex",
+        "pattern": "laylark\\s+([0-9]+\\.[0-9]+\\.[0-9]+)"
+      },
+      "notes": "Upstream core-v0.2.0 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin laylark=/path/to/laylark.",
+      "artifacts": {
+        "windows-x86_64": {
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.0/laylark-x86_64-pc-windows-msvc.zip",
+          "filename": "laylark-x86_64-pc-windows-msvc.zip",
+          "archive_type": "zip",
+          "size": 6803135,
+          "sha256": "0173b27141f1f804394d4472c1cb2e4dcd88abbd316d7180ab9a1b0a83742b69"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.0/laylark-x86_64-unknown-linux-musl.tar.gz",
+          "filename": "laylark-x86_64-unknown-linux-musl.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 7567259,
+          "sha256": "5cce123a5ab538bd3eeafc9bf6290f1477a84a076fad053382d92c1c62d0293d"
+        },
+        "macos-arm64": {
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.0/laylark-aarch64-apple-darwin.tar.gz",
+          "filename": "laylark-aarch64-apple-darwin.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 6571060,
+          "sha256": "a09ffa5da01b404e0537c797d618b54f35d8aa51d77ff16472d9707d6931ecef"
+        },
+        "macos-x86_64": {
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.0/laylark-x86_64-apple-darwin.tar.gz",
+          "filename": "laylark-x86_64-apple-darwin.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 7223136,
+          "sha256": "ead0cbac10984ce589fe9de6a43645898c75a6f0ca5c222b049492b6dfbb3731"
+        }
+      }
+    },
+    "laylark-viewer": {
+      "name": "Laylark Desktop Viewer (Optional)",
+      "role": "Optional interactive desktop viewer for Laylark (.lyk) layouts and GDSII inspection",
+      "category": "viewer",
+      "status": "available",
+      "required": false,
+      "optional": true,
+      "license": "MIT",
+      "upstream_repo": "layout-lark/laylark",
+      "homepage": "https://layout-lark.github.io/laylark",
+      "version": "0.2.0",
+      "release_tag": "viewer-v0.2.0",
+      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.0/SHA256SUMS.txt",
+      "binaries": [],
+      "notes": "Optional desktop GUI artifact included only in the 'full' profile; headless flows do not require it.",
+      "artifacts": {
+        "windows-x86_64": {
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.0/Laylark-Viewer-0.2.0-windows-x64.exe",
+          "filename": "Laylark-Viewer-0.2.0-windows-x64.exe",
+          "archive_type": "raw",
+          "size": 27271680,
+          "sha256": "306fc4247a2c8596e9afc5d29a26dac6c22b5a18fc8d54036fa18319a28cce2c"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.0/Laylark-Viewer-0.2.0-linux-x86_64.AppImage",
+          "filename": "Laylark-Viewer-0.2.0-linux-x86_64.AppImage",
+          "archive_type": "raw",
+          "size": 90434040,
+          "sha256": "8f9e4c2c05653a49d05c7ba3f2e41fb44a1230882939e234833278159695ad8e"
+        },
+        "macos-arm64": {
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.0/Laylark-Viewer-0.2.0-macos-arm64.dmg",
+          "filename": "Laylark-Viewer-0.2.0-macos-arm64.dmg",
+          "archive_type": "raw",
+          "size": 10819988,
+          "sha256": "ea4c49cde96ba9a71a0244aa0cedcc1a48d5b335d441f3dbef8c99e65815c3f2"
+        },
+        "macos-x86_64": {
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.0/Laylark-Viewer-0.2.0-macos-x86_64.dmg",
+          "filename": "Laylark-Viewer-0.2.0-macos-x86_64.dmg",
+          "archive_type": "raw",
+          "size": 11653293,
+          "sha256": "a000d680847ec706f4cf4613dd9d6dcbab0ab47690ed8bfaaaea6df69045d0b5"
+        }
+      }
+    },
+    "seancer": {
+      "name": "Seancer CLI",
+      "role": "Remote EDA job scheduler client for offloading simulation and physical verification runs (remote server use optional)",
+      "category": "remote-scheduler",
+      "status": "available",
+      "required": false,
+      "optional": true,
+      "license": "MIT",
+      "upstream_repo": "many-question/seancer",
+      "homepage": "https://many-question.github.io/seancer/",
+      "version": "0.2.0",
+      "release_tag": "client/v0.2.0",
+      "checksums_url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/SHA256SUMS.txt",
+      "binaries": [
+        "seancer"
+      ],
+      "local_override_supported": true,
+      "version_check": {
+        "binary": "seancer",
+        "args": [
+          "--version"
+        ],
+        "parse": "json",
+        "field": "version"
+      },
+      "notes": "Lightweight (~5.7 MB) remote EDA job scheduler CLI installed by default across all 5 platforms. Connecting to a remote server is optional and never required for local open-only simulation or verification flows.",
+      "artifacts": {
+        "windows-x86_64": {
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/seancer-v0.2.0-windows-amd64.zip",
+          "filename": "seancer-v0.2.0-windows-amd64.zip",
+          "archive_type": "zip",
+          "size": 5709396,
+          "sha256": "3cd1d9b788ecf55deb988bda29a242a67ab29bea4db681848e2673de60d668c5"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/seancer-v0.2.0-linux-amd64.tar.gz",
+          "filename": "seancer-v0.2.0-linux-amd64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 5692297,
+          "sha256": "db60d6b28394ef29be64df533e0ce0765ac96d20b5bb537a589c5d4c8ca49aa1"
+        },
+        "linux-aarch64": {
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/seancer-v0.2.0-linux-arm64.tar.gz",
+          "filename": "seancer-v0.2.0-linux-arm64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 5170016,
+          "sha256": "dbe6d5189dd36e793d39fbcac2cfe8c4bccecd8e39d8fef9f8038cefa4337ccc"
+        },
+        "macos-arm64": {
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/seancer-v0.2.0-darwin-arm64.tar.gz",
+          "filename": "seancer-v0.2.0-darwin-arm64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 5266674,
+          "sha256": "6cc0330c4254c1464b72f94415597dc6565c71f75f4f86e31b855359df8d0d45"
+        },
+        "macos-x86_64": {
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/seancer-v0.2.0-darwin-amd64.tar.gz",
+          "filename": "seancer-v0.2.0-darwin-amd64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 5679058,
+          "sha256": "2aa3cfe477ca90190a2511433788f7a523cd7df96443d24477e6a22d7588d1fe"
+        }
+      }
+    },
+    "ngspice": {
+      "name": "ngspice (Minimal Core Runtime)",
+      "role": "Minimal headless SPICE circuit simulator with spinit, XSPICE code models, and OSDI compact models",
+      "category": "open-engine",
+      "status": "available",
+      "required": true,
+      "license": "BSD-3-Clause",
+      "upstream_repo": "ngspice/ngspice",
+      "homepage": "https://ngspice.sourceforge.io/",
+      "version": "47",
+      "release_tag": "ngspice-47",
+      "binaries": [
+        "ngspice"
+      ],
+      "version_check": {
+        "binary": "ngspice",
+        "args": [
+          "--version"
+        ],
+        "parse": "regex",
+        "pattern": "ngspice-([0-9]+(?:\\.[0-9]+)?)"
+      },
+      "minimal_strip_spec": {
+        "windows_x86_64_keep": [
+          "Spice64/bin/ngspice_con.exe -> bin/ngspice.exe",
+          "Spice64/bin/libomp140.x86_64.dll -> bin/libomp140.x86_64.dll",
+          "Spice64/bin/sndfile.dll -> bin/sndfile.dll",
+          "Spice64/bin/samplerate.dll -> bin/samplerate.dll",
+          "Spice64/lib/ngspice/*.cm -> lib/ngspice/",
+          "Spice64/lib/ngspice/*.osdi -> lib/ngspice/",
+          "Spice64/share/ngspice/scripts/spinit -> share/ngspice/scripts/spinit",
+          "Spice64/share/ngspice/scripts/ciderinit -> share/ngspice/scripts/ciderinit",
+          "Spice64/share/ngspice/scripts/devload -> share/ngspice/scripts/devload",
+          "Spice64/share/ngspice/scripts/setplot -> share/ngspice/scripts/setplot",
+          "Spice64/share/ngspice/scripts/spectrum -> share/ngspice/scripts/spectrum"
+        ],
+        "stripped_bloat": [
+          "Spice64/bin/ngspice.exe (GUI frontend)",
+          "Spice64/docs/ (manuals)",
+          "Spice64/examples/ (example decks)",
+          "Spice64/share/ngspice/scripts/src/ (cosim C/C++ headers)"
+        ],
+        "unix_configure_flags": [
+          "--without-x",
+          "--with-readline=no",
+          "--disable-debug",
+          "--enable-xspice",
+          "--enable-cider",
+          "--enable-openmp",
+          "--enable-klu",
+          "--enable-osdi"
+        ]
+      },
+      "source": {
+        "url": "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/ngspice-47.tar.gz/download",
+        "filename": "ngspice-47.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 13105136,
+        "sha256": "894e649651f1838a14095e5a5439e7d3aa63e87ede14d283173fda4fcdef675f"
+      },
+      "artifacts": {
+        "windows-x86_64": {
+          "url": "https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/ngspice-47_64.7z/download",
+          "filename": "ngspice-47_64.7z",
+          "archive_type": "7z",
+          "size": 13814879,
+          "sha256": "59225971bd68cdd1199443649aa4615a9e6d684933f205ab49006a3942518f5a",
+          "acquisition": "strip_7z"
+        },
+        "linux-x86_64": {
+          "acquisition": "bundle_or_source_or_system",
+          "source_ref": "source",
+          "system_install_hint": "sudo apt-get install -y ngspice  # or download the PlainAnalog Linux Full Offline Bundle"
+        },
+        "linux-aarch64": {
+          "acquisition": "bundle_or_source_or_system",
+          "source_ref": "source",
+          "system_install_hint": "sudo apt-get install -y ngspice  # or download the PlainAnalog Linux arm64 Full Offline Bundle"
+        },
+        "macos-arm64": {
+          "acquisition": "bundle_or_source_or_system",
+          "source_ref": "source",
+          "system_install_hint": "brew install ngspice  # or download the PlainAnalog macOS arm64 Full Offline Bundle"
+        },
+        "macos-x86_64": {
+          "acquisition": "bundle_or_source_or_system",
+          "source_ref": "source",
+          "system_install_hint": "brew install ngspice  # or download the PlainAnalog macOS x86_64 Full Offline Bundle"
+        }
+      },
+      "notes": "Windows online install downloads and strips ngspice-47_64.7z to ~19 MiB (requires 7z or py7zr; the Full Offline Bundle repackages it as a plain .zip with zero extra decompressors). Linux and macOS Full Offline Bundles include a precompiled minimal headless ngspice-47 built from verified ngspice-47.tar.gz."
+    },
+    "pa-verify": {
+      "name": "pa-verify (Headless Physical Verification CLI)",
+      "role": "Read-only headless DRC/LVS verification CLI backed by pinned zero-dependency KLayout runtime wheels",
+      "category": "open-engine",
+      "status": "available",
+      "required": true,
+      "license": "GPL-3.0-or-later",
+      "upstream_repo": "KLayout/klayout",
+      "homepage": "https://www.klayout.de/",
+      "version": "0.30.14",
+      "release_tag": "v0.30.14",
+      "packaging": "python-wheel-and-cli",
+      "binaries": [
+        "pa-verify"
+      ],
+      "version_check": {
+        "binary": "pa-verify",
+        "args": [
+          "version",
+          "--json"
+        ],
+        "parse": "json",
+        "field": "runtime_version"
+      },
+      "notes": "Read-only physical verification CLI (pa-verify drc|lvs|self-test|version) backed by unmodified official zero-dependency PyPI klayout==0.30.14 wheels (GPL-3.0-or-later, requires_dist: none) extracted into <prefix>/engines/pv-runtime/site-packages/ using Python stdlib zipfile (no pip required).",
+      "python_wheels": {
+        "windows-x86_64": {
+          "cp310": {
+            "url": "https://files.pythonhosted.org/packages/e3/ea/e9d9620d95c2d0bc9be317df4ad9cebc3cb2cbc9b57c8da064f50a2b00ae/klayout-0.30.14-cp310-cp310-win_amd64.whl",
+            "filename": "klayout-0.30.14-cp310-cp310-win_amd64.whl",
+            "archive_type": "whl",
+            "size": 13883009,
+            "sha256": "817433bed1819621a6ab00ebb77dd297b19ce99d693bb68148b26782b7b468f9"
+          },
+          "cp311": {
+            "url": "https://files.pythonhosted.org/packages/34/6f/6959261eef7944a58080dc1c0f161c956f96cb34b302b68a7791ea7e9ba5/klayout-0.30.14-cp311-cp311-win_amd64.whl",
+            "filename": "klayout-0.30.14-cp311-cp311-win_amd64.whl",
+            "archive_type": "whl",
+            "size": 13883205,
+            "sha256": "057a3a6c2ca314017b2eda42e514ae33dc93c1b42d6545f99f78b9d2925bb85b"
+          },
+          "cp312": {
+            "url": "https://files.pythonhosted.org/packages/23/49/07df35bbba9d6d885f07101a74b211ffebf3d5834d19035c793e829701dc/klayout-0.30.14-cp312-cp312-win_amd64.whl",
+            "filename": "klayout-0.30.14-cp312-cp312-win_amd64.whl",
+            "archive_type": "whl",
+            "size": 13882506,
+            "sha256": "0758b2d3567d910765a0d36e28eefa6bb0e341312df11aab4dfb005ef9b44b95"
+          },
+          "cp313": {
+            "url": "https://files.pythonhosted.org/packages/5c/00/494f8f3708855b64a4c59cbfa8f57216b075223cf4c8af0e6d2024a9b682/klayout-0.30.14-cp313-cp313-win_amd64.whl",
+            "filename": "klayout-0.30.14-cp313-cp313-win_amd64.whl",
+            "archive_type": "whl",
+            "size": 13882516,
+            "sha256": "0d6a45ab9e741f88b34f1b8c07c2260372d3b04e2239196be5ec46c76c6f5611"
+          },
+          "cp314": {
+            "url": "https://files.pythonhosted.org/packages/f9/9c/cc4a75611f679162dcfec3dbac0fb14ae1b3025443980a02a9265a15b6f2/klayout-0.30.14-cp314-cp314-win_amd64.whl",
+            "filename": "klayout-0.30.14-cp314-cp314-win_amd64.whl",
+            "archive_type": "whl",
+            "size": 14253092,
+            "sha256": "43077eb208680bd7b280258b815102c4556f3e05d5a37d5807e1ca3a871ced31"
+          }
+        },
+        "linux-x86_64": {
+          "cp310": {
+            "url": "https://files.pythonhosted.org/packages/94/cb/da6b005c74ea550c91e0d56b4889803f63be1113b9b71322a21f577ac146/klayout-0.30.14-cp310-cp310-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+            "filename": "klayout-0.30.14-cp310-cp310-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+            "archive_type": "whl",
+            "size": 27648682,
+            "sha256": "110bd7f4c707580bc0942a1334f148b38e8aca4fe7aa0fc172860c7950268347"
+          },
+          "cp311": {
+            "url": "https://files.pythonhosted.org/packages/77/74/b0df07e1e0862d3f74f176693b61fe8f5aaa690d0d823574c6e5ce4b230e/klayout-0.30.14-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+            "filename": "klayout-0.30.14-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+            "archive_type": "whl",
+            "size": 27648813,
+            "sha256": "e5b1f90c8298e3e2c44d6ad1bd5372cb76fa06b8db16f3b6c63f639d1fc79d38"
+          },
+          "cp312": {
+            "url": "https://files.pythonhosted.org/packages/5f/ce/0081fdd1678ad4720848feac5e031f8931c62dc6bf16c6faed389f4f4792/klayout-0.30.14-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+            "filename": "klayout-0.30.14-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+            "archive_type": "whl",
+            "size": 27667149,
+            "sha256": "3bd3312596429e0ec8ee4be1f9b29d02e6664220cd19f87799720d23809ce595"
+          },
+          "cp313": {
+            "url": "https://files.pythonhosted.org/packages/a9/b0/7e8257416516017c85d7541509583c5873938247b71b33091145d558ba10/klayout-0.30.14-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+            "filename": "klayout-0.30.14-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+            "archive_type": "whl",
+            "size": 27667164,
+            "sha256": "b39d765b9ee054d2bf5355b4d102af44d6980ab5591531266b30a6a1c6864c86"
+          },
+          "cp314": {
+            "url": "https://files.pythonhosted.org/packages/5f/2b/a1ad8e6a24543aebb10aae19f45a9267bef1f5b9d440745de3531e482a32/klayout-0.30.14-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+            "filename": "klayout-0.30.14-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+            "archive_type": "whl",
+            "size": 27667289,
+            "sha256": "bc0fdfee87519dba0fb9ae5b6b52a14c65abdb06cabc291629145b1562517a41"
+          }
+        },
+        "linux-aarch64": {
+          "cp310": {
+            "url": "https://files.pythonhosted.org/packages/cf/2a/7d95de8f7b60681dc286eb083a7b7fc964710916329b81d9feb03ca51a7e/klayout-0.30.14-cp310-cp310-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+            "filename": "klayout-0.30.14-cp310-cp310-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+            "archive_type": "whl",
+            "size": 25503806,
+            "sha256": "7e9b3590d29cd001fbe527ba8dbd81dd070fcba10abde4173a6d118635812246"
+          },
+          "cp311": {
+            "url": "https://files.pythonhosted.org/packages/6b/5a/9340f24d00532c96d9e124f3f3907491e8c8c79c5ae985aa5328f709de59/klayout-0.30.14-cp311-cp311-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+            "filename": "klayout-0.30.14-cp311-cp311-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+            "archive_type": "whl",
+            "size": 25503781,
+            "sha256": "82286493aee53583dc25a34425407fb2282c72af5be20d35316e5cb9f668bc94"
+          },
+          "cp312": {
+            "url": "https://files.pythonhosted.org/packages/22/89/f599c86df9b32177f61a39107a2b60c021adfe69de8d994f5d97b67e7e52/klayout-0.30.14-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+            "filename": "klayout-0.30.14-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+            "archive_type": "whl",
+            "size": 25517587,
+            "sha256": "430cf0e11aaa8ba1a6fb2767b5100727ff61e015c0fba88f52051a452bce1f60"
+          },
+          "cp313": {
+            "url": "https://files.pythonhosted.org/packages/3c/db/4600b9c80117c33cdc08b438a28b8ac45c8414229bdd214899aee10d00b5/klayout-0.30.14-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+            "filename": "klayout-0.30.14-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+            "archive_type": "whl",
+            "size": 25517586,
+            "sha256": "af194b9b15dcedf7613f073d6fc25e65ee0e5fba5d101b8b8f338f53086cc3b4"
+          },
+          "cp314": {
+            "url": "https://files.pythonhosted.org/packages/e3/97/7b17d32561c884c6c915607156293ffaa2795b193f9fcddccbdc5dc92d79/klayout-0.30.14-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+            "filename": "klayout-0.30.14-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+            "archive_type": "whl",
+            "size": 25517954,
+            "sha256": "5573a1f7925bccce07f1af727b2c20a634b87d5c231e51249dc74e1d8adce2ea"
+          }
+        },
+        "macos-arm64": {
+          "cp310": {
+            "url": "https://files.pythonhosted.org/packages/ef/ce/5f844656444dc46b12a7404fdbcd2ac195b6e5a7fcc878053bc5622b2940/klayout-0.30.14-cp310-cp310-macosx_11_0_arm64.whl",
+            "filename": "klayout-0.30.14-cp310-cp310-macosx_11_0_arm64.whl",
+            "archive_type": "whl",
+            "size": 18425578,
+            "sha256": "d6aa64d9dca00e13952e4517bf0ebbe4f705e4e2c3ecf5c003b26faad956db83"
+          },
+          "cp311": {
+            "url": "https://files.pythonhosted.org/packages/71/c7/fea4c40239d4398fcfba86fa91a78346ece13f030dcf207e6a636accb702/klayout-0.30.14-cp311-cp311-macosx_11_0_arm64.whl",
+            "filename": "klayout-0.30.14-cp311-cp311-macosx_11_0_arm64.whl",
+            "archive_type": "whl",
+            "size": 18425685,
+            "sha256": "638b7c4ac4c694faffb53b85a949e37acdd5be6a8a1246c380cae1a0db64bd65"
+          },
+          "cp312": {
+            "url": "https://files.pythonhosted.org/packages/fb/16/322439a6cdd692df5ef3b269da85cccc792c209c28ef9003f65394bd4557/klayout-0.30.14-cp312-cp312-macosx_11_0_arm64.whl",
+            "filename": "klayout-0.30.14-cp312-cp312-macosx_11_0_arm64.whl",
+            "archive_type": "whl",
+            "size": 18425722,
+            "sha256": "458335c0e09cff9b415e6d511451daf0c6eee32d68164a6679b68b1db76baf69"
+          },
+          "cp313": {
+            "url": "https://files.pythonhosted.org/packages/ed/31/1a21dab9d770003a978cfde24c9b54ca7aa4ab81fa8cadbee807d1d79ab2/klayout-0.30.14-cp313-cp313-macosx_11_0_arm64.whl",
+            "filename": "klayout-0.30.14-cp313-cp313-macosx_11_0_arm64.whl",
+            "archive_type": "whl",
+            "size": 18425768,
+            "sha256": "2740bf747fc6da914eb8a426da09bc49d98cb9b278616a1a12e725dc504f92d6"
+          },
+          "cp314": {
+            "url": "https://files.pythonhosted.org/packages/f0/52/19330b2acf967066cdc5770bbb29dc2662f765f66cc11360d1d59f4ef0cf/klayout-0.30.14-cp314-cp314-macosx_11_0_arm64.whl",
+            "filename": "klayout-0.30.14-cp314-cp314-macosx_11_0_arm64.whl",
+            "archive_type": "whl",
+            "size": 18425992,
+            "sha256": "24f8ed7835a24fb158796f206d155638a0b5112c677be73d081f7d87824ea270"
+          }
+        },
+        "macos-x86_64": {
+          "cp310": {
+            "url": "https://files.pythonhosted.org/packages/64/8b/f5b21709ab358d0a660e6b21046a3531554eb4a8202a487dcee76956f1d6/klayout-0.30.14-cp310-cp310-macosx_10_9_x86_64.whl",
+            "filename": "klayout-0.30.14-cp310-cp310-macosx_10_9_x86_64.whl",
+            "archive_type": "whl",
+            "size": 21461375,
+            "sha256": "b1327edc34122aff96f5d06b081d6a6a5aa20c04d602ac9ed9d5bebb4f245721"
+          },
+          "cp311": {
+            "url": "https://files.pythonhosted.org/packages/d4/68/e7ef8159153b1983bcf4f8c2577af14320abb4f4adf5a3ffba31a5d990ae/klayout-0.30.14-cp311-cp311-macosx_10_9_x86_64.whl",
+            "filename": "klayout-0.30.14-cp311-cp311-macosx_10_9_x86_64.whl",
+            "archive_type": "whl",
+            "size": 21461666,
+            "sha256": "c0acd6f4868d1b6a9c0c386666e5bdfd04329aaa3fdb5bc1313dfc4a01c86b74"
+          },
+          "cp312": {
+            "url": "https://files.pythonhosted.org/packages/c6/69/6d5c47a497baa10e1f4d7f1003e44489f1eb1c8ba49e37e97227cceb7ad3/klayout-0.30.14-cp312-cp312-macosx_10_13_x86_64.whl",
+            "filename": "klayout-0.30.14-cp312-cp312-macosx_10_13_x86_64.whl",
+            "archive_type": "whl",
+            "size": 21086009,
+            "sha256": "c681ce96deecb839dd3318f974774d3bf150b9488b709e3c1b111ae28ff0420f"
+          },
+          "cp313": {
+            "url": "https://files.pythonhosted.org/packages/c4/08/974b6adbe28798d405aa7f5d47d7275bcad609e20834a50e498000c68f82/klayout-0.30.14-cp313-cp313-macosx_10_13_x86_64.whl",
+            "filename": "klayout-0.30.14-cp313-cp313-macosx_10_13_x86_64.whl",
+            "archive_type": "whl",
+            "size": 21085896,
+            "sha256": "c0cb89896d00c743a63daa644f2b7032c9239ba39483af2b6bd4f0ff79176546"
+          },
+          "cp314": {
+            "url": "https://files.pythonhosted.org/packages/48/1f/a2b8439b9a5cdac8f8a4a9e2a3902fa33f8aff778615d85c0db39cc993c3/klayout-0.30.14-cp314-cp314-macosx_10_15_x86_64.whl",
+            "filename": "klayout-0.30.14-cp314-cp314-macosx_10_15_x86_64.whl",
+            "archive_type": "whl",
+            "size": 21089155,
+            "sha256": "09230db3fabd590ce39893b9361343fb0798660c6e14c1b07ef5b785fc816711"
+          }
+        }
+      }
+    }
+  },
+  "pdks": {
+    "mock180": {
+      "name": "mock180 Synthetic Teaching CMOS (1P4M, 180 nm, 1.8 V)",
+      "status": "available",
+      "default": true,
+      "optional": false,
+      "maturity": "placeholder",
+      "license": "MIT",
+      "upstream_repo": "plain-analog/pdks",
+      "pdk_schema": "plain-analog-pdk/1",
+      "version": "0.1.0",
+      "release_tag": "v0.1.0",
+      "local_override_supported": true,
+      "notes": "Default reference synthetic PDK (ted-team/openpdk, MIT) included in the minimal profile and Full Offline Bundles. Override with a local checkout via --local-pdk mock180=/path/to/pdks/mock180.",
+      "artifact": {
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock180-0.1.0-complete.tar.gz",
+        "filename": "mock180-0.1.0-complete.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 26282,
+        "sha256": "fedb0f4b0c35c3ea2bde51a009765a713c5425fbabf09c70615e7f57b9ede08c"
+      }
+    },
+    "mini": {
+      "name": "mini Synthetic Teaching CMOS (1P4M, 180 nm, 1.2 V)",
+      "status": "available",
+      "default": false,
+      "optional": true,
+      "maturity": "placeholder",
+      "license": "MIT",
+      "upstream_repo": "plain-analog/pdks",
+      "pdk_schema": "plain-analog-pdk/1",
+      "version": "0.1.0",
+      "release_tag": "v0.1.0",
+      "local_override_supported": true,
+      "notes": "Optional compact synthetic teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mini or override with --local-pdk mini=/path/to/pdks/mini.",
+      "artifact": {
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mini-0.1.0-complete.tar.gz",
+        "filename": "mini-0.1.0-complete.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 26270,
+        "sha256": "d0d5a9de876121c5b4cbaf817f9a9d9cdfbfda41469ab0796138c72421b8c76b"
+      }
+    },
+    "mock130": {
+      "name": "mock130 Synthetic Teaching CMOS (1P4M, 130 nm, 1.2 V)",
+      "status": "available",
+      "default": false,
+      "optional": true,
+      "maturity": "placeholder",
+      "license": "MIT",
+      "upstream_repo": "plain-analog/pdks",
+      "pdk_schema": "plain-analog-pdk/1",
+      "version": "0.1.0",
+      "release_tag": "v0.1.0",
+      "local_override_supported": true,
+      "notes": "Optional synthetic 130 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock130 or override with --local-pdk mock130=/path/to/pdks/mock130.",
+      "artifact": {
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock130-0.1.0-complete.tar.gz",
+        "filename": "mock130-0.1.0-complete.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 27135,
+        "sha256": "1dc2d99a5481b1710bdfc3df565953de85a459a7c9beda9850ab49252fceb9a3"
+      }
+    },
+    "mock90": {
+      "name": "mock90 Synthetic Teaching CMOS (1P4M, 90 nm, 1.2 V)",
+      "status": "available",
+      "default": false,
+      "optional": true,
+      "maturity": "placeholder",
+      "license": "MIT",
+      "upstream_repo": "plain-analog/pdks",
+      "pdk_schema": "plain-analog-pdk/1",
+      "version": "0.1.0",
+      "release_tag": "v0.1.0",
+      "local_override_supported": true,
+      "notes": "Optional synthetic 90 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock90 or override with --local-pdk mock90=/path/to/pdks/mock90.",
+      "artifact": {
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock90-0.1.0-complete.tar.gz",
+        "filename": "mock90-0.1.0-complete.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 27461,
+        "sha256": "c1c44310686feca1ac9fbdcafb2e329e713d0b238423aa502cfe540c8cb2acf4"
+      }
+    },
+    "mock65": {
+      "name": "mock65 Synthetic Teaching CMOS (1P4M, 65 nm, 1.2 V)",
+      "status": "available",
+      "default": false,
+      "optional": true,
+      "maturity": "placeholder",
+      "license": "MIT",
+      "upstream_repo": "plain-analog/pdks",
+      "pdk_schema": "plain-analog-pdk/1",
+      "version": "0.1.0",
+      "release_tag": "v0.1.0",
+      "local_override_supported": true,
+      "notes": "Optional synthetic 65 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock65 or override with --local-pdk mock65=/path/to/pdks/mock65.",
+      "artifact": {
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock65-0.1.0-complete.tar.gz",
+        "filename": "mock65-0.1.0-complete.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 27811,
+        "sha256": "1ad7224e4c637603fb15afc632ce283140e43d2adb888379866ea2732fc221c3"
+      }
+    },
+    "mock40": {
+      "name": "mock40 Synthetic Teaching CMOS (1P4M, 40 nm, 1.1 V)",
+      "status": "available",
+      "default": false,
+      "optional": true,
+      "maturity": "placeholder",
+      "license": "MIT",
+      "upstream_repo": "plain-analog/pdks",
+      "pdk_schema": "plain-analog-pdk/1",
+      "version": "0.1.0",
+      "release_tag": "v0.1.0",
+      "local_override_supported": true,
+      "notes": "Optional synthetic 40 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock40 or override with --local-pdk mock40=/path/to/pdks/mock40.",
+      "artifact": {
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock40-0.1.0-complete.tar.gz",
+        "filename": "mock40-0.1.0-complete.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 27784,
+        "sha256": "4f573a6255d1aba2d744c6057127e33acd1faf409b3adb44bb3acbcefcbc4c47"
+      }
+    },
+    "mock28": {
+      "name": "mock28 Synthetic Teaching CMOS (1P4M, 28 nm, 0.9 V)",
+      "status": "available",
+      "default": false,
+      "optional": true,
+      "maturity": "placeholder",
+      "license": "MIT",
+      "upstream_repo": "plain-analog/pdks",
+      "pdk_schema": "plain-analog-pdk/1",
+      "version": "0.1.0",
+      "release_tag": "v0.1.0",
+      "local_override_supported": true,
+      "notes": "Optional synthetic 28 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock28 or override with --local-pdk mock28=/path/to/pdks/mock28.",
+      "artifact": {
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock28-0.1.0-complete.tar.gz",
+        "filename": "mock28-0.1.0-complete.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 28952,
+        "sha256": "d2eedb99d98c7637670d5c9f205088c61ac448f8f9375d86c88d0d86b7d38d88"
+      }
+    },
+    "sky130A": {
+      "name": "SkyWater SKY130A Open PDK Adapter Pack",
+      "status": "available",
+      "default": false,
+      "optional": true,
+      "maturity": "release",
+      "license": "Apache-2.0",
+      "upstream_repo": "plain-analog/pdks",
+      "pdk_schema": "plain-analog-pdk/1",
+      "version": "0.1.0",
+      "release_tag": "v0.1.0",
+      "local_override_supported": true,
+      "notes": "Optional SkyWater SKY130A adapter pack (included in full profile or via --pdk sky130A). Upstream SPICE models declared in upstream.json.",
+      "artifact": {
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/sky130A-0.1.0-adapter.tar.gz",
+        "filename": "sky130A-0.1.0-adapter.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 200782,
+        "sha256": "fa21e20e3da299fd9e813f2f2ee513179c384aae82c0e9c617e686d1af86822b"
+      }
+    },
+    "gf180mcuD": {
+      "name": "GlobalFoundries GF180MCUD Open PDK Adapter Pack",
+      "status": "available",
+      "default": false,
+      "optional": true,
+      "maturity": "release",
+      "license": "Apache-2.0",
+      "upstream_repo": "plain-analog/pdks",
+      "pdk_schema": "plain-analog-pdk/1",
+      "version": "0.1.0",
+      "release_tag": "v0.1.0",
+      "local_override_supported": true,
+      "notes": "Optional GlobalFoundries GF180MCUD adapter pack (included in full profile or via --pdk gf180mcuD). Upstream SPICE models declared in upstream.json.",
+      "artifact": {
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/gf180mcuD-0.1.0-adapter.tar.gz",
+        "filename": "gf180mcuD-0.1.0-adapter.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 196841,
+        "sha256": "90eca74bc20814593e7f68f7a8ec4a2ed75f8f6c3b3d7295329d321d1b43b6c9"
+      }
+    }
+  }
+}

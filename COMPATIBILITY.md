@@ -1,0 +1,60 @@
+# PlainAnalog Toolchain Compatibility Matrix
+
+<!-- Auto-generated from manifest.json via `python bootstrap.py render-compat`. Do not hand-edit. -->
+
+- **Manifest Schema**: `plain-analog-tools/1`
+- **Distribution**: `plain-analog-tools` `0.1.0` (`stable`)
+- **Updated**: `2026-12-27`
+- **Default Prefix**: `~/.plain-analog`
+
+## Core Tools & Minimal Execution Engines
+
+| Tool | Category | Version | Format | Status | License | Upstream |
+|---|---|---|---|---|---|---|
+| `toa` | plain-text-core | `0.3.1` | `0.3` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
+| `rnl` | plain-text-core | `0.7.0` | `0.4` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
+| `rnl-viewer` | viewer | `0.7.1` | `—` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
+| `laylark` | plain-text-core | `0.2.0` | `0.2` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
+| `laylark-viewer` | viewer | `0.2.0` | `—` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
+| `seancer` | remote-scheduler | `0.2.0` | `—` | **available** | `MIT` | [`many-question/seancer`](https://github.com/many-question/seancer) |
+| `ngspice` | open-engine | `47` | `—` | **available** | `BSD-3-Clause` | [`ngspice/ngspice`](https://github.com/ngspice/ngspice) |
+| `pa-verify` | open-engine | `0.30.14` | `—` | **available** | `GPL-3.0-or-later` | [`KLayout/klayout`](https://github.com/KLayout/klayout) |
+
+## Platform Support Matrix
+
+| Tool | `windows-x86_64` | `linux-x86_64` | `linux-aarch64` | `macos-arm64` | `macos-x86_64` |
+|---|---|---|---|---|---|
+| `toa` | Prebuilt (`zip`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) |
+| `rnl` | Prebuilt (`zip`) | Prebuilt (`tar.gz`) | `--local-bin` | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) |
+| `rnl-viewer` | Prebuilt (`zip`) | Prebuilt (`raw`) | `--local-bin` | Prebuilt (`raw`) | Prebuilt (`raw`) |
+| `laylark` | Prebuilt (`zip`) | Prebuilt (`tar.gz`) | `--local-bin` | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) |
+| `laylark-viewer` | Prebuilt (`raw`) | Prebuilt (`raw`) | `--local-bin` | Prebuilt (`raw`) | Prebuilt (`raw`) |
+| `seancer` | Prebuilt (`zip`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) |
+| `ngspice` | Stripped minimal `.7z` / bundle | Offline bundle / source / system | Offline bundle / source / system | Offline bundle / source / system | Offline bundle / source / system |
+| `pa-verify` | PyPI wheel (cp310–cp314) | PyPI wheel (cp310–cp314) | PyPI wheel (cp310–cp314) | PyPI wheel (cp310–cp314) | PyPI wheel (cp310–cp314) |
+
+## Open PDK Packs (`plain-analog-pdk/1`)
+
+| PDK ID | Default Profile | Version | Status | License | Upstream |
+|---|---|---|---|---|---|
+| `mock180` | Yes (`minimal`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mini` | Optional (`--pdk`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock130` | Optional (`--pdk`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock90` | Optional (`--pdk`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock65` | Optional (`--pdk`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock40` | Optional (`--pdk`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock28` | Optional (`--pdk`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `sky130A` | Optional (`full`) | `0.1.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `gf180mcuD` | Optional (`full`) | `0.1.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+
+## Profiles
+
+| Profile | Tools | PDKs |
+|---|---|---|
+| `minimal` | `toa`, `rnl`, `laylark`, `seancer`, `ngspice`, `pa-verify` | `mock180` |
+| `full` | `toa`, `rnl`, `rnl-viewer`, `laylark`, `laylark-viewer`, `seancer`, `ngspice`, `pa-verify` | `mock180`, `sky130A`, `gf180mcuD` |
+
+## Minimal Engine Packaging Notes
+
+- **ngspice (`47`)**: Strips GUI executables, PDF manuals, and example trees. Keeps only the headless simulator binary (`ngspice`), `spinit` scripts, XSPICE code models (`*.cm`), and OSDI compact model plugins (`*.osdi`) (~19 MiB uncompressed on Windows). Linux and macOS Full Offline Bundles compile relocatable minimal headless `ngspice-47` from verified `ngspice-47.tar.gz`.
+- **`pa-verify` (Headless Physical Verification CLI, runtime `0.30.14`)**: Read-only DRC/LVS CLI (`pa-verify drc|lvs|self-test|version`) powered by unmodified official zero-dependency PyPI `klayout` wheels (`GPL-3.0-or-later`, 13–28 MiB) extracted under `<prefix>/engines/pv-runtime/site-packages/`. Layout authoring uses Laylark 0.2 (`laylark`); verification engines remain swappable with external tools such as Magic/Netgen or commercial verifiers.
