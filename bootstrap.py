@@ -1018,8 +1018,14 @@ def build_ngspice_unix_from_source(
                     if p.is_file():
                         os.utime(p, (base_ts + offset, base_ts + offset))
 
-        cmd_cfg = [str(src_dir / "configure"), f"--prefix={dest_prefix}", *configure_flags]
-        log_info(f"  [build] configuring ngspice: {' '.join(configure_flags)}", quiet)
+        eff_flags = list(configure_flags)
+        if sys.platform == "darwin":
+            eff_flags = ["--disable-openmp" if f == "--enable-openmp" else f for f in eff_flags]
+            if "--disable-openmp" not in eff_flags and "--enable-openmp=no" not in eff_flags:
+                eff_flags.append("--disable-openmp")
+
+        cmd_cfg = [str(src_dir / "configure"), f"--prefix={dest_prefix}", *eff_flags]
+        log_info(f"  [build] configuring ngspice: {' '.join(eff_flags)}", quiet)
         subprocess.run(cmd_cfg, cwd=build_dir, check=True)
         jobs = str(os.cpu_count() or 2)
         make_no_autotools = ["ACLOCAL=:", "AUTOCONF=:", "AUTOMAKE=:", "AUTOHEADER=:"]

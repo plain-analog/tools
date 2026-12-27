@@ -126,8 +126,10 @@ jobs:
           tar = bootstrap.download_verified(
               src["url"], src["sha256"], rtmp / "cache", src["filename"]
           )
-          # macOS clang without libomp uses --disable-openmp unless libomp is bundled
-          flags = [f for f in m["tools"]["ngspice"]["minimal_strip_spec"]["unix_configure_flags"] if f != "--enable-openmp"]
+          # ngspice 47 defaults OpenMP ON; Apple Clang without bundled libomp requires explicit --disable-openmp
+          flags = ["--disable-openmp" if f == "--enable-openmp" else f for f in m["tools"]["ngspice"]["minimal_strip_spec"]["unix_configure_flags"]]
+          if "--disable-openmp" not in flags:
+              flags.append("--disable-openmp")
           bootstrap.build_ngspice_unix_from_source(
               tar, rtmp / "ngspice-stage", flags, quiet=False
           )
