@@ -1,0 +1,216 @@
+name: Rolling Upstream Sync and Auto-Release
+
+on:
+  schedule:
+    # Daily at 03:00 UTC (11:00 CST)
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Audit upstream releases only without building bundles, committing, or publishing"
+        type: boolean
+        required: false
+        default: false
+      force_release:
+        description: "Force a new patch release rebuild even if no upstream version changed"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: rolling-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  detect-and-stage:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      has_updates: ${{ steps.sync.outputs.has_updates }}
+      should_release: ${{ steps.sync.outputs.should_release }}
+      next_version: ${{ steps.sync.outputs.next_version }}
+      next_tag: ${{ steps.sync.outputs.next_tag }}
+    steps:
+      - name: Checkout repository (full tags for SemVer collision guard)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check tracked upstreams and stage sync files
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_FORCE_RELEASE: ${{ inputs.force_release }}
+        run: |
+          set -euo pipefail
+          STAGE_DIR="${RUNNER_TEMP}/staged-sync"
+          NOTES_DIR="${RUNNER_TEMP}/staged-notes"
+          mkdir -p "${STAGE_DIR}" "${NOTES_DIR}"
+
+          SYNC_ARGS=(--summary-md "${RUNNER_TEMP}/sync-summary.md" --release-notes-md "${NOTES_DIR}/release-notes.md" --json)
+          if [ "${INPUT_DRY_RUN}" = "true" ]; then
+            SYNC_ARGS=(--check "${SYNC_ARGS[@]}")
+          else
+            SYNC_ARGS=(--apply --out-dir "${STAGE_DIR}" "${SYNC_ARGS[@]}")
+          fi
+          if [ "${INPUT_FORCE_RELEASE}" = "true" ]; then
+            SYNC_ARGS+=(--force-bump)
+          fi
+
+          python3 scripts/sync_upstream.py "${SYNC_ARGS[@]}" > "${RUNNER_TEMP}/sync-report.json"
+          cat "${RUNNER_TEMP}/sync-summary.md" >> "${GITHUB_STEP_SUMMARY}"
+          cat "${RUNNER_TEMP}/sync-report.json"
+
+          python3 - <<'PY'
+          import json, os, pathlib
+          report = json.loads(pathlib.Path(os.environ["RUNNER_TEMP"], "sync-report.json").read_text(encoding="utf-8"))
+          dry_run = os.environ.get("INPUT_DRY_RUN") == "true"
+          has_updates = bool(report.get("has_updates"))
+          should_release = bool(report.get("should_release")) and not dry_run
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"has_updates={'true' if has_updates else 'false'}\n")
+              fh.write(f"should_release={'true' if should_release else 'false'}\n")
+              fh.write(f"next_version={report['next_version']}\n")
+              fh.write(f"next_tag={report['next_tag']}\n")
+          PY
+
+      - name: Validate manifest, live URLs, compatibility matrix, and unit tests
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.sync.outputs.should_release }}" = "true" ]; then
+            cp "${RUNNER_TEMP}/staged-sync/manifest.json" ./manifest.json
+            cp "${RUNNER_TEMP}/staged-sync/skills/index.json" ./skills/index.json
+            cp "${RUNNER_TEMP}/staged-sync/COMPATIBILITY.md" ./COMPATIBILITY.md
+          fi
+          python3 bootstrap.py verify-manifest --check-urls --json
+          python3 bootstrap.py render-compat --check
+          python3 -m unittest discover -s _tests -p "test_*.py" -v
+
+      - name: Upload staged sync manifest overlay
+        if: steps.sync.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: staged-sync
+          path: ${{ runner.temp }}/staged-sync
+
+      - name: Upload staged release notes
+        if: steps.sync.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: staged-release-notes
+          path: ${{ runner.temp }}/staged-notes/release-notes.md
+
+  build-and-verify:
+    needs: detect-and-stage
+    if: needs.detect-and-stage.outputs.should_release == 'true'
+    uses: ./.github/workflows/release-bundle.yml
+    with:
+      version: ${{ needs.detect-and-stage.outputs.next_version }}
+      include_all_python_wheels: true
+      staged_artifact: staged-sync
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+  commit-sign-and-publish:
+    needs: [detect-and-stage, build-and-verify]
+    if: needs.detect-and-stage.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Apply verified staged sync files onto main
+        uses: actions/download-artifact@v4
+        with:
+          name: staged-sync
+          path: .
+
+      - name: Download staged release notes
+        uses: actions/download-artifact@v4
+        with:
+          name: staged-release-notes
+          path: ${{ runner.temp }}/notes
+
+      - name: Download all verified bundle artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Commit, tag, and push main
+        env:
+          NEXT_TAG: ${{ needs.detect-and-stage.outputs.next_tag }}
+        run: |
+          set -euo pipefail
+          python3 bootstrap.py verify-manifest --json
+          python3 bootstrap.py render-compat --check
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add manifest.json skills/index.json COMPATIBILITY.md
+          git commit -m "chore(release): sync upstream tools and release ${NEXT_TAG}"
+          git tag -a "${NEXT_TAG}" -m "PlainAnalog Tools ${NEXT_TAG}"
+          git push origin main
+          git push origin "${NEXT_TAG}"
+
+      - name: Generate unified SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd release-assets
+          rm -f SHA256SUMS SHA256SUMS.sigstore.json
+          sha256sum plainanalog-tools-* | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Keyless-sign and verify SHA256SUMS (Sigstore OIDC)
+        run: |
+          set -euo pipefail
+          cd release-assets
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob \
+            --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/(release-bundle|rolling-release)\\.yml@" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            SHA256SUMS
+
+      - name: Generate GitHub SLSA Build Provenance Attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/plainanalog-tools-*
+            release-assets/SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT_TAG: ${{ needs.detect-and-stage.outputs.next_tag }}
+        run: |
+          set -euo pipefail
+          gh release create "${NEXT_TAG}" release-assets/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "PlainAnalog Tools ${NEXT_TAG}" \
+            --notes-file "${RUNNER_TEMP}/notes/release-notes.md"

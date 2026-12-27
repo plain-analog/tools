@@ -53,6 +53,8 @@ python3 bootstrap.py install \
 
 ### Option C — Explicit Offline Bundle Archive
 
+Download a platform bundle from [GitHub Releases](https://github.com/plain-analog/tools/releases) and verify its digest (`sha256sum -c --ignore-missing SHA256SUMS`), optional Sigstore Cosign bundle (`cosign verify-blob --bundle SHA256SUMS.sigstore.json ...`), or GitHub SLSA provenance (`gh attestation verify <archive> --repo plain-analog/tools`) before installing:
+
 ```bash
 python3 bootstrap.py install \
   --mode offline \

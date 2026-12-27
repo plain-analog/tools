@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""Offline unit tests for scripts/sync_upstream.py.
+
+Uses Python 3.9+ stdlib only with mocked HTTP/API fixtures (zero network access).
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+for p in (REPO_ROOT, SCRIPTS_DIR):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+import bootstrap  # noqa: E402
+import sync_upstream  # noqa: E402
+
+
+def _hex64(seed: str) -> str:
+    import hashlib
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()
+
+
+def _make_asset(repo: str, tag: str, name: str, size: int, sha: str, include_digest: bool = True, digest_override: str = "") -> Dict[str, Any]:
+    item: Dict[str, Any] = {
+        "name": name,
+        "size": size,
+        "browser_download_url": f"https://github.com/{repo}/releases/download/{tag}/{name}",
+    }
+    if include_digest:
+        item["digest"] = f"sha256:{digest_override or sha}"
+    return item
+
+
+class MockHttpClient(sync_upstream.HttpClient):
+    def __init__(self, json_map: Dict[str, Any], text_map: Dict[str, str], stream_map: Dict[str, Tuple[str, int]]) -> None:
+        super().__init__(gh_token="", timeout=5)
+        self.json_map = json_map
+        self.text_map = text_map
+        self.stream_map = stream_map
+        self.stream_calls: List[str] = []
+
+    def fetch_json(self, url: str) -> Any:
+        if url not in self.json_map:
+            raise AssertionError(f"Unexpected JSON URL: {url}")
+        return copy.deepcopy(self.json_map[url])
+
+    def fetch_text(self, url: str) -> str:
+        if url not in self.text_map:
+            raise AssertionError(f"Unexpected text URL: {url}")
+        return self.text_map[url]
+
+    def stream_sha256_and_size(self, url: str) -> Tuple[str, int]:
+        self.stream_calls.append(url)
+        if url not in self.stream_map:
+            raise AssertionError(f"Unexpected stream URL: {url}")
+        return self.stream_map[url]
+
+
+def _baseline_fixtures(manifest: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, str], Dict[str, Tuple[str, int]]]:
+    """Return mocked API responses matching current manifest.json versions (zero updates)."""
+    toa_tag = manifest["tools"]["toa"]["release_tag"]
+    rnl_tag = manifest["tools"]["rnl"]["release_tag"]
+    rnl_v_tag = manifest["tools"]["rnl-viewer"]["release_tag"]
+    ll_tag = manifest["tools"]["laylark"]["release_tag"]
+    ll_v_tag = manifest["tools"]["laylark-viewer"]["release_tag"]
+    sea_tag = manifest["tools"]["seancer"]["release_tag"]
+    kl_ver = manifest["tools"]["pa-verify"]["version"]
+    pdk_tag = manifest["pdks"]["mock180"]["release_tag"]
+
+    json_map: Dict[str, Any] = {
+        "https://api.github.com/repos/true-openaccess/toa/releases?per_page=30": [
+            {"tag_name": toa_tag, "draft": False, "prerelease": False, "assets": []},
+            {"tag_name": "v9.9.9-rc1", "draft": False, "prerelease": True, "assets": []},
+            {"tag_name": "v9.9.9", "draft": True, "prerelease": False, "assets": []},
+        ],
+        "https://api.github.com/repos/rich-netlist/rnl/releases?per_page=30": [
+            {"tag_name": rnl_tag, "draft": False, "prerelease": False, "assets": []},
+            {"tag_name": rnl_v_tag, "draft": False, "prerelease": False, "assets": []},
+        ],
+        "https://api.github.com/repos/layout-lark/laylark/releases?per_page=30": [
+            {"tag_name": ll_tag, "draft": False, "prerelease": False, "assets": []},
+            {"tag_name": ll_v_tag, "draft": False, "prerelease": False, "assets": []},
+        ],
+        "https://api.github.com/repos/many-question/seancer/releases?per_page=30": [
+            {"tag_name": sea_tag, "draft": False, "prerelease": False, "assets": []},
+        ],
+        "https://pypi.org/pypi/klayout/json": {
+            "info": {"version": kl_ver},
+            "releases": {
+                kl_ver: [{"packagetype": "bdist_wheel", "yanked": False}],
+                "9.9.9rc1": [{"packagetype": "bdist_wheel", "yanked": False}],
+            },
+        },
+        "https://api.github.com/repos/plain-analog/pdks/releases?per_page=30": [
+            {"tag_name": pdk_tag, "draft": False, "prerelease": False, "assets": []},
+        ],
+    }
+    return json_map, {}, {}
+
+
+def _build_full_pypi_wheels(ver: str) -> List[Dict[str, Any]]:
+    suffixes = {
+        "windows-x86_64": "win_amd64",
+        "linux-x86_64": "manylinux_2_27_x86_64.manylinux_2_28_x86_64",
+        "linux-aarch64": "manylinux_2_27_aarch64.manylinux_2_28_aarch64",
+        "macos-arm64": "macosx_11_0_arm64",
+        "macos-x86_64": "macosx_10_13_x86_64",
+    }
+    wheels: List[Dict[str, Any]] = []
+    for plat, suf in suffixes.items():
+        for cp in sync_upstream.PY_TAGS:
+            fname = f"klayout-{ver}-{cp}-{cp}-{suf}.whl"
+            sha = _hex64(f"pypi:{fname}")
+            wheels.append({
+                "filename": fname,
+                "packagetype": "bdist_wheel",
+                "yanked": False,
+                "size": 15000000 + len(fname),
+                "url": f"https://files.pythonhosted.org/packages/mock/{fname}",
+                "digests": {"sha256": sha},
+            })
+    return wheels
+
+
+class SyncUpstreamTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.manifest = json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
+        self.skills = json.loads((REPO_ROOT / "skills" / "index.json").read_text(encoding="utf-8"))
+
+    def test_no_upstream_changes_keeps_everything_untouched(self) -> None:
+        jmap, tmap, smap = _baseline_fixtures(self.manifest)
+        http = MockHttpClient(jmap, tmap, smap)
+        engine = sync_upstream.SyncEngine(http)
+        report, new_m, new_s = engine.run(
+            manifest=self.manifest,
+            skills_index=self.skills,
+            existing_tags=["v0.1.0"],
+            apply_changes=True,
+            today="2026-12-28",
+        )
+        self.assertTrue(report["ok"])
+        self.assertFalse(report["has_updates"])
+        self.assertFalse(report["should_release"])
+        self.assertEqual(report["updates"], [])
+        self.assertEqual(report["deferred"], [])
+        self.assertEqual(new_m, self.manifest)
+        self.assertEqual(new_s, self.skills)
+        self.assertEqual(http.stream_calls, [])
+
+    def test_upstream_bumps_update_manifest_skills_compat_and_notes(self) -> None:
+        jmap, tmap, smap = _baseline_fixtures(self.manifest)
+
+        # 1. Bump toa -> v0.3.2
+        toa_tag, toa_ver = "v0.3.2", "0.3.2"
+        toa_files = [
+            f"toa-{toa_tag}-x86_64-pc-windows-msvc.zip",
+            f"toa-{toa_tag}-x86_64-unknown-linux-musl.tar.gz",
+            f"toa-{toa_tag}-aarch64-unknown-linux-musl.tar.gz",
+            f"toa-{toa_tag}-aarch64-apple-darwin.tar.gz",
+            f"toa-{toa_tag}-x86_64-apple-darwin.tar.gz",
+            "toa-skill-x86_64-pc-windows-msvc.zip",
+            "toa-skill-x86_64-unknown-linux-musl.zip",
+            "toa-skill-aarch64-unknown-linux-musl.zip",
+            "toa-skill-aarch64-apple-darwin.zip",
+            "toa-skill-x86_64-apple-darwin.zip",
+        ]
+        toa_sums_lines = []
+        toa_assets = []
+        for idx, fn in enumerate(toa_files):
+            sha = _hex64(f"toa:{fn}")
+            toa_sums_lines.append(f"{sha}  {fn}")
+            toa_assets.append(_make_asset("true-openaccess/toa", toa_tag, fn, 14000000 + idx, sha))
+        toa_cs_url = f"https://github.com/true-openaccess/toa/releases/download/{toa_tag}/SHA256SUMS"
+        toa_assets.append({"name": "SHA256SUMS", "size": 500, "browser_download_url": toa_cs_url})
+        tmap[toa_cs_url] = "\n".join(toa_sums_lines) + "\n"
+        jmap["https://api.github.com/repos/true-openaccess/toa/releases?per_page=30"].insert(
+            0, {"tag_name": toa_tag, "draft": False, "prerelease": False, "assets": toa_assets}
+        )
+        smap[f"https://github.com/true-openaccess/toa/archive/refs/tags/{toa_tag}.tar.gz"] = (
+            _hex64("toa-src-0.3.2"),
+            2601234,
+        )
+
+        # 2. Bump rnl -> core-v0.7.1 INCLUDING newly added linux-aarch64!
+        rnl_tag, rnl_ver = "core-v0.7.1", "0.7.1"
+        rnl_files = [
+            "rnl-x86_64-pc-windows-msvc.zip",
+            "rnl-x86_64-unknown-linux-musl.tar.gz",
+            "rnl-aarch64-unknown-linux-musl.tar.gz",
+            "rnl-aarch64-apple-darwin.tar.gz",
+            "rnl-x86_64-apple-darwin.tar.gz",
+        ]
+        rnl_sums_lines = []
+        rnl_assets = []
+        for idx, fn in enumerate(rnl_files):
+            sha = _hex64(f"rnl:{rnl_ver}:{fn}")
+            rnl_sums_lines.append(f"{sha}  {fn}")
+            rnl_assets.append(_make_asset("rich-netlist/rnl", rnl_tag, fn, 11000000 + idx, sha))
+        rnl_cs_url = f"https://github.com/rich-netlist/rnl/releases/download/{rnl_tag}/SHA256SUMS.txt"
+        rnl_assets.append({"name": "SHA256SUMS.txt", "size": 400, "browser_download_url": rnl_cs_url})
+        tmap[rnl_cs_url] = "\n".join(rnl_sums_lines) + "\n"
+        jmap["https://api.github.com/repos/rich-netlist/rnl/releases?per_page=30"].insert(
+            0, {"tag_name": rnl_tag, "draft": False, "prerelease": False, "assets": rnl_assets}
+        )
+        smap[f"https://github.com/rich-netlist/rnl/archive/refs/tags/{rnl_tag}.tar.gz"] = (
+            _hex64("rnl-src-0.7.1"),
+            13300000,
+        )
+
+        # 3. Bump pa-verify (PyPI klayout) -> 0.30.15
+        kl_new = "0.30.15"
+        jmap["https://pypi.org/pypi/klayout/json"]["releases"][kl_new] = _build_full_pypi_wheels(kl_new)
+
+        # 4. Bump plain-analog/pdks -> v0.1.1 (all 9 PDKs)
+        pdk_tag, pdk_ver = "v0.1.1", "0.1.1"
+        pdk_sums_lines = []
+        pdk_assets = []
+        for idx, pid in enumerate(self.manifest["pdks"].keys()):
+            kind = "adapter" if pid in ("sky130A", "gf180mcuD") else "complete"
+            fn = f"{pid}-{pdk_ver}-{kind}.tar.gz"
+            sha = _hex64(f"pdk:{fn}")
+            pdk_sums_lines.append(f"{sha}  {fn}")
+            pdk_assets.append(_make_asset("plain-analog/pdks", pdk_tag, fn, 28000 + idx, sha))
+        pdk_cs_url = f"https://github.com/plain-analog/pdks/releases/download/{pdk_tag}/SHA256SUMS"
+        pdk_assets.append({"name": "SHA256SUMS", "size": 600, "browser_download_url": pdk_cs_url})
+        tmap[pdk_cs_url] = "\n".join(pdk_sums_lines) + "\n"
+        jmap["https://api.github.com/repos/plain-analog/pdks/releases?per_page=30"].insert(
+            0, {"tag_name": pdk_tag, "draft": False, "prerelease": False, "assets": pdk_assets}
+        )
+
+        http = MockHttpClient(jmap, tmap, smap)
+        engine = sync_upstream.SyncEngine(http)
+        report, new_m, new_s = engine.run(
+            manifest=self.manifest,
+            skills_index=self.skills,
+            existing_tags=["v0.1.0"],
+            apply_changes=True,
+            today="2026-12-28",
+        )
+
+        self.assertTrue(report["has_updates"])
+        self.assertTrue(report["should_release"])
+        self.assertEqual(report["next_version"], "0.1.1")
+        self.assertEqual(report["next_tag"], "v0.1.1")
+        updated_ids = [u["component"] for u in report["updates"]]
+        self.assertEqual(updated_ids, ["toa", "rnl", "pa-verify", "pdks"])
+
+        # Distribution & plain-analog skill bumped atomically
+        self.assertEqual(new_m["distribution"]["version"], "0.1.1")
+        self.assertEqual(new_m["distribution"]["updated_at"], "2026-12-28")
+        self.assertEqual(new_s["distribution_version"], "0.1.1")
+        self.assertEqual(new_s["skills"]["plain-analog"]["tool_version"], "0.1.1")
+        self.assertEqual(new_s["skills"]["plain-analog"]["release_tag"], "v0.1.1")
+
+        # Auto-adopted linux-aarch64 for rnl!
+        self.assertIn("linux-aarch64", new_m["tools"]["rnl"]["artifacts"])
+        self.assertEqual(new_s["skills"]["rnl"]["source_archive"]["extract_subdir"], "rnl-core-v0.7.1/skills/rnl")
+        self.assertEqual(new_s["skills"]["toa"]["source_archive"]["extract_subdir"], "toa-0.3.2/skills/toa")
+
+        # PyPI klayout wheels updated across all 5 platforms x 5 cp tags
+        self.assertEqual(new_m["tools"]["pa-verify"]["version"], "0.30.15")
+        self.assertIn("klayout==0.30.15", new_m["tools"]["pa-verify"]["notes"])
+        for plat in sync_upstream.ALL_PLATFORMS:
+            self.assertEqual(set(new_m["tools"]["pa-verify"]["python_wheels"][plat].keys()), set(sync_upstream.PY_TAGS))
+
+        # All 9 PDKs bumped to 0.1.1
+        for pid, pspec in new_m["pdks"].items():
+            self.assertEqual(pspec["version"], "0.1.1")
+            self.assertEqual(pspec["release_tag"], "v0.1.1")
+            self.assertIn(f"{pid}-0.1.1-", pspec["artifact"]["filename"])
+
+        # Updated manifest passes bootstrap.verify_manifest_data with 0 errors and 0 warnings
+        v_res = bootstrap.verify_manifest_data(new_m, skills_index=new_s, check_urls=False)
+        self.assertTrue(v_res["ok"], f"manifest verify errors: {v_res['errors']}")
+        self.assertEqual(v_res["warnings"], [])
+
+        # Write staged files and verify COMPATIBILITY.md renders cleanly
+        with tempfile.TemporaryDirectory(prefix="pa-sync-stage-") as td:
+            dest = Path(td)
+            sync_upstream.write_synced_files(dest, new_m, new_s)
+            compat = (dest / "COMPATIBILITY.md").read_text(encoding="utf-8")
+            self.assertIn("`0.1.1`", compat)
+            self.assertIn("`0.3.2`", compat)
+            self.assertIn("`0.7.1`", compat)
+            self.assertIn("`0.30.15`", compat)
+
+        notes = sync_upstream.render_release_notes_markdown(report)
+        self.assertIn("| `toa` | `v0.3.1` | `v0.3.2` |", notes)
+        self.assertIn("cosign verify-blob", notes)
+        self.assertIn("gh attestation verify", notes)
+
+    def test_incomplete_release_is_deferred_without_corrupting_manifest(self) -> None:
+        jmap, tmap, smap = _baseline_fixtures(self.manifest)
+        # Publish toa v0.3.2 with only 1 platform asset (missing the other 4 + skill zips)
+        toa_tag = "v0.3.2"
+        fn = f"toa-{toa_tag}-x86_64-pc-windows-msvc.zip"
+        sha = _hex64(f"partial:{fn}")
+        cs_url = f"https://github.com/true-openaccess/toa/releases/download/{toa_tag}/SHA256SUMS"
+        tmap[cs_url] = f"{sha}  {fn}\n"
+        jmap["https://api.github.com/repos/true-openaccess/toa/releases?per_page=30"].insert(
+            0,
+            {
+                "tag_name": toa_tag,
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    _make_asset("true-openaccess/toa", toa_tag, fn, 14000000, sha),
+                    {"name": "SHA256SUMS", "size": 100, "browser_download_url": cs_url},
+                ],
+            },
+        )
+        # Also publish PyPI klayout 0.30.15 missing cp314 wheels
+        partial_wheels = [w for w in _build_full_pypi_wheels("0.30.15") if "-cp314-" not in w["filename"]]
+        jmap["https://pypi.org/pypi/klayout/json"]["releases"]["0.30.15"] = partial_wheels
+
+        engine = sync_upstream.SyncEngine(MockHttpClient(jmap, tmap, smap))
+        report, new_m, new_s = engine.run(
+            manifest=self.manifest,
+            skills_index=self.skills,
+            existing_tags=["v0.1.0"],
+            apply_changes=True,
+        )
+        self.assertFalse(report["has_updates"])
+        self.assertFalse(report["should_release"])
+        deferred_ids = {d["component"] for d in report["deferred"]}
+        self.assertEqual(deferred_ids, {"toa", "pa-verify"})
+        self.assertEqual(new_m, self.manifest)
+        self.assertEqual(new_s, self.skills)
+
+    def test_checksum_mismatch_raises_loudly(self) -> None:
+        jmap, tmap, smap = _baseline_fixtures(self.manifest)
+        rnl_tag = "core-v0.7.1"
+        fn = "rnl-x86_64-pc-windows-msvc.zip"
+        good_sha = _hex64("good")
+        bad_sha = _hex64("tampered")
+        cs_url = f"https://github.com/rich-netlist/rnl/releases/download/{rnl_tag}/SHA256SUMS.txt"
+        tmap[cs_url] = f"{good_sha}  {fn}\n"
+        jmap["https://api.github.com/repos/rich-netlist/rnl/releases?per_page=30"].insert(
+            0,
+            {
+                "tag_name": rnl_tag,
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    _make_asset("rich-netlist/rnl", rnl_tag, fn, 11000000, good_sha, digest_override=bad_sha),
+                    {"name": "SHA256SUMS.txt", "size": 100, "browser_download_url": cs_url},
+                ],
+            },
+        )
+        engine = sync_upstream.SyncEngine(MockHttpClient(jmap, tmap, smap))
+        with self.assertRaises(sync_upstream.ChecksumMismatchError):
+            engine.run(
+                manifest=self.manifest,
+                skills_index=self.skills,
+                existing_tags=["v0.1.0"],
+                apply_changes=True,
+            )
+
+    def test_tag_collision_guard_skips_existing_tags(self) -> None:
+        self.assertEqual(sync_upstream.compute_next_version("0.1.0", ["v0.1.0"]), "0.1.1")
+        self.assertEqual(sync_upstream.compute_next_version("0.1.0", ["v0.1.0", "v0.1.1"]), "0.1.2")
+        self.assertEqual(sync_upstream.compute_next_version("0.1.0", ["v0.1.0", "v0.1.1", "v0.1.2"]), "0.1.3")
+        with self.assertRaises(ValueError):
+            sync_upstream.compute_next_version("0.1.0", ["v0.1.0", "v0.1.1"], force_version="0.1.1")
+
+
+if __name__ == "__main__":
+    unittest.main()

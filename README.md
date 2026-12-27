@@ -100,6 +100,28 @@ Default prefix is `~/.plain-analog` (override via `PLAIN_ANALOG_HOME` or `--pref
 - `python3 bootstrap.py uninstall [--prefix DIR] [--keep-path] [--dry-run] [--json]` — cleanly remove prefix, managed deployed skills, and PATH entries.
 - `python3 bootstrap.py render-compat [--check]` — regenerate (or verify) `COMPATIBILITY.md` from `manifest.json`.
 - `python3 bootstrap.py bundle --platform <target> --out <dir>` — build Lite Edition and self-installing Full Offline Bundle + `SHA256SUMS`.
+- `python3 scripts/sync_upstream.py [--check | --apply] [--json]` — audit or sync pinned upstream GitHub Releases and PyPI wheels into `manifest.json`, `skills/index.json`, and `COMPATIBILITY.md`.
+
+## Rolling Auto-Releases & Cryptographic Verification
+
+`.github/workflows/rolling-release.yml` audits all tracked upstream releases daily (`03:00 UTC`). When no upstream version has changed, all build and release jobs are skipped. When a new stable upstream release is detected and passes completeness and checksum checks, CI stages updated manifests, builds and smoke-tests all 5 OS Full Offline Bundles **before** committing to `main`, then atomically commits, tags `vX.Y.(Z+1)`, signs the release, and publishes it.
+
+Every release (`v0.1.1` onward, and manual `v*` tag releases) publishes `SHA256SUMS`, a keyless Sigstore Cosign bundle (`SHA256SUMS.sigstore.json`), and GitHub SLSA Build Provenance Attestations:
+
+```bash
+# 1. Verify archive SHA-256 checksum
+sha256sum -c --ignore-missing SHA256SUMS
+
+# 2. Verify keyless Sigstore Cosign signature on SHA256SUMS
+cosign verify-blob \
+  --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/plain-analog/tools/\.github/workflows/(release-bundle|rolling-release)\.yml@' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  SHA256SUMS
+
+# 3. Verify GitHub SLSA Build Provenance Attestation
+gh attestation verify plainanalog-tools-<ver>-<platform>.tar.gz --repo plain-analog/tools
+```
 
 ## Documentation
 

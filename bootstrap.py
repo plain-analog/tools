@@ -3388,6 +3388,7 @@ def build_parser() -> argparse.ArgumentParser:
     # render-compat
     p_ren = sub.add_parser("render-compat", help="Generate COMPATIBILITY.md from manifest.json")
     p_ren.add_argument("--out", type=Path, default=SCRIPT_DIR / "COMPATIBILITY.md", help="Output Markdown path")
+    p_ren.add_argument("--write", action="store_true", help="Write rendered COMPATIBILITY.md (default unless --check is set)")
     p_ren.add_argument("--check", action="store_true", help="Exit non-zero if COMPATIBILITY.md is out of date")
 
     # bundle
