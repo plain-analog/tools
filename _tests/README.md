@@ -34,4 +34,7 @@ python _tests/smoke_test.py --prefix /path/to/test-prefix --json
 
 # Include isolated --no-skills / --ignore-skills doctor regression check
 python _tests/smoke_test.py --prefix /path/to/test-prefix --check-no-skills-doctor
+
+# Run fast offline unit regression tests (zero network, temp dirs only)
+python -m unittest discover -s _tests -p "test_*.py" -v
 ```

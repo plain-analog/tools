@@ -37,4 +37,5 @@ python3 bootstrap.py install-skills --local-skill laylark=/path/to/skills/laylar
 ### Safe Idempotent Sync Guarantee
 
 - `--skills-target auto` only deploys into **already-existing** agent harness directories (`~/.codex/skills`, `~/.claude/skills`, `~/.agents/skills`, or `./.agents/skills` when `./.agents` already exists) — it never creates empty harness folders for tools you do not use.
+- Passing `--skills-dir <dir>` without `--skills-target` disables implicit `auto` sync so skills deploy only to `<dir>` (pass both `--skills-dir <dir>` and `--skills-target auto` to deploy to both).
 - Every managed skill directory carries a `.plain-analog-skill.json` provenance marker (`"managed_by": "plain-analog-tools"`). Re-runs upgrade managed skills cleanly via standard directory copy (Windows-safe, zero admin symlink privileges required) and **refuse to overwrite** any pre-existing user skill directory lacking that marker.

@@ -1402,6 +1402,21 @@ def install_local_skill_override(
     raise RuntimeError(f"Unsupported --local-skill path for {skill_name}: {src_path}")
 
 
+def resolve_effective_skill_targets(
+    skills_targets: List[str], skills_dirs: List[Path], dry_run: bool
+) -> List[str]:
+    """Determine effective --skills-target values when omitted.
+
+    Defaults to ['none'] on dry-run or when explicit --skills-dir path(s) are
+    provided without --skills-target; otherwise defaults to ['auto'].
+    """
+    if skills_targets:
+        return list(skills_targets)
+    if dry_run or skills_dirs:
+        return ["none"]
+    return ["auto"]
+
+
 def resolve_skill_target_dirs(
     targets: List[str],
     custom_dirs: List[Path],
@@ -1647,7 +1662,7 @@ def install_skills_into_prefix(
         actions.append({"skill": sname, "action": "skip_no_source", "note": msg})
 
     # Target sync
-    effective_targets = skills_targets if skills_targets else (["none"] if dry_run else ["auto"])
+    effective_targets = resolve_effective_skill_targets(skills_targets, skills_dirs, dry_run)
     target_dirs = resolve_skill_target_dirs(effective_targets, skills_dirs)
     installed_names = list(installed.keys()) if not dry_run else [
         a["skill"] for a in actions if a["action"] not in ("skip_upcoming", "missing_in_bundle", "skip_no_source")
@@ -3300,9 +3315,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--skills-target",
         action="append",
         default=[],
-        help="Agent harness target(s) for skill sync: auto (default), none, codex, claude, agents, project",
+        help="Agent harness target(s) for skill sync: auto (default unless --skills-dir is set), none, codex, claude, agents, project",
     )
-    p_inst.add_argument("--skills-dir", action="append", default=[], type=Path, help="Custom agent skills directory (repeatable)")
+    p_inst.add_argument(
+        "--skills-dir",
+        action="append",
+        default=[],
+        type=Path,
+        help="Custom agent skills directory (repeatable; disables implicit 'auto' sync unless --skills-target is also passed)",
+    )
     p_inst.add_argument("--no-path", action="store_true", help="Do not modify user PATH or shell profile")
     p_inst.add_argument("--shell-profile", type=Path, help="Explicit POSIX shell profile file to update (overrides auto-detection)")
     p_inst.add_argument("--build-ngspice", action="store_true", help="On Linux/macOS online mode, compile minimal ngspice from verified source")
@@ -3319,9 +3340,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--skills-target",
         action="append",
         default=[],
-        help="Agent harness target(s): auto (default), none, codex, claude, agents, project",
+        help="Agent harness target(s): auto (default unless --skills-dir is set), none, codex, claude, agents, project",
     )
-    p_sk.add_argument("--skills-dir", action="append", default=[], type=Path, help="Custom agent skills directory (repeatable)")
+    p_sk.add_argument(
+        "--skills-dir",
+        action="append",
+        default=[],
+        type=Path,
+        help="Custom agent skills directory (repeatable; disables implicit 'auto' sync unless --skills-target is also passed)",
+    )
     p_sk.add_argument("--dry-run", action="store_true", help="Preview skill plan without modifying disk")
     p_sk.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
 

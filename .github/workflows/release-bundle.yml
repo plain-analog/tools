@@ -34,10 +34,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Verify manifest.json and COMPATIBILITY.md
+      - name: Verify manifest.json, COMPATIBILITY.md, and unit tests
         run: |
           python3 bootstrap.py verify-manifest --json
           python3 bootstrap.py render-compat --check
+          python3 -m unittest discover -s _tests -p "test_*.py" -v
 
       - name: Build Lite Edition archive
         run: |

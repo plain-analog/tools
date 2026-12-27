@@ -80,6 +80,8 @@ python3 bootstrap.py install-skills --skills-target auto --json
 
 # Explicit targets (codex, claude, agents, project) or custom directory
 python3 bootstrap.py install-skills --skills-target codex --skills-target claude --json
+# Passing --skills-dir alone writes ONLY to that custom directory (no implicit 'auto' sync);
+# combine with --skills-target auto to sync both.
 python3 bootstrap.py install-skills --skills-dir /path/to/agent/skills --json
 ```
 
