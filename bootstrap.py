@@ -1873,6 +1873,12 @@ def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
         "",
         f"- **Manifest Schema**: `{manifest['schema']}`",
         f"- **Distribution**: `{dist['name']}` `{dist['version']}` (`{dist['channel']}`)",
+    ]
+    if dist.get("release_tag"):
+        lines.append(f"- **Release Tag**: `{dist['release_tag']}`")
+    if dist.get("build_date"):
+        lines.append(f"- **Build Date**: `{dist['build_date']}`")
+    lines.extend([
         f"- **Updated**: `{dist['updated_at']}`",
         f"- **Default Prefix**: `{dist['default_prefix']}`",
         "",
@@ -1880,7 +1886,7 @@ def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
         "",
         "| Tool | Category | Version | Format | Status | License | Upstream |",
         "|---|---|---|---|---|---|---|",
-    ]
+    ])
     for tid, spec in tools.items():
         fmt = spec.get("format_version") or "—"
         repo = spec.get("upstream_repo") or spec.get("homepage") or "—"

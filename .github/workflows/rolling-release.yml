@@ -12,10 +12,15 @@ on:
         required: false
         default: false
       force_release:
-        description: "Force a new patch release rebuild even if no upstream version changed"
+        description: "Force a dated rolling release rebuild even if no upstream version changed"
         type: boolean
         required: false
         default: false
+      keep_rolling:
+        description: "Number of newest dated rolling releases to retain after publishing (milestones are never pruned)"
+        type: string
+        required: false
+        default: "3"
 
 concurrency:
   group: rolling-release
@@ -170,7 +175,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add manifest.json skills/index.json COMPATIBILITY.md
-          git commit -m "chore(release): sync upstream tools and release ${NEXT_TAG}"
+          git commit -m "chore(release): sync upstream tools (${NEXT_TAG})"
           git tag -a "${NEXT_TAG}" -m "PlainAnalog Tools ${NEXT_TAG}"
           git push origin main
           git push origin "${NEXT_TAG}"
@@ -213,4 +218,19 @@ jobs:
           gh release create "${NEXT_TAG}" release-assets/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "PlainAnalog Tools ${NEXT_TAG}" \
-            --notes-file "${RUNNER_TEMP}/notes/release-notes.md"
+            --notes-file "${RUNNER_TEMP}/notes/release-notes.md" \
+            --latest
+
+      - name: Prune old rolling releases (keep latest N; never delete milestones)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT_TAG: ${{ needs.detect-and-stage.outputs.next_tag }}
+          KEEP_ROLLING: ${{ inputs.keep_rolling || '3' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_upstream.py \
+            --prune-rolling \
+            --repo "${GITHUB_REPOSITORY}" \
+            --keep "${KEEP_ROLLING}" \
+            --protect-tag "${NEXT_TAG}" \
+            --json

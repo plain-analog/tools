@@ -249,17 +249,30 @@ class SyncUpstreamTests(unittest.TestCase):
 
         self.assertTrue(report["has_updates"])
         self.assertTrue(report["should_release"])
-        self.assertEqual(report["next_version"], "0.1.1")
-        self.assertEqual(report["next_tag"], "v0.1.1")
+        self.assertEqual(report["base_version"], "0.1.0")
+        self.assertEqual(report["build_date"], "2026-12-28")
+        self.assertEqual(report["next_version"], "0.1.0-20261228")
+        self.assertEqual(report["next_tag"], "v0.1.0-20261228")
         updated_ids = [u["component"] for u in report["updates"]]
         self.assertEqual(updated_ids, ["toa", "rnl", "pa-verify", "pdks"])
 
-        # Distribution & plain-analog skill bumped atomically
-        self.assertEqual(new_m["distribution"]["version"], "0.1.1")
+        # Scheme A: base SemVer stays unchanged while build_date and dated release_tag update
+        self.assertEqual(new_m["distribution"]["version"], "0.1.0")
         self.assertEqual(new_m["distribution"]["updated_at"], "2026-12-28")
-        self.assertEqual(new_s["distribution_version"], "0.1.1")
-        self.assertEqual(new_s["skills"]["plain-analog"]["tool_version"], "0.1.1")
-        self.assertEqual(new_s["skills"]["plain-analog"]["release_tag"], "v0.1.1")
+        self.assertEqual(new_m["distribution"]["build_date"], "2026-12-28")
+        self.assertEqual(new_m["distribution"]["release_tag"], "v0.1.0-20261228")
+        self.assertEqual(new_s["distribution_version"], "0.1.0")
+        self.assertEqual(new_s["updated_at"], "2026-12-28")
+        self.assertEqual(new_s["skills"]["plain-analog"]["tool_version"], "0.1.0")
+        self.assertEqual(new_s["skills"]["plain-analog"]["release_tag"], "v0.1.0-20261228")
+
+        # Validate updated manifest against schemas/manifest-v1.schema.json when jsonschema is available
+        try:
+            import jsonschema  # type: ignore
+            schema = json.loads((REPO_ROOT / "schemas" / "manifest-v1.schema.json").read_text(encoding="utf-8"))
+            jsonschema.validate(instance=new_m, schema=schema)
+        except ImportError:
+            pass
 
         # Auto-adopted linux-aarch64 for rnl!
         self.assertIn("linux-aarch64", new_m["tools"]["rnl"]["artifacts"])
@@ -283,18 +296,22 @@ class SyncUpstreamTests(unittest.TestCase):
         self.assertTrue(v_res["ok"], f"manifest verify errors: {v_res['errors']}")
         self.assertEqual(v_res["warnings"], [])
 
-        # Write staged files and verify COMPATIBILITY.md renders cleanly
+        # Write staged files and verify COMPATIBILITY.md renders base version + rolling tag + build date cleanly
         with tempfile.TemporaryDirectory(prefix="pa-sync-stage-") as td:
             dest = Path(td)
             sync_upstream.write_synced_files(dest, new_m, new_s)
             compat = (dest / "COMPATIBILITY.md").read_text(encoding="utf-8")
-            self.assertIn("`0.1.1`", compat)
+            self.assertIn("`0.1.0`", compat)
+            self.assertIn("`v0.1.0-20261228`", compat)
+            self.assertIn("`2026-12-28`", compat)
             self.assertIn("`0.3.2`", compat)
             self.assertIn("`0.7.1`", compat)
             self.assertIn("`0.30.15`", compat)
 
         notes = sync_upstream.render_release_notes_markdown(report)
+        self.assertIn("# PlainAnalog Tools v0.1.0-20261228", notes)
         self.assertIn("| `toa` | `v0.3.1` | `v0.3.2` |", notes)
+        self.assertIn("plainanalog-tools-0.1.0-20261228-<platform>.tar.gz", notes)
         self.assertIn("cosign verify-blob", notes)
         self.assertIn("gh attestation verify", notes)
 
@@ -365,12 +382,114 @@ class SyncUpstreamTests(unittest.TestCase):
                 apply_changes=True,
             )
 
-    def test_tag_collision_guard_skips_existing_tags(self) -> None:
-        self.assertEqual(sync_upstream.compute_next_version("0.1.0", ["v0.1.0"]), "0.1.1")
-        self.assertEqual(sync_upstream.compute_next_version("0.1.0", ["v0.1.0", "v0.1.1"]), "0.1.2")
-        self.assertEqual(sync_upstream.compute_next_version("0.1.0", ["v0.1.0", "v0.1.1", "v0.1.2"]), "0.1.3")
+    def test_dated_rolling_version_and_same_day_collision_guard(self) -> None:
+        self.assertEqual(
+            sync_upstream.compute_rolling_version("0.1.0", ["v0.1.0"], today="2026-12-27"),
+            ("0.1.0-20261227", "v0.1.0-20261227"),
+        )
+        self.assertEqual(
+            sync_upstream.compute_rolling_version("0.1.0", ["v0.1.0", "v0.1.0-20261227"], today="2026-12-27"),
+            ("0.1.0-20261227.2", "v0.1.0-20261227.2"),
+        )
+        self.assertEqual(
+            sync_upstream.compute_rolling_version(
+                "0.1.0", ["v0.1.0", "v0.1.0-20261227", "v0.1.0-20261227.2"], today="2026-12-27"
+            ),
+            ("0.1.0-20261227.3", "v0.1.0-20261227.3"),
+        )
         with self.assertRaises(ValueError):
-            sync_upstream.compute_next_version("0.1.0", ["v0.1.0", "v0.1.1"], force_version="0.1.1")
+            sync_upstream.compute_rolling_version(
+                "0.1.0", ["v0.1.0", "v0.1.0-20261227"], force_version="0.1.0-20261227"
+            )
+
+    def test_hyphenated_rolling_version_bundle_and_self_detection(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory(prefix="pa-rolling-bundle-") as td:
+            out_dir = Path(td) / "dist"
+            res = bootstrap.cmd_bundle(
+                manifest=self.manifest,
+                skills_index=self.skills,
+                target_platform="linux-x86_64",
+                out_dir=out_dir,
+                version_override="0.1.0-20261227",
+                include_engines=False,
+                include_skills=False,
+                include_default_pdks=False,
+                include_pdks={},
+                local_bins={},
+                local_skills={},
+                python_tags=None,
+                lite_only=True,
+                quiet=True,
+            )
+            self.assertTrue(res["ok"])
+            lite = res["artifacts"][0]
+            self.assertEqual(lite["filename"], "plainanalog-tools-0.1.0-20261227-lite.zip")
+            lite_path = Path(lite["path"])
+            self.assertTrue(lite_path.is_file())
+            with zipfile.ZipFile(lite_path, "r") as zf:
+                names = zf.namelist()
+            self.assertIn("plainanalog-tools-0.1.0-20261227-lite/bootstrap.py", names)
+            self.assertIn("plainanalog-tools-0.1.0-20261227-lite/manifest.json", names)
+
+            # Verify offline bundle self-detection works cleanly for hyphenated bundle dir names
+            bundle_dir = Path(td) / "plainanalog-tools-0.1.0-20261227-linux-x86_64"
+            (bundle_dir / "bin").mkdir(parents=True, exist_ok=True)
+            (bundle_dir / "bundle-meta.json").write_text(
+                json.dumps({"schema": "plain-analog-bundle/1", "version": "0.1.0-20261227"}),
+                encoding="utf-8",
+            )
+            (bundle_dir / "BUNDLE-SHA256SUMS").write_text("", encoding="utf-8")
+            self.assertEqual(bootstrap.detect_self_bundle_root(bundle_dir), bundle_dir)
+            mode, bpath, auto = bootstrap.resolve_install_mode("auto", None, script_dir=bundle_dir)
+            self.assertEqual((mode, bpath, auto), ("offline", bundle_dir, True))
+
+    def test_prune_rolling_keeps_milestones_and_latest_three_rolling_only(self) -> None:
+        releases = [
+            {"tag_name": "v0.1.0", "draft": False, "published_at": "2026-12-20T00:00:00Z"},
+            {"tag_name": "v0.2.0", "draft": False, "published_at": "2026-12-25T00:00:00Z"},
+            {"tag_name": "v0.1.0-20261201", "draft": True, "published_at": ""},
+            {"tag_name": "custom-preview", "draft": False, "published_at": "2026-12-21T00:00:00Z"},
+            {"tag_name": "v0.1.0-20261220", "draft": False, "published_at": "2026-12-20T03:00:00Z"},
+            {"tag_name": "v0.1.0-20261225", "draft": False, "published_at": "2026-12-25T03:00:00Z"},
+            {"tag_name": "v0.1.0-20261226", "draft": False, "published_at": "2026-12-26T03:00:00Z"},
+            {"tag_name": "v0.1.0-20261227", "draft": False, "published_at": "2026-12-27T03:00:00Z"},
+            {"tag_name": "v0.1.0-20261227.2", "draft": False, "published_at": "2026-12-27T08:00:00Z"},
+        ]
+        plan = sync_upstream.select_rolling_releases_to_prune(releases, keep=3)
+        self.assertEqual(
+            plan["kept_rolling"],
+            ["v0.1.0-20261227.2", "v0.1.0-20261227", "v0.1.0-20261226"],
+        )
+        self.assertEqual(
+            plan["delete_rolling"],
+            ["v0.1.0-20261225", "v0.1.0-20261220"],
+        )
+        self.assertEqual(
+            set(plan["preserved_non_rolling"]),
+            {"v0.1.0", "v0.2.0", "v0.1.0-20261201", "custom-preview"},
+        )
+
+        # Explicitly protected tag is never marked for deletion even if older than keep window
+        plan_prot = sync_upstream.select_rolling_releases_to_prune(
+            releases, keep=3, protect_tags=["v0.1.0-20261220"]
+        )
+        self.assertIn("v0.1.0-20261220", plan_prot["kept_rolling"])
+        self.assertEqual(plan_prot["delete_rolling"], ["v0.1.0-20261225"])
+
+        # Dry-run prune_rolling_releases over mocked API
+        api_url = "https://api.github.com/repos/plain-analog/tools/releases?per_page=100&page=1"
+        res = sync_upstream.prune_rolling_releases(
+            repo="plain-analog/tools",
+            http=MockHttpClient({api_url: releases}, {}, {}),
+            keep=3,
+            protect_tags=["v0.1.0-20261227.2"],
+            dry_run=True,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["delete_rolling"], ["v0.1.0-20261225", "v0.1.0-20261220"])
+        self.assertEqual(res["deleted"], [])
 
 
 if __name__ == "__main__":

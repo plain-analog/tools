@@ -33,9 +33,12 @@ if str(REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 
 SYNC_SCHEMA = "plain-analog-sync/1"
+PRUNE_SCHEMA = "plain-analog-prune/1"
 USER_AGENT = "plain-analog-tools-sync/0.1"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 STABLE_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+ROLLING_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-(\d{8})(?:\.(\d+))?$")
+DATE_ISO_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 STABLE_PYPI_VER_RE = re.compile(r"^\d+(?:\.\d+)+$")
 
 PY_TAGS = ("cp310", "cp311", "cp312", "cp313", "cp314")
@@ -234,29 +237,142 @@ def get_existing_git_tags(repo_root: Path) -> List[str]:
     return []
 
 
-def compute_next_version(
-    current_version: str,
+def compute_rolling_version(
+    base_version: str,
     existing_tags: Sequence[str],
+    today: Optional[str] = None,
     force_version: Optional[str] = None,
-) -> str:
+) -> Tuple[str, str]:
+    """Compute dated rolling bundle version & Git tag without inflating base SemVer.
+
+    Returns (bundle_version, release_tag), e.g. ('0.1.0-20261227', 'v0.1.0-20261227'),
+    or ('0.1.0-20261227.2', 'v0.1.0-20261227.2') when same-day tag already exists.
+    """
     tag_set = {t.strip() for t in existing_tags if t.strip()}
     if force_version:
         fv = force_version.strip().lstrip("v")
-        if not STABLE_SEMVER_RE.match(fv):
-            raise ValueError(f"--force-version must be X.Y.Z SemVer, got {force_version!r}")
-        if f"v{fv}" in tag_set:
-            raise ValueError(f"Requested --force-version v{fv} already exists in Git tags")
-        return fv
+        if not re.match(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$", fv):
+            raise ValueError(f"--force-version must be SemVer (X.Y.Z or X.Y.Z-suffix), got {force_version!r}")
+        tag = f"v{fv}"
+        if tag in tag_set:
+            raise ValueError(f"Requested --force-version {tag} already exists in Git tags")
+        return fv, tag
 
-    core = current_version.strip().split("-", 1)[0]
-    m = STABLE_SEMVER_RE.match(core)
-    if not m:
-        raise ValueError(f"Cannot parse SemVer from distribution.version={current_version!r}")
-    major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
-    cand_patch = patch + 1
-    while f"v{major}.{minor}.{cand_patch}" in tag_set:
-        cand_patch += 1
-    return f"{major}.{minor}.{cand_patch}"
+    base_core = base_version.strip().split("-", 1)[0]
+    if not STABLE_SEMVER_RE.match(base_core):
+        raise ValueError(f"Cannot parse base SemVer from distribution.version={base_version!r}")
+
+    date_iso = today or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    if not DATE_ISO_RE.match(date_iso):
+        raise ValueError(f"Expected YYYY-MM-DD date string, got {date_iso!r}")
+    date_compact = date_iso.replace("-", "")
+
+    cand_ver = f"{base_core}-{date_compact}"
+    cand_tag = f"v{cand_ver}"
+    if cand_tag not in tag_set:
+        return cand_ver, cand_tag
+
+    seq = 2
+    while True:
+        cand_ver = f"{base_core}-{date_compact}.{seq}"
+        cand_tag = f"v{cand_ver}"
+        if cand_tag not in tag_set:
+            return cand_ver, cand_tag
+        seq += 1
+
+
+def select_rolling_releases_to_prune(
+    releases: Sequence[Dict[str, Any]],
+    keep: int = 3,
+    protect_tags: Sequence[str] = (),
+) -> Dict[str, Any]:
+    """Select older dated rolling releases to prune while preserving milestones and drafts.
+
+    Matches ONLY dated rolling tags (`^vX.Y.Z-YYYYMMDD(.N)?$`). Milestone tags
+    (`v0.1.0`, `v0.2.0`), drafts, and non-matching tags are NEVER deleted.
+    """
+    if keep < 1:
+        raise ValueError(f"--keep must be >= 1, got {keep}")
+
+    protected = {t.strip() for t in protect_tags if t and t.strip()}
+    rolling_items: List[Tuple[Tuple[int, int, int, int, int, str], str]] = []
+    preserved_non_rolling: List[str] = []
+
+    for rel in releases:
+        if not isinstance(rel, dict):
+            continue
+        tag = str(rel.get("tag_name") or rel.get("tagName") or "").strip()
+        if not tag:
+            continue
+        if rel.get("draft"):
+            preserved_non_rolling.append(tag)
+            continue
+        m = ROLLING_TAG_RE.match(tag)
+        if not m:
+            preserved_non_rolling.append(tag)
+            continue
+        major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        date_int = int(m.group(4))
+        seq_int = int(m.group(5)) if m.group(5) else 1
+        pub_at = str(rel.get("published_at") or rel.get("publishedAt") or "")
+        rolling_items.append(((date_int, seq_int, major, minor, patch, pub_at), tag))
+
+    # Newest first by (date, sequence_number, base_semver, published_at)
+    rolling_items.sort(key=lambda item: item[0], reverse=True)
+
+    kept_rolling: List[str] = []
+    delete_rolling: List[str] = []
+    for idx, (_, tag) in enumerate(rolling_items):
+        if idx < keep or tag in protected:
+            kept_rolling.append(tag)
+        else:
+            delete_rolling.append(tag)
+
+    return {
+        "schema": PRUNE_SCHEMA,
+        "keep": keep,
+        "protected_tags": sorted(protected),
+        "kept_rolling": kept_rolling,
+        "delete_rolling": delete_rolling,
+        "preserved_non_rolling": preserved_non_rolling,
+    }
+
+
+def prune_rolling_releases(
+    repo: str,
+    http: HttpClient,
+    keep: int = 3,
+    protect_tags: Sequence[str] = (),
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Fetch GitHub Releases for repo and delete older dated rolling releases beyond `keep`."""
+    releases: List[Dict[str, Any]] = []
+    for page in (1, 2, 3):
+        url = f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}"
+        batch = http.fetch_json(url)
+        if not isinstance(batch, list) or not batch:
+            break
+        releases.extend(batch)
+        if len(batch) < 100:
+            break
+
+    plan = select_rolling_releases_to_prune(releases, keep=keep, protect_tags=protect_tags)
+    deleted: List[str] = []
+    if not dry_run:
+        for tag in plan["delete_rolling"]:
+            subprocess.run(
+                ["gh", "release", "delete", tag, "--repo", repo, "--yes", "--cleanup-tag"],
+                check=True,
+            )
+            deleted.append(tag)
+
+    return {
+        **plan,
+        "ok": True,
+        "repo": repo,
+        "dry_run": dry_run,
+        "deleted": deleted,
+    }
 
 
 class SyncEngine:
@@ -779,22 +895,22 @@ class SyncEngine:
         has_updates = len(updates) > 0
         should_release = bool(has_updates or force_bump or force_version)
 
-        current_ver = str(new_manifest["distribution"]["version"])
-        next_ver = (
-            compute_next_version(current_ver, existing_tags, force_version=force_version)
-            if should_release
-            else current_ver
+        date_str = today or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        base_ver = str(new_manifest["distribution"]["version"]).strip().split("-", 1)[0]
+        next_ver, next_tag = compute_rolling_version(
+            base_ver, existing_tags, today=date_str, force_version=force_version
         )
-        next_tag = f"v{next_ver}"
 
         if apply_changes and should_release:
-            date_str = today or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-            new_manifest["distribution"]["version"] = next_ver
+            # Scheme A: keep base SemVer unchanged; record build_date & dated release_tag
+            new_manifest["distribution"]["version"] = base_ver
             new_manifest["distribution"]["updated_at"] = date_str
-            new_skills["distribution_version"] = next_ver
+            new_manifest["distribution"]["build_date"] = date_str
+            new_manifest["distribution"]["release_tag"] = next_tag
+            new_skills["distribution_version"] = base_ver
             new_skills["updated_at"] = date_str
             if "plain-analog" in new_skills.get("skills", {}):
-                new_skills["skills"]["plain-analog"]["tool_version"] = next_ver
+                new_skills["skills"]["plain-analog"]["tool_version"] = base_ver
                 new_skills["skills"]["plain-analog"]["release_tag"] = next_tag
 
         report = {
@@ -803,7 +919,9 @@ class SyncEngine:
             "has_updates": has_updates,
             "should_release": should_release,
             "force_bump": bool(force_bump or force_version),
-            "current_version": current_ver,
+            "base_version": base_ver,
+            "current_version": base_ver,
+            "build_date": date_str,
             "next_version": next_ver,
             "next_tag": next_tag,
             "updates": updates,
@@ -817,12 +935,13 @@ def render_summary_markdown(report: Dict[str, Any]) -> str:
     lines = [
         "## PlainAnalog Upstream Release Sync Summary",
         "",
-        f"- **Current Version**: `{report['current_version']}`",
+        f"- **Base SemVer**: `{report['base_version']}`",
+        f"- **Candidate Rolling Tag**: `{report['next_tag']}` (`{report['next_version']}`)",
         f"- **Has Upstream Updates**: `{str(report['has_updates']).lower()}`",
         f"- **Should Release**: `{str(report['should_release']).lower()}`",
     ]
     if report["should_release"]:
-        lines.append(f"- **Next Release**: `{report['next_tag']}` (`{report['next_version']}`)")
+        lines.append(f"- **Action**: Staging dated rolling release `{report['next_tag']}`.")
     else:
         lines.append("- **Action**: All tracked upstreams are up to date — skipping rebuild and release.")
 
@@ -923,12 +1042,17 @@ def build_parser() -> argparse.ArgumentParser:
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="Read-only audit (default; writes no manifest files)")
     mode.add_argument("--apply", action="store_true", help="Write updated manifest.json, skills/index.json, and COMPATIBILITY.md when updates exist")
+    mode.add_argument("--prune-rolling", action="store_true", help="Prune older dated rolling GitHub Releases beyond --keep (never deletes milestones)")
     p.add_argument("--repo-root", type=Path, default=REPO_ROOT, help="Path to plain-analog/tools repository root")
     p.add_argument("--out-dir", type=Path, help="Stage updated files into DIR instead of modifying repo in-place")
-    p.add_argument("--force-bump", action="store_true", help="Bump patch version even when no upstream version changed")
-    p.add_argument("--force-version", help="Explicit SemVer X.Y.Z override for next release version")
+    p.add_argument("--force-bump", action="store_true", help="Stage a dated rolling release even when no upstream version changed")
+    p.add_argument("--force-version", help="Explicit release version override (X.Y.Z or X.Y.Z-YYYYMMDD)")
     p.add_argument("--summary-md", type=Path, help="Write Markdown audit summary to PATH")
     p.add_argument("--release-notes-md", type=Path, help="Write Markdown release notes to PATH")
+    p.add_argument("--keep", type=int, default=3, help="Number of newest dated rolling releases to keep with --prune-rolling (default: 3)")
+    p.add_argument("--repo", default="plain-analog/tools", help="GitHub owner/repo for --prune-rolling (default: plain-analog/tools)")
+    p.add_argument("--protect-tag", action="append", default=[], help="Tag(s) to never prune during --prune-rolling (repeatable)")
+    p.add_argument("--dry-run", action="store_true", help="Preview --prune-rolling deletions without deleting releases")
     p.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON on stdout")
     return p
 
@@ -936,6 +1060,25 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.prune_rolling:
+        prune_res = prune_rolling_releases(
+            repo=args.repo,
+            http=HttpClient(),
+            keep=args.keep,
+            protect_tags=args.protect_tag,
+            dry_run=bool(args.dry_run),
+        )
+        if args.as_json:
+            print(json.dumps(prune_res, indent=2))
+        else:
+            print(
+                f"Prune rolling ({prune_res['repo']}, keep={prune_res['keep']}, dry_run={prune_res['dry_run']}): "
+                f"kept={len(prune_res['kept_rolling'])}, delete={len(prune_res['delete_rolling'])}, "
+                f"preserved_non_rolling={len(prune_res['preserved_non_rolling'])}"
+            )
+        return 0
+
     repo_root = args.repo_root.expanduser().resolve()
     manifest_path = repo_root / "manifest.json"
     skills_path = repo_root / "skills" / "index.json"
