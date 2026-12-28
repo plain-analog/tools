@@ -29,6 +29,14 @@ def _hex64(seed: str) -> str:
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()
 
 
+def _bump_patch(ver: str) -> str:
+    parts = [int(x) for x in str(ver).strip().split("-")[0].split(".")]
+    while len(parts) < 3:
+        parts.append(0)
+    parts[-1] += 1
+    return ".".join(str(x) for x in parts)
+
+
 def _make_asset(repo: str, tag: str, name: str, size: int, sha: str, include_digest: bool = True, digest_override: str = "") -> Dict[str, Any]:
     item: Dict[str, Any] = {
         "name": name,
@@ -181,9 +189,12 @@ class SyncUpstreamTests(unittest.TestCase):
 
     def test_upstream_bumps_update_manifest_skills_compat_and_notes(self) -> None:
         jmap, tmap, smap = _baseline_fixtures(self.manifest)
+        base_ver = str(self.manifest["distribution"]["version"]).split("-", 1)[0]
+        old_toa_tag = str(self.manifest["tools"]["toa"]["release_tag"])
 
-        # 1. Bump toa -> v0.3.2
-        toa_tag, toa_ver = "v0.3.2", "0.3.2"
+        # 1. Bump toa -> next patch
+        toa_ver = _bump_patch(self.manifest["tools"]["toa"]["version"])
+        toa_tag = f"v{toa_ver}"
         toa_files = [
             f"toa-{toa_tag}-x86_64-pc-windows-msvc.zip",
             f"toa-{toa_tag}-x86_64-unknown-linux-musl.tar.gz",
@@ -209,12 +220,13 @@ class SyncUpstreamTests(unittest.TestCase):
             0, {"tag_name": toa_tag, "draft": False, "prerelease": False, "assets": toa_assets}
         )
         smap[f"https://github.com/true-openaccess/toa/archive/refs/tags/{toa_tag}.tar.gz"] = (
-            _hex64("toa-src-0.3.2"),
+            _hex64(f"toa-src-{toa_ver}"),
             2601234,
         )
 
-        # 2. Bump rnl -> core-v0.7.1 INCLUDING newly added linux-aarch64!
-        rnl_tag, rnl_ver = "core-v0.7.1", "0.7.1"
+        # 2. Bump rnl -> next patch INCLUDING newly added linux-aarch64!
+        rnl_ver = _bump_patch(self.manifest["tools"]["rnl"]["version"])
+        rnl_tag = f"core-v{rnl_ver}"
         rnl_files = [
             "rnl-x86_64-pc-windows-msvc.zip",
             "rnl-x86_64-unknown-linux-musl.tar.gz",
@@ -235,23 +247,24 @@ class SyncUpstreamTests(unittest.TestCase):
             0, {"tag_name": rnl_tag, "draft": False, "prerelease": False, "assets": rnl_assets}
         )
         smap[f"https://github.com/rich-netlist/rnl/archive/refs/tags/{rnl_tag}.tar.gz"] = (
-            _hex64("rnl-src-0.7.1"),
+            _hex64(f"rnl-src-{rnl_ver}"),
             13300000,
         )
 
-        # 3. Bump pa-verify (PyPI klayout + matching pv-engine-v0.30.15 across all 5 OSes) -> 0.30.15
-        kl_new = "0.30.15"
+        # 3. Bump pa-verify (PyPI klayout + matching pv-engine across all 5 OSes) -> next patch
+        kl_new = _bump_patch(self.manifest["tools"]["pa-verify"]["version"])
         jmap["https://pypi.org/pypi/klayout/json"]["releases"][kl_new] = _build_full_pypi_wheels(kl_new)
         eng_rel, eng_cs_url, eng_sums_txt = _build_pv_engine_release(kl_new)
         jmap["https://api.github.com/repos/plain-analog/tools/releases?per_page=30"].insert(0, eng_rel)
         tmap[eng_cs_url] = eng_sums_txt
         smap[f"https://github.com/KLayout/klayout/archive/refs/tags/v{kl_new}.tar.gz"] = (
-            _hex64("klayout-src-0.30.15"),
+            _hex64(f"klayout-src-{kl_new}"),
             98000000,
         )
 
-        # 4. Bump plain-analog/pdks -> v0.1.1 (all 8 PDKs)
-        pdk_tag, pdk_ver = "v0.1.1", "0.1.1"
+        # 4. Bump plain-analog/pdks -> next patch (all 8 PDKs)
+        pdk_ver = _bump_patch(self.manifest["pdks"]["mock180"]["version"])
+        pdk_tag = f"v{pdk_ver}"
         pdk_sums_lines = []
         pdk_assets = []
         for idx, pid in enumerate(self.manifest["pdks"].keys()):
@@ -272,29 +285,29 @@ class SyncUpstreamTests(unittest.TestCase):
         report, new_m, new_s = engine.run(
             manifest=self.manifest,
             skills_index=self.skills,
-            existing_tags=["v0.1.0"],
+            existing_tags=[f"v{base_ver}"],
             apply_changes=True,
             today="2026-12-28",
         )
 
         self.assertTrue(report["has_updates"])
         self.assertTrue(report["should_release"])
-        self.assertEqual(report["base_version"], "0.1.0")
+        self.assertEqual(report["base_version"], base_ver)
         self.assertEqual(report["build_date"], "2026-12-28")
-        self.assertEqual(report["next_version"], "0.1.0-20261228")
-        self.assertEqual(report["next_tag"], "v0.1.0-20261228")
+        self.assertEqual(report["next_version"], f"{base_ver}-20261228")
+        self.assertEqual(report["next_tag"], f"v{base_ver}-20261228")
         updated_ids = [u["component"] for u in report["updates"]]
         self.assertEqual(updated_ids, ["toa", "rnl", "pa-verify", "pdks"])
 
         # Scheme A: base SemVer stays unchanged while build_date and dated release_tag update
-        self.assertEqual(new_m["distribution"]["version"], "0.1.0")
+        self.assertEqual(new_m["distribution"]["version"], base_ver)
         self.assertEqual(new_m["distribution"]["updated_at"], "2026-12-28")
         self.assertEqual(new_m["distribution"]["build_date"], "2026-12-28")
-        self.assertEqual(new_m["distribution"]["release_tag"], "v0.1.0-20261228")
-        self.assertEqual(new_s["distribution_version"], "0.1.0")
+        self.assertEqual(new_m["distribution"]["release_tag"], f"v{base_ver}-20261228")
+        self.assertEqual(new_s["distribution_version"], base_ver)
         self.assertEqual(new_s["updated_at"], "2026-12-28")
-        self.assertEqual(new_s["skills"]["plain-analog"]["tool_version"], "0.1.0")
-        self.assertEqual(new_s["skills"]["plain-analog"]["release_tag"], "v0.1.0-20261228")
+        self.assertEqual(new_s["skills"]["plain-analog"]["tool_version"], base_ver)
+        self.assertEqual(new_s["skills"]["plain-analog"]["release_tag"], f"v{base_ver}-20261228")
 
         # Validate updated manifest against schemas/manifest-v1.schema.json when jsonschema is available
         try:
@@ -306,27 +319,27 @@ class SyncUpstreamTests(unittest.TestCase):
 
         # Auto-adopted linux-aarch64 for rnl!
         self.assertIn("linux-aarch64", new_m["tools"]["rnl"]["artifacts"])
-        self.assertEqual(new_s["skills"]["rnl"]["source_archive"]["extract_subdir"], "rnl-core-v0.7.1/skills/rnl")
-        self.assertEqual(new_s["skills"]["toa"]["source_archive"]["extract_subdir"], "toa-0.3.2/skills/toa")
+        self.assertEqual(new_s["skills"]["rnl"]["source_archive"]["extract_subdir"], f"rnl-{rnl_tag}/skills/rnl")
+        self.assertEqual(new_s["skills"]["toa"]["source_archive"]["extract_subdir"], f"toa-{toa_ver}/skills/toa")
 
         # PyPI klayout wheels AND headless pv-engine updated across all 5 platforms
-        self.assertEqual(new_m["tools"]["pa-verify"]["version"], "0.30.15")
-        self.assertIn("klayout==0.30.15", new_m["tools"]["pa-verify"]["notes"])
+        self.assertEqual(new_m["tools"]["pa-verify"]["version"], kl_new)
+        self.assertIn(f"klayout=={kl_new}", new_m["tools"]["pa-verify"]["notes"])
         self.assertEqual(
             new_m["tools"]["pa-verify"]["source"]["url"],
-            "https://github.com/KLayout/klayout/archive/refs/tags/v0.30.15.tar.gz",
+            f"https://github.com/KLayout/klayout/archive/refs/tags/v{kl_new}.tar.gz",
         )
         for plat in sync_upstream.ALL_PLATFORMS:
             self.assertEqual(set(new_m["tools"]["pa-verify"]["python_wheels"][plat].keys()), set(sync_upstream.PY_TAGS))
             self.assertIn(plat, new_m["tools"]["pa-verify"]["engine_artifacts"])
-            self.assertIn("pv-engine-v0.30.15-", new_m["tools"]["pa-verify"]["engine_artifacts"][plat]["filename"])
+            self.assertIn(f"pv-engine-v{kl_new}-", new_m["tools"]["pa-verify"]["engine_artifacts"][plat]["filename"])
 
-        # All 8 PDKs bumped to 0.1.1
+        # All 8 PDKs bumped to pdk_ver
         self.assertEqual(len(new_m["pdks"]), 8)
         for pid, pspec in new_m["pdks"].items():
-            self.assertEqual(pspec["version"], "0.1.1")
-            self.assertEqual(pspec["release_tag"], "v0.1.1")
-            self.assertIn(f"{pid}-0.1.1-", pspec["artifact"]["filename"])
+            self.assertEqual(pspec["version"], pdk_ver)
+            self.assertEqual(pspec["release_tag"], pdk_tag)
+            self.assertIn(f"{pid}-{pdk_ver}-", pspec["artifact"]["filename"])
 
         # Updated manifest passes bootstrap.verify_manifest_data with 0 errors and 0 warnings
         v_res = bootstrap.verify_manifest_data(new_m, skills_index=new_s, check_urls=False)
@@ -338,24 +351,25 @@ class SyncUpstreamTests(unittest.TestCase):
             dest = Path(td)
             sync_upstream.write_synced_files(dest, new_m, new_s)
             compat = (dest / "COMPATIBILITY.md").read_text(encoding="utf-8")
-            self.assertIn("`0.1.0`", compat)
-            self.assertIn("`v0.1.0-20261228`", compat)
+            self.assertIn(f"`{base_ver}`", compat)
+            self.assertIn(f"`v{base_ver}-20261228`", compat)
             self.assertIn("`2026-12-28`", compat)
-            self.assertIn("`0.3.2`", compat)
-            self.assertIn("`0.7.1`", compat)
-            self.assertIn("`0.30.15`", compat)
+            self.assertIn(f"`{toa_ver}`", compat)
+            self.assertIn(f"`{rnl_ver}`", compat)
+            self.assertIn(f"`{kl_new}`", compat)
 
         notes = sync_upstream.render_release_notes_markdown(report)
-        self.assertIn("# PlainAnalog Tools v0.1.0-20261228", notes)
-        self.assertIn("| `toa` | `v0.3.1` | `v0.3.2` |", notes)
-        self.assertIn("plainanalog-tools-0.1.0-20261228-<platform>.tar.gz", notes)
+        self.assertIn(f"# PlainAnalog Tools v{base_ver}-20261228", notes)
+        self.assertIn(f"| `toa` | `{old_toa_tag}` | `{toa_tag}` |", notes)
+        self.assertIn(f"plainanalog-tools-{base_ver}-20261228-<platform>.tar.gz", notes)
         self.assertIn("cosign verify-blob", notes)
         self.assertIn("gh attestation verify", notes)
 
     def test_incomplete_release_is_deferred_without_corrupting_manifest(self) -> None:
         jmap, tmap, smap = _baseline_fixtures(self.manifest)
-        # Publish toa v0.3.2 with only 1 platform asset (missing the other 4 + skill zips)
-        toa_tag = "v0.3.2"
+        # Publish toa next patch with only 1 platform asset (missing the other 4 + skill zips)
+        toa_ver = _bump_patch(self.manifest["tools"]["toa"]["version"])
+        toa_tag = f"v{toa_ver}"
         fn = f"toa-{toa_tag}-x86_64-pc-windows-msvc.zip"
         sha = _hex64(f"partial:{fn}")
         cs_url = f"https://github.com/true-openaccess/toa/releases/download/{toa_tag}/SHA256SUMS"
@@ -372,9 +386,10 @@ class SyncUpstreamTests(unittest.TestCase):
                 ],
             },
         )
-        # Also publish PyPI klayout 0.30.15 missing cp314 wheels
-        partial_wheels = [w for w in _build_full_pypi_wheels("0.30.15") if "-cp314-" not in w["filename"]]
-        jmap["https://pypi.org/pypi/klayout/json"]["releases"]["0.30.15"] = partial_wheels
+        # Also publish PyPI klayout next patch missing cp314 wheels
+        kl_new = _bump_patch(self.manifest["tools"]["pa-verify"]["version"])
+        partial_wheels = [w for w in _build_full_pypi_wheels(kl_new) if "-cp314-" not in w["filename"]]
+        jmap["https://pypi.org/pypi/klayout/json"]["releases"][kl_new] = partial_wheels
 
         engine = sync_upstream.SyncEngine(MockHttpClient(jmap, tmap, smap))
         report, new_m, new_s = engine.run(
@@ -391,9 +406,10 @@ class SyncUpstreamTests(unittest.TestCase):
         self.assertEqual(new_s, self.skills)
 
     def test_pa_verify_dual_gate_defers_when_pv_engine_missing_or_partial(self) -> None:
-        # Case 1: PyPI klayout 0.30.15 is complete, but pv-engine-v0.30.15 has not been published yet
+        # Case 1: PyPI klayout next patch is complete, but pv-engine has not been published yet
+        kl_new = _bump_patch(self.manifest["tools"]["pa-verify"]["version"])
         jmap, tmap, smap = _baseline_fixtures(self.manifest)
-        jmap["https://pypi.org/pypi/klayout/json"]["releases"]["0.30.15"] = _build_full_pypi_wheels("0.30.15")
+        jmap["https://pypi.org/pypi/klayout/json"]["releases"][kl_new] = _build_full_pypi_wheels(kl_new)
         engine = sync_upstream.SyncEngine(MockHttpClient(jmap, tmap, smap))
         report, new_m, _ = engine.run(
             manifest=self.manifest,
@@ -403,12 +419,12 @@ class SyncUpstreamTests(unittest.TestCase):
         )
         self.assertFalse(report["has_updates"])
         self.assertEqual([d["component"] for d in report["deferred"]], ["pa-verify"])
-        self.assertIn("pv-engine-v0.30.15", report["deferred"][0]["note"])
+        self.assertIn(f"pv-engine-v{kl_new}", report["deferred"][0]["note"])
         self.assertEqual(new_m["tools"]["pa-verify"]["version"], self.manifest["tools"]["pa-verify"]["version"])
 
-        # Case 2: pv-engine-v0.30.15 published with only 4/5 platforms (missing macos-x86_64)
+        # Case 2: pv-engine published with only 4/5 platforms (missing macos-x86_64)
         partial_plats = tuple(p for p in sync_upstream.ALL_PLATFORMS if p != "macos-x86_64")
-        eng_rel, eng_cs_url, eng_sums_txt = _build_pv_engine_release("0.30.15", platforms=partial_plats)
+        eng_rel, eng_cs_url, eng_sums_txt = _build_pv_engine_release(kl_new, platforms=partial_plats)
         jmap["https://api.github.com/repos/plain-analog/tools/releases?per_page=30"].insert(0, eng_rel)
         tmap[eng_cs_url] = eng_sums_txt
         engine2 = sync_upstream.SyncEngine(MockHttpClient(jmap, tmap, smap))
@@ -425,7 +441,8 @@ class SyncUpstreamTests(unittest.TestCase):
 
     def test_checksum_mismatch_raises_loudly(self) -> None:
         jmap, tmap, smap = _baseline_fixtures(self.manifest)
-        rnl_tag = "core-v0.7.1"
+        rnl_ver = _bump_patch(self.manifest["tools"]["rnl"]["version"])
+        rnl_tag = f"core-v{rnl_ver}"
         fn = "rnl-x86_64-pc-windows-msvc.zip"
         good_sha = _hex64("good")
         bad_sha = _hex64("tampered")
