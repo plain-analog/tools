@@ -789,10 +789,10 @@ def _stage_macos(
         # Add clean rpath (ignore error if rpath already exists)
         subprocess.run(["install_name_tool", "-add_rpath", rpath_val, str(macho)], capture_output=True)
 
-        # Verify zero leftover Homebrew / build-dir references
+        # Verify zero leftover Homebrew / hostedtoolcache / build-dir references
         for post_dep in _otool_deps(macho):
-            if post_dep.startswith(("/opt/homebrew", "/usr/local/Cellar", "/usr/local/opt")):
-                raise RuntimeError(f"Unrelocated Homebrew reference in {macho}: {post_dep}")
+            if post_dep.startswith(("/Users/runner", "/opt/homebrew", "/usr/local/Cellar", "/usr/local/opt")):
+                raise RuntimeError(f"Unrelocated external reference in {macho}: {post_dep}")
 
         run_checked(["codesign", "--force", "--sign", "-", str(macho)])
 

@@ -203,12 +203,31 @@ jobs:
             libexpat1-dev \
             patchelf
 
-      - name: Install build dependencies (macOS)
-        if: startsWith(matrix.platform, 'macos-')
+      - name: Install build dependencies (macOS arm64)
+        if: matrix.platform == 'macos-arm64'
         shell: bash
         run: |
           set -euo pipefail
           HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install qt@6 ruby
+
+      - name: Set up prebuilt Ruby 3.4 (macOS x86_64)
+        if: matrix.platform == 'macos-x86_64'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - name: Install prebuilt Qt6 qmake generator only (macOS x86_64)
+        if: matrix.platform == 'macos-x86_64'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: mac
+          target: desktop
+          arch: clang_64
+          archives: qtbase
+          dir: ${{ runner.temp }}/qt
+          setup-python: "false"
+          set-env: "false"
 
       - name: Download and verify unmodified KLayout source tarball
         shell: bash
@@ -265,11 +284,19 @@ jobs:
           rm -rf "${BUILD_DIR}" "${INSTALL_DIR}"
           mkdir -p "${BUILD_DIR}/qmake-features" "${INSTALL_DIR}"
 
-          if [[ "${TARGET_PLAT}" == macos-* ]]; then
+          if [ "${TARGET_PLAT}" = "macos-arm64" ]; then
             QT_PREFIX="$(brew --prefix qt@6)"
             RUBY_PREFIX="$(brew --prefix ruby)"
             QMAKE_BIN="${QT_PREFIX}/bin/qmake"
             RUBY_BIN="${RUBY_PREFIX}/bin/ruby"
+            JOBS="$(sysctl -n hw.ncpu)"
+          elif [ "${TARGET_PLAT}" = "macos-x86_64" ]; then
+            QMAKE_BIN="$(find "${RUNNER_TEMP}/qt" -name qmake -type f | head -n 1)"
+            if [ -z "${QMAKE_BIN}" ]; then
+              echo "ERROR: prebuilt qmake not found under ${RUNNER_TEMP}/qt"
+              exit 1
+            fi
+            RUBY_BIN="$(command -v ruby)"
             JOBS="$(sysctl -n hw.ncpu)"
           else
             QMAKE_BIN="$(command -v qmake6 || command -v qmake)"
