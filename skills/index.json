@@ -2,7 +2,7 @@
   "schema": "plain-analog-skills/1",
   "aligned_manifest_schema": "plain-analog-tools/1",
   "distribution_version": "0.1.0",
-  "updated_at": "2026-12-27",
+  "updated_at": "2026-12-28",
   "skills": {
     "plain-analog": {
       "tool": null,
@@ -13,7 +13,7 @@
       "source_type": "bundled_local",
       "local_path": "skills/plain-analog",
       "upstream_repo": "plain-analog/tools",
-      "release_tag": "v0.1.0",
+      "release_tag": "v0.1.0-20261228",
       "repo_skill_path": "skills/plain-analog/SKILL.md",
       "description": "Master PlainAnalog workflow skill covering environment checks, sub-skill routing, ngspice simulation, pa-verify DRC/LVS execution, and PDK mounting.",
       "source_archive": null,
@@ -111,7 +111,7 @@
     },
     "seancer": {
       "tool": "seancer",
-      "tool_version": "0.2.0",
+      "tool_version": "0.3.1",
       "format_version": null,
       "status": "available",
       "required": false,
@@ -119,16 +119,16 @@
       "local_override_supported": true,
       "source_type": "upstream_archive",
       "upstream_repo": "many-question/seancer",
-      "release_tag": "client/v0.2.0",
+      "release_tag": "client/v0.3.1",
       "repo_skill_path": "seancer-client/SKILL.md",
       "description": "Seancer remote EDA job scheduler client skill (optional for local open-only flows).",
       "source_archive": {
-        "url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/seancer-client-skill-v0.2.0.tar.gz",
-        "filename": "seancer-client-skill-v0.2.0.tar.gz",
+        "url": "https://github.com/many-question/seancer/releases/download/client/v0.3.1/seancer-client-skill-v0.3.1.tar.gz",
+        "filename": "seancer-client-skill-v0.3.1.tar.gz",
         "archive_type": "tar.gz",
-        "size": 23326,
-        "sha256": "6830ca97e1b9cb9c4e1c57adf51d6c8540227666673802f71b0ee9cf9233d48e",
-        "extract_subdir": "seancer-client-skill-v0.2.0/seancer-client"
+        "size": 24332,
+        "sha256": "6225878cca05c17afa4ef0bfd129973cff78b123bf75df06d520406349bce261",
+        "extract_subdir": "seancer-client-skill-v0.3.1/seancer-client"
       },
       "release_archives": {}
     }

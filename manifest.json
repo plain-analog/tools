@@ -4,10 +4,12 @@
     "name": "plain-analog-tools",
     "version": "0.1.0",
     "channel": "stable",
-    "updated_at": "2026-12-27",
+    "updated_at": "2026-12-28",
     "default_prefix": "~/.plain-analog",
     "repository": "https://github.com/plain-analog/tools",
-    "license": "MIT"
+    "license": "MIT",
+    "build_date": "2026-12-28",
+    "release_tag": "v0.1.0-20261228"
   },
   "platforms": [
     "windows-x86_64",
@@ -329,39 +331,39 @@
       "license": "MIT",
       "upstream_repo": "layout-lark/laylark",
       "homepage": "https://layout-lark.github.io/laylark",
-      "version": "0.2.0",
-      "release_tag": "viewer-v0.2.0",
-      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.0/SHA256SUMS.txt",
+      "version": "0.2.1",
+      "release_tag": "viewer-v0.2.1",
+      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.1/SHA256SUMS.txt",
       "binaries": [],
       "notes": "Optional desktop GUI artifact included only in the 'full' profile; headless flows do not require it.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.0/Laylark-Viewer-0.2.0-windows-x64.exe",
-          "filename": "Laylark-Viewer-0.2.0-windows-x64.exe",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.1/Laylark-Viewer-0.2.1-windows-x64.exe",
+          "filename": "Laylark-Viewer-0.2.1-windows-x64.exe",
           "archive_type": "raw",
-          "size": 27271680,
-          "sha256": "306fc4247a2c8596e9afc5d29a26dac6c22b5a18fc8d54036fa18319a28cce2c"
+          "size": 28210176,
+          "sha256": "a570c5990f445b3179b8489e1f3fa33df69c3fbae0d76ba2c7fe6b833e8b5f9f"
         },
         "linux-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.0/Laylark-Viewer-0.2.0-linux-x86_64.AppImage",
-          "filename": "Laylark-Viewer-0.2.0-linux-x86_64.AppImage",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.1/Laylark-Viewer-0.2.1-linux-x86_64.AppImage",
+          "filename": "Laylark-Viewer-0.2.1-linux-x86_64.AppImage",
           "archive_type": "raw",
-          "size": 90434040,
-          "sha256": "8f9e4c2c05653a49d05c7ba3f2e41fb44a1230882939e234833278159695ad8e"
+          "size": 91019768,
+          "sha256": "9ff3195e0645b2997ff2a145f39080e8e53d6394c2536d93aa89669848538808"
         },
         "macos-arm64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.0/Laylark-Viewer-0.2.0-macos-arm64.dmg",
-          "filename": "Laylark-Viewer-0.2.0-macos-arm64.dmg",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.1/Laylark-Viewer-0.2.1-macos-arm64.dmg",
+          "filename": "Laylark-Viewer-0.2.1-macos-arm64.dmg",
           "archive_type": "raw",
-          "size": 10819988,
-          "sha256": "ea4c49cde96ba9a71a0244aa0cedcc1a48d5b335d441f3dbef8c99e65815c3f2"
+          "size": 11340221,
+          "sha256": "0dd4728eccea09824613553098f333fa61f34409706ee968ee60fc1b0564e1a1"
         },
         "macos-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.0/Laylark-Viewer-0.2.0-macos-x86_64.dmg",
-          "filename": "Laylark-Viewer-0.2.0-macos-x86_64.dmg",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.1/Laylark-Viewer-0.2.1-macos-x86_64.dmg",
+          "filename": "Laylark-Viewer-0.2.1-macos-x86_64.dmg",
           "archive_type": "raw",
-          "size": 11653293,
-          "sha256": "a000d680847ec706f4cf4613dd9d6dcbab0ab47690ed8bfaaaea6df69045d0b5"
+          "size": 12224210,
+          "sha256": "24068bb5313a7b5473112ad17ccf7667c24d209844e3a83a2537cc286721271e"
         }
       }
     },
@@ -375,9 +377,9 @@
       "license": "MIT",
       "upstream_repo": "many-question/seancer",
       "homepage": "https://many-question.github.io/seancer/",
-      "version": "0.2.0",
-      "release_tag": "client/v0.2.0",
-      "checksums_url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/SHA256SUMS.txt",
+      "version": "0.3.1",
+      "release_tag": "client/v0.3.1",
+      "checksums_url": "https://github.com/many-question/seancer/releases/download/client/v0.3.1/SHA256SUMS.txt",
       "binaries": [
         "seancer"
       ],
@@ -393,39 +395,39 @@
       "notes": "Lightweight (~5.7 MB) remote EDA job scheduler CLI installed by default across all 5 platforms. Connecting to a remote server is optional and never required for local open-only simulation or verification flows.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/seancer-v0.2.0-windows-amd64.zip",
-          "filename": "seancer-v0.2.0-windows-amd64.zip",
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.3.1/seancer-v0.3.1-windows-amd64.zip",
+          "filename": "seancer-v0.3.1-windows-amd64.zip",
           "archive_type": "zip",
-          "size": 5709396,
-          "sha256": "3cd1d9b788ecf55deb988bda29a242a67ab29bea4db681848e2673de60d668c5"
+          "size": 5760127,
+          "sha256": "9637ef7c3106f39ce267e94d761264822557c22b5676beb00b2a03241d5b7137"
         },
         "linux-x86_64": {
-          "url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/seancer-v0.2.0-linux-amd64.tar.gz",
-          "filename": "seancer-v0.2.0-linux-amd64.tar.gz",
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.3.1/seancer-v0.3.1-linux-amd64.tar.gz",
+          "filename": "seancer-v0.3.1-linux-amd64.tar.gz",
           "archive_type": "tar.gz",
-          "size": 5692297,
-          "sha256": "db60d6b28394ef29be64df533e0ce0765ac96d20b5bb537a589c5d4c8ca49aa1"
+          "size": 5741397,
+          "sha256": "9a230f97be0c99b2e2382f48a8ea1bdb1f94b95de95453c3377ed9d76c9dc096"
         },
         "linux-aarch64": {
-          "url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/seancer-v0.2.0-linux-arm64.tar.gz",
-          "filename": "seancer-v0.2.0-linux-arm64.tar.gz",
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.3.1/seancer-v0.3.1-linux-arm64.tar.gz",
+          "filename": "seancer-v0.3.1-linux-arm64.tar.gz",
           "archive_type": "tar.gz",
-          "size": 5170016,
-          "sha256": "dbe6d5189dd36e793d39fbcac2cfe8c4bccecd8e39d8fef9f8038cefa4337ccc"
+          "size": 5212951,
+          "sha256": "3eb655ee597f9b2e150e3acbfc295f1697d1c1c59b9080b8b7a09fb1e2987e77"
         },
         "macos-arm64": {
-          "url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/seancer-v0.2.0-darwin-arm64.tar.gz",
-          "filename": "seancer-v0.2.0-darwin-arm64.tar.gz",
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.3.1/seancer-v0.3.1-darwin-arm64.tar.gz",
+          "filename": "seancer-v0.3.1-darwin-arm64.tar.gz",
           "archive_type": "tar.gz",
-          "size": 5266674,
-          "sha256": "6cc0330c4254c1464b72f94415597dc6565c71f75f4f86e31b855359df8d0d45"
+          "size": 5311330,
+          "sha256": "40829ded02a4d832dd58d3001b0218c4b6b0fe622d70abd2e8e98dd4dee3e04b"
         },
         "macos-x86_64": {
-          "url": "https://github.com/many-question/seancer/releases/download/client/v0.2.0/seancer-v0.2.0-darwin-amd64.tar.gz",
-          "filename": "seancer-v0.2.0-darwin-amd64.tar.gz",
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.3.1/seancer-v0.3.1-darwin-amd64.tar.gz",
+          "filename": "seancer-v0.3.1-darwin-amd64.tar.gz",
           "archive_type": "tar.gz",
-          "size": 5679058,
-          "sha256": "2aa3cfe477ca90190a2511433788f7a523cd7df96443d24477e6a22d7588d1fe"
+          "size": 5730272,
+          "sha256": "bb7954e1d2d0f918862e08257e47fec20bec9518ff079cd4313c1b3bca494ff1"
         }
       }
     },
@@ -790,16 +792,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.1.0",
-      "release_tag": "v0.1.0",
+      "version": "0.2.0",
+      "release_tag": "v0.2.0",
       "local_override_supported": true,
       "notes": "Default reference synthetic PDK (ted-team/openpdk, MIT) included in the minimal profile and Full Offline Bundles. Override with a local checkout via --local-pdk mock180=/path/to/pdks/mock180.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock180-0.1.0-complete.tar.gz",
-        "filename": "mock180-0.1.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.0/mock180-0.2.0-complete.tar.gz",
+        "filename": "mock180-0.2.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 26282,
-        "sha256": "fedb0f4b0c35c3ea2bde51a009765a713c5425fbabf09c70615e7f57b9ede08c"
+        "size": 80462,
+        "sha256": "7bc19032d8ddc2faa8a2971858a22875f7f2fd72cd1d9eb6cb3de526f7bbc3a8"
       }
     },
     "mock130": {
@@ -811,16 +813,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.1.0",
-      "release_tag": "v0.1.0",
+      "version": "0.2.0",
+      "release_tag": "v0.2.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 130 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock130 or override with --local-pdk mock130=/path/to/pdks/mock130.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock130-0.1.0-complete.tar.gz",
-        "filename": "mock130-0.1.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.0/mock130-0.2.0-complete.tar.gz",
+        "filename": "mock130-0.2.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 27135,
-        "sha256": "1dc2d99a5481b1710bdfc3df565953de85a459a7c9beda9850ab49252fceb9a3"
+        "size": 79552,
+        "sha256": "5cbb8dc5bcba73a1ccb0d845e118e39eae4c5d3a30c5067f056873b732be43d0"
       }
     },
     "mock90": {
@@ -832,16 +834,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.1.0",
-      "release_tag": "v0.1.0",
+      "version": "0.2.0",
+      "release_tag": "v0.2.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 90 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock90 or override with --local-pdk mock90=/path/to/pdks/mock90.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock90-0.1.0-complete.tar.gz",
-        "filename": "mock90-0.1.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.0/mock90-0.2.0-complete.tar.gz",
+        "filename": "mock90-0.2.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 27461,
-        "sha256": "c1c44310686feca1ac9fbdcafb2e329e713d0b238423aa502cfe540c8cb2acf4"
+        "size": 82039,
+        "sha256": "c367a53cac456dfeb0366817258f10bf7b1cee7658efab0b16ff9a1f987b33fa"
       }
     },
     "mock65": {
@@ -853,16 +855,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.1.0",
-      "release_tag": "v0.1.0",
+      "version": "0.2.0",
+      "release_tag": "v0.2.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 65 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock65 or override with --local-pdk mock65=/path/to/pdks/mock65.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock65-0.1.0-complete.tar.gz",
-        "filename": "mock65-0.1.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.0/mock65-0.2.0-complete.tar.gz",
+        "filename": "mock65-0.2.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 27811,
-        "sha256": "1ad7224e4c637603fb15afc632ce283140e43d2adb888379866ea2732fc221c3"
+        "size": 83064,
+        "sha256": "53cb80886ee0c3d13aed3b9c4cd3ebba73a1ae62e659f8a8c247859868fff142"
       }
     },
     "mock40": {
@@ -874,16 +876,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.1.0",
-      "release_tag": "v0.1.0",
+      "version": "0.2.0",
+      "release_tag": "v0.2.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 40 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock40 or override with --local-pdk mock40=/path/to/pdks/mock40.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock40-0.1.0-complete.tar.gz",
-        "filename": "mock40-0.1.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.0/mock40-0.2.0-complete.tar.gz",
+        "filename": "mock40-0.2.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 27784,
-        "sha256": "4f573a6255d1aba2d744c6057127e33acd1faf409b3adb44bb3acbcefcbc4c47"
+        "size": 83167,
+        "sha256": "2fde0ef924b4883af7238eeaf76a30c4eaca260f9911687c41841fa022d39d65"
       }
     },
     "mock28": {
@@ -895,16 +897,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.1.0",
-      "release_tag": "v0.1.0",
+      "version": "0.2.0",
+      "release_tag": "v0.2.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 28 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock28 or override with --local-pdk mock28=/path/to/pdks/mock28.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mock28-0.1.0-complete.tar.gz",
-        "filename": "mock28-0.1.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.0/mock28-0.2.0-complete.tar.gz",
+        "filename": "mock28-0.2.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 28952,
-        "sha256": "d2eedb99d98c7637670d5c9f205088c61ac448f8f9375d86c88d0d86b7d38d88"
+        "size": 83845,
+        "sha256": "52d49b4880e2a40caa027a0d6eccf10df9d455729879efcf6f8de534bf08df1e"
       }
     },
     "sky130A": {
@@ -916,16 +918,16 @@
       "license": "Apache-2.0",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.1.0",
-      "release_tag": "v0.1.0",
+      "version": "0.2.0",
+      "release_tag": "v0.2.0",
       "local_override_supported": true,
       "notes": "Optional SkyWater SKY130A adapter pack (included in full profile or via --pdk sky130A). Upstream SPICE models declared in upstream.json.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/sky130A-0.1.0-adapter.tar.gz",
-        "filename": "sky130A-0.1.0-adapter.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.0/sky130A-0.2.0-adapter.tar.gz",
+        "filename": "sky130A-0.2.0-adapter.tar.gz",
         "archive_type": "tar.gz",
-        "size": 200782,
-        "sha256": "fa21e20e3da299fd9e813f2f2ee513179c384aae82c0e9c617e686d1af86822b"
+        "size": 216957,
+        "sha256": "40f8b1a63716442c2e276b4ab47f9b4463cab52e4337f390db926b8a3c54c02e"
       }
     },
     "gf180mcuD": {
@@ -937,16 +939,16 @@
       "license": "Apache-2.0",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.1.0",
-      "release_tag": "v0.1.0",
+      "version": "0.2.0",
+      "release_tag": "v0.2.0",
       "local_override_supported": true,
       "notes": "Optional GlobalFoundries GF180MCUD adapter pack (included in full profile or via --pdk gf180mcuD). Upstream SPICE models declared in upstream.json.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/gf180mcuD-0.1.0-adapter.tar.gz",
-        "filename": "gf180mcuD-0.1.0-adapter.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.0/gf180mcuD-0.2.0-adapter.tar.gz",
+        "filename": "gf180mcuD-0.2.0-adapter.tar.gz",
         "archive_type": "tar.gz",
-        "size": 196841,
-        "sha256": "90eca74bc20814593e7f68f7a8ec4a2ed75f8f6c3b3d7295329d321d1b43b6c9"
+        "size": 216986,
+        "sha256": "8936aeaa1e9827d7abecba817ef6ee2bbef256c3c425bfb4994a6963a9edaa88"
       }
     }
   }
