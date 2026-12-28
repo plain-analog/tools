@@ -10,10 +10,10 @@ This directory contains the self-contained verification harness (`smoke_test.py`
 4. **TOA (`toa --version --json`)** — verifies `toa` and all 9 `toa-*` sub-tools resolve cleanly.
 5. **RNL (`rnl --version`)** — verifies the `rnl` CLI responds with the pinned version.
 6. **Laylark (`laylark --version`)** — verifies Laylark `0.2.0` (language `0.2`).
-7. **Seancer (`seancer --version`)** — verifies JSON version output (`0.2.0`).
+7. **Seancer (`seancer --version`)** — verifies JSON version output (`0.3.1`).
 8. **ngspice Minimal Core** — runs `ngspice --version` plus a live headless batch simulation testing DC operating point and XSPICE `analog.cm` codemodel loading (`v(out) == 2.0 V`).
 9. **Headless Physical Verification (`pa-verify`)** — runs `pa-verify --version`, `pa-verify version --json`, and `pa-verify self-test --json` (verifying read-only DRC width/space + LVS extraction/comparison runtime health and confirming no legacy `klayout-py` shim is installed).
-10. **Skills & Environment Activation Scripts** — verifies `<prefix>/env.sh`, `<prefix>/env.ps1`, and verified installed skill directories (`plain-analog`, `toa`, `rnl`, `laylark`, `seancer`) with valid `.plain-analog-skill.json` provenance markers (or skips skill checks cleanly when `installed.json` records `skills_installed: false`).
+10. **Skills & Environment Activation Scripts** — verifies `<prefix>/env.sh`, `<prefix>/env.ps1`, and verified installed skill directories (`plain-analog`, `toa`, `rnl`, `laylark`, `seancer-client`) with valid `.plain-analog-skill.json` provenance markers (or skips skill checks cleanly when `installed.json` records `skills_installed: false`).
 11. **Live `mock180` PDK End-to-End Integration** — verifies installed `<prefix>/pdks/mock180` (or `--pdk-dir`):
     - `pdk.json` (`plain-analog-pdk/1`) and `SHA256SUMS`;
     - Installed `ngspice` across `tt`, `ss`, and `ff` corners on `frontend/models/smoke.cir` (OTA DC/AC/transient smoke);

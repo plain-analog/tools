@@ -74,7 +74,7 @@ python3 bootstrap.py install --profile minimal --dry-run --json
 
 ## Step 3: Sync Skills to Your Agent Harness (Optional Standalone Step)
 
-`install` already installs all 5 verified skills (`plain-analog`, `toa`, `rnl`, `laylark`, `seancer`) into `<prefix>/skills/<name>/` and syncs according to `--skills-target`. To deploy or refresh skills into specific agent directories later:
+`install` already installs all 5 verified skills into `<prefix>/skills/<install_name>/` (`plain-analog`, `toa`, `rnl`, `laylark`, `seancer-client` — where `skills.seancer` deploys as `seancer-client` to match its `SKILL.md` frontmatter `name:`) and syncs according to `--skills-target`. To deploy or refresh skills into specific agent directories later:
 
 ```bash
 # Auto-sync ONLY into existing agent harness folders (~/.codex, ~/.claude, ~/.agents, ./.agents)
@@ -87,7 +87,16 @@ python3 bootstrap.py install-skills --skills-target codex --skills-target claude
 python3 bootstrap.py install-skills --skills-dir /path/to/agent/skills --json
 ```
 
-Managed skill copies carry `.plain-analog-skill.json` (`"managed_by": "plain-analog-tools"`). `bootstrap.py` upgrades managed skills idempotently and refuses to overwrite any unrelated pre-existing user skill directory.
+Managed skill copies carry `.plain-analog-skill.json` (`"managed_by": "plain-analog-tools"`). `bootstrap.py` upgrades managed skills idempotently, automatically migrates any stale managed legacy `seancer/` directory to `seancer-client/`, and refuses to overwrite any unrelated pre-existing user skill directory.
+
+### Cross-Host Private PDK Root Convention
+
+When working with private or external PDK packs across multiple hosts, never hardcode machine-specific filesystem paths into `project.yaml` or Git. Store external read-only PDK packs under the conventional out-of-tree root:
+
+- Primary environment variable: **`PLAIN_ANALOG_PRIVATE_PDK_HOME/<pdk_id>`**
+- Default fallback when unset: **`~/.plain-analog-private/pdks/<pdk_id>`**
+
+Projects can then keep `project.yaml` portable across laptops, workstations, and remote servers while resolving `<pdk_id>` locally (or mounting it explicitly with `--local-pdk <pdk_id>=<path>`).
 
 ---
 
@@ -117,7 +126,7 @@ Response conforms to `schemas/doctor-v1.schema.json` (`"schema": "plain-analog-d
 2. `tools.toa.status == "ok"` (`details.subtools_found == 9`), `tools.rnl.status == "ok"`, `tools.laylark.status == "ok"`, `tools.seancer.status == "ok"`.
 3. `tools.ngspice.status == "ok"` (`details.spinit_present == true`, `codemodels_count >= 7`).
 4. `tools["pa-verify"].status == "ok"` (`drc_region_engine`, `lvs_layout_to_netlist`, `lvs_netlist_comparer`, `pex_engine_available` all `true`, plus `strmrun.ok == true` when `pv-engine` is installed).
-5. `skills["plain-analog"].status == "ok"`, `skills.toa.status == "ok"`, `skills.rnl.status == "ok"`, `skills.laylark.status == "ok"`, `skills.seancer.status == "ok"`, plus expected `deployed_targets` (if the prefix was installed with `--no-skills`, `doctor` automatically marks uninstalled skills `"skipped"` and returns `"ok": true`; pass `--ignore-skills` to force skipping under `--strict`, or run `bootstrap.py install-skills` later to enable skills).
+5. `skills["plain-analog"].status == "ok"`, `skills.toa.status == "ok"`, `skills.rnl.status == "ok"`, `skills.laylark.status == "ok"`, `skills.seancer.status == "ok"` (`details.install_name == "seancer-client"`), plus expected `deployed_targets` (if the prefix was installed with `--no-skills`, `doctor` automatically marks uninstalled skills `"skipped"` and returns `"ok": true`; pass `--ignore-skills` to force skipping under `--strict`, or run `bootstrap.py install-skills` later to enable skills).
 6. `pdks.mock180.status == "ok"` (`schema == "plain-analog-pdk/1"`).
 
 ---

@@ -24,7 +24,7 @@ python3 bootstrap.py doctor --json
 Interpret `plain-analog-doctor/1`:
 - Require `"ok": true`.
 - Confirm `tools.toa` (`subtools_found: 9`), `tools.rnl`, `tools.laylark`, `tools.seancer`, `tools.ngspice` (`spinit_present: true`), and `tools["pa-verify"]` (`drc_region_engine: true`, `lvs_layout_to_netlist: true`, `lvs_netlist_comparer: true`, `pex_engine_available: true`, and `strmrun.ok: true`).
-- Check `skills` to verify `plain-analog`, `toa`, `rnl`, `laylark`, and `seancer` are available.
+- Check `skills` to verify `plain-analog`, `toa`, `rnl`, `laylark`, and `seancer` (installed under directory `seancer-client/` matching its frontmatter `name: seancer-client`) are available.
 - Check `pdks` for installed `plain-analog-pdk/1` packs under `<prefix>/pdks/`.
 
 If tools or skills are missing, consult `INSTALL_FOR_AGENTS.md` or run:
@@ -44,7 +44,7 @@ Load the focused tool skill whenever performing format-specific authoring or ver
 | Interfaces (`ifc`), circuits (`ckt`), testbenches (`tbn`), templates (`tpl`), layouts (`lay`), libraries (`lib`), evidence records (`evd`), hashing/sealing, netlist assembly (`toa-run.json`) | **`toa`** | `toa`, `toa-ifc`, `toa-ckt`, `toa-tbn`, `toa-tpl`, `toa-lay`, `toa-evd`, `toa-lib`, `toa-adp`, `toa-doc` |
 | Schematic placement, routing, symbol definitions, `@RNL` / `@AS` annotations inside SPICE/Spectre netlists, `.rnl` packages | **`rnl`** | `rnl check`, `rnl fmt`, `rnl render` |
 | Procedural AMS layout generation (`.lyk`), PCells, connectivity assertions (`--check-level full`), GDSII output, `eval-config.json` | **`laylark`** | `laylark check`, `laylark build`, `laylark assert`, `laylark render` |
-| Offloading remote simulation or physical verification jobs to an external compute cluster (optional; not needed for local open flows) | **`seancer`** | `seancer run`, `seancer status`, `seancer wait`, `seancer result` |
+| Offloading remote simulation or physical verification jobs to an external compute cluster (optional; not needed for local open flows) | **`seancer-client`** (index key `seancer`) | `seancer run`, `seancer status`, `seancer wait`, `seancer result` |
 
 ---
 
@@ -96,7 +96,9 @@ PlainAnalog PDK packs follow the `plain-analog-pdk/1` schema (`<pdk-id>/pdk.json
   - **6 Synthetic teaching PDKs (MIT)**: **`mock180`** (1P4M, 1.8 V default reference pack, installed automatically in `minimal`) plus optional siblings `mock130`, `mock90`, `mock65`, `mock40`, `mock28`.
   - **2 Open foundry adapter packs (Apache-2.0)**: **`sky130A`** and **`gf180mcuD`**, both executing DRC, LVS, and 2.5D PEX natively through `pa-verify` across Windows, macOS, and Linux with **zero Magic and zero WSL**. Install via `--pdk mock180,sky130A,gf180mcuD` or override locally via `--local-pdk <id>=<dir>`.
 - **Core Mixed-Signal Standard Cells (`stdcells/`)**: Every PDK pack ships a portable 21-cell core mixed-signal standard-cell library under `<pdk-id>/stdcells/` (`catalog.json`, `cells.sp`, `cells.v`, `symbols.rnl`, `cells.lyk`, `eval-config.json`, plus reference GDS/CDL/LVS views) for digital glue logic, buffers, inverters, latches, flip-flops, and mixed-signal top-level assembly.
-- **Private / External PDKs**: Projects may mount an external read-only foundry PDK path outside Git via `project.yaml` (`pdk.path` override).
+- **Private / External PDKs (Cross-Host Root Convention)**:
+  - Keep host-specific filesystem paths out of `project.yaml` and Git. Instead, place private/external PDK adapter packs under a standard out-of-tree root discovered via **`$PLAIN_ANALOG_PRIVATE_PDK_HOME/<pdk_id>`** (default fallback **`~/.plain-analog-private/pdks/<pdk_id>`**).
+  - Projects then reference only the logical PDK identifier in `project.yaml`, while any machine-local override (`pdk.path` or `eval-config.json`) stays strictly in gitignored local files.
 - **Strict Public-Safety / Zero-NDA Rule**:
   - NEVER copy proprietary foundry models, rule decks, PDK names, hostnames, API keys, or confidential metrics into public repositories, open PDK packs, or shared skill files.
   - Keep project secrets, raw waveforms, and local PDK paths in gitignored workspace files (`runs/`, `eval-config.json`, `toa-run.json`, `.env`).

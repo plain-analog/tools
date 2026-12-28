@@ -1165,17 +1165,37 @@ def extract_skill_subdir_from_archive(
         return copy_skill_tree(skill_root, dst_dir)
 
 
+def skill_install_name(skill_id: str, spec: Optional[Dict[str, Any]] = None) -> str:
+    """Return the deployed directory name for a skill under `<prefix>/skills/` and agent targets.
+
+    Defaults to `skill_id` unless `spec["install_name"]` is set (e.g. `seancer` -> `seancer-client`)
+    so the directory name matches the upstream SKILL.md frontmatter `name:`.
+    """
+    if isinstance(spec, dict):
+        custom = spec.get("install_name")
+        if custom is not None:
+            if not isinstance(custom, str) or not custom.strip():
+                raise ValueError(f"Invalid install_name {custom!r} for skill {skill_id!r}")
+            name = custom.strip()
+            if "/" in name or "\\" in name or name in (".", ".."):
+                raise ValueError(f"Invalid install_name {name!r} for skill {skill_id!r}")
+            return name
+    return skill_id
+
+
 def write_skill_marker(
     skill_dir: Path,
     skill_name: str,
     version: str,
     source: str,
     sha256: Optional[str] = None,
+    install_name: Optional[str] = None,
 ) -> None:
     marker = {
         "schema": "plain-analog-skill-marker/1",
         "managed_by": SKILL_MANAGED_BY,
         "skill": skill_name,
+        "install_name": install_name or skill_name,
         "version": version,
         "source": source,
         "sha256": sha256,
@@ -1186,29 +1206,75 @@ def write_skill_marker(
     )
 
 
-def is_managed_skill_dir(skill_dir: Path) -> bool:
+def is_managed_skill_dir(skill_dir: Path, expected_skill: Optional[str] = None) -> bool:
     marker_path = skill_dir / SKILL_MARKER_NAME
     if not marker_path.is_file():
         return False
     try:
         data = json.loads(marker_path.read_text(encoding="utf-8"))
-        return data.get("managed_by") == SKILL_MANAGED_BY
+        if data.get("managed_by") != SKILL_MANAGED_BY:
+            return False
+        if expected_skill is not None:
+            recorded = data.get("skill")
+            if recorded is not None and recorded != expected_skill:
+                return False
+        return True
     except Exception:
         return False
 
 
+def cleanup_legacy_managed_skill_dir(
+    parent_dir: Path,
+    legacy_name: str,
+    install_name: str,
+    dry_run: bool,
+    quiet: bool,
+) -> Optional[Path]:
+    """Remove a stale PlainAnalog-managed `<parent_dir>/<legacy_name>` dir when renamed to `install_name`.
+
+    Strictly requires a matching `.plain-analog-skill.json` provenance marker so unmanaged user
+    directories are never modified or deleted.
+    """
+    if legacy_name == install_name:
+        return None
+    legacy_dir = parent_dir / legacy_name
+    target_dir = parent_dir / install_name
+    if not legacy_dir.is_dir():
+        return None
+    if legacy_dir.resolve() == target_dir.resolve():
+        return None
+    if not is_managed_skill_dir(legacy_dir, expected_skill=legacy_name):
+        return None
+    if not dry_run:
+        shutil.rmtree(legacy_dir)
+    log_info(
+        f"  [migrate-skill] removed legacy managed dir {legacy_dir} (replaced by '{install_name}')",
+        quiet,
+    )
+    return legacy_dir
+
+
 def install_local_skill_override(
-    skill_name: str, src_path: Path, dst_dir: Path, version: str, quiet: bool
+    skill_name: str,
+    src_path: Path,
+    dst_dir: Path,
+    version: str,
+    quiet: bool,
+    install_name: Optional[str] = None,
 ) -> Dict[str, Any]:
+    dir_name = install_name or dst_dir.name
     if not src_path.exists():
         raise RuntimeError(f"--local-skill {skill_name}={src_path} does not exist")
     if src_path.is_dir():
         count = copy_skill_tree(src_path, dst_dir)
-        write_skill_marker(dst_dir, skill_name, version, source=f"local-dir:{src_path}")
+        write_skill_marker(
+            dst_dir, skill_name, version, source=f"local-dir:{src_path}", install_name=dir_name
+        )
         log_info(f"  [local-skill] {skill_name} -> {dst_dir} ({count} files)", quiet)
         return {
             "source": "local-dir",
             "origin": str(src_path),
+            "install_name": dir_name,
             "path": str(dst_dir / "SKILL.md"),
             "version": version,
             "file_count": count,
@@ -1220,11 +1286,19 @@ def install_local_skill_override(
             raise RuntimeError(f"Unsupported --local-skill archive format: {src_path}")
         digest = sha256_file(src_path)
         count = extract_skill_subdir_from_archive(src_path, arc_type, None, dst_dir)
-        write_skill_marker(dst_dir, skill_name, version, source=f"local-archive:{src_path.name}", sha256=digest)
+        write_skill_marker(
+            dst_dir,
+            skill_name,
+            version,
+            source=f"local-archive:{src_path.name}",
+            sha256=digest,
+            install_name=dir_name,
+        )
         log_info(f"  [local-skill] {skill_name} extracted -> {dst_dir} ({count} files)", quiet)
         return {
             "source": "local-archive",
             "origin": str(src_path),
+            "install_name": dir_name,
             "path": str(dst_dir / "SKILL.md"),
             "version": version,
             "sha256": digest,
@@ -1307,6 +1381,7 @@ def sync_skills_to_targets(
     target_dirs: List[Path],
     dry_run: bool,
     quiet: bool,
+    skill_dir_names: Optional[Dict[str, str]] = None,
 ) -> Tuple[Dict[str, List[str]], List[str]]:
     deployed: Dict[str, List[str]] = {name: [] for name in skill_names}
     warnings: List[str] = []
@@ -1314,24 +1389,28 @@ def sync_skills_to_targets(
 
     for tdir in target_dirs:
         for name in skill_names:
-            src_dir = skills_root / name
+            dir_name = (skill_dir_names or {}).get(name, name)
+            src_dir = skills_root / dir_name
             if not dry_run and not (src_dir / "SKILL.md").is_file():
                 continue
-            dst_dir = tdir / name
+            dst_dir = tdir / dir_name
             if dst_dir.exists() and not is_managed_skill_dir(dst_dir):
                 msg = (
-                    f"Skipping skill sync '{name}' -> {dst_dir}: directory already exists without "
+                    f"Skipping skill sync '{dir_name}' -> {dst_dir}: directory already exists without "
                     f"PlainAnalog marker ({SKILL_MARKER_NAME}); refusing to overwrite user skill"
                 )
                 warnings.append(msg)
                 log_info(f"  [warn] {msg}", quiet)
+                # Still retire any stale PlainAnalog-managed legacy dir (e.g. `seancer/`) so no duplicate lingers
+                cleanup_legacy_managed_skill_dir(tdir, name, dir_name, dry_run=dry_run, quiet=quiet)
                 continue
             if not dry_run:
                 tdir.mkdir(parents=True, exist_ok=True)
                 if dst_dir.exists():
                     shutil.rmtree(dst_dir)
                 shutil.copytree(src_dir, dst_dir)
-                log_info(f"  [sync-skill] {name} -> {dst_dir}", quiet)
+                log_info(f"  [sync-skill] {dir_name} -> {dst_dir}", quiet)
+            cleanup_legacy_managed_skill_dir(tdir, name, dir_name, dry_run=dry_run, quiet=quiet)
             deployed[name].append(str(dst_dir / "SKILL.md"))
 
     if not dry_run:
@@ -1389,32 +1468,65 @@ def install_skills_into_prefix(
                 shutil.copy2(mf, skills_root / meta_name)
 
     skill_entries = skills_index.get("skills", {})
+    install_name_to_id: Dict[str, str] = {
+        skill_install_name(k, v): k for k, v in skill_entries.items()
+    }
+    normalized_local_skills: Dict[str, Path] = {}
+    for raw_k, raw_v in local_skills.items():
+        canonical_k = raw_k if raw_k in skill_entries else install_name_to_id.get(raw_k, raw_k)
+        normalized_local_skills[canonical_k] = raw_v
+
     ordered_names = list(skill_entries.keys())
-    for extra in local_skills:
+    for extra in normalized_local_skills:
         if extra not in ordered_names:
             ordered_names.append(extra)
 
+    skill_dir_names: Dict[str, str] = {}
     for sname in ordered_names:
         spec = skill_entries.get(sname, {})
         ver = str(spec.get("tool_version") or "local")
-        dst_dir = skills_root / sname
+        dir_name = skill_install_name(sname, spec)
+        skill_dir_names[sname] = dir_name
+        dst_dir = skills_root / dir_name
 
-        if sname in local_skills:
-            actions.append({"skill": sname, "action": "local-skill", "source": str(local_skills[sname])})
+        if sname in normalized_local_skills:
+            actions.append({
+                "skill": sname,
+                "install_name": dir_name,
+                "action": "local-skill",
+                "source": str(normalized_local_skills[sname]),
+            })
             if not dry_run:
-                installed[sname] = install_local_skill_override(sname, local_skills[sname], dst_dir, ver, quiet)
+                installed[sname] = install_local_skill_override(
+                    sname, normalized_local_skills[sname], dst_dir, ver, quiet, install_name=dir_name
+                )
+                cleanup_legacy_managed_skill_dir(skills_root, sname, dir_name, dry_run=False, quiet=quiet)
             continue
 
         if mode == "offline" and bundle_root is not None:
-            bundled_skill_dir = bundle_root / "skills" / sname
+            bundled_skill_dir = bundle_root / "skills" / dir_name
+            if not (bundled_skill_dir / "SKILL.md").is_file() and dir_name != sname:
+                # Backwards compatibility with older offline bundles staged under legacy skill key
+                legacy_bundled = bundle_root / "skills" / sname
+                if (legacy_bundled / "SKILL.md").is_file():
+                    bundled_skill_dir = legacy_bundled
             if (bundled_skill_dir / "SKILL.md").is_file():
-                actions.append({"skill": sname, "action": "install_from_bundle", "source": str(bundled_skill_dir)})
+                actions.append({
+                    "skill": sname,
+                    "install_name": dir_name,
+                    "action": "install_from_bundle",
+                    "source": str(bundled_skill_dir),
+                })
                 if not dry_run:
                     count = copy_skill_tree(bundled_skill_dir, dst_dir)
-                    write_skill_marker(dst_dir, sname, ver, source="offline-bundle")
-                    log_info(f"  [skill] {sname} ({ver}) <- bundle ({count} files)", quiet)
+                    write_skill_marker(
+                        dst_dir, sname, ver, source="offline-bundle", install_name=dir_name
+                    )
+                    cleanup_legacy_managed_skill_dir(skills_root, sname, dir_name, dry_run=False, quiet=quiet)
+                    log_info(f"  [skill] {dir_name} ({ver}) <- bundle ({count} files)", quiet)
                     installed[sname] = {
                         "source": "offline-bundle",
+                        "install_name": dir_name,
                         "path": str(dst_dir / "SKILL.md"),
                         "version": ver,
                         "file_count": count,
@@ -1423,12 +1535,12 @@ def install_skills_into_prefix(
             if spec.get("status") == "upcoming":
                 msg = f"Skipping skill '{sname}' (status=upcoming; not in bundle; pass --local-skill {sname}=<dir>)"
                 warnings.append(msg)
-                actions.append({"skill": sname, "action": "skip_upcoming", "note": msg})
+                actions.append({"skill": sname, "install_name": dir_name, "action": "skip_upcoming", "note": msg})
                 log_info(f"  [skip] {msg}", quiet)
                 continue
             msg = f"Skill '{sname}' not present inside offline bundle {bundle_root}"
             warnings.append(msg)
-            actions.append({"skill": sname, "action": "missing_in_bundle", "note": msg})
+            actions.append({"skill": sname, "install_name": dir_name, "action": "missing_in_bundle", "note": msg})
             log_info(f"  [warn] {msg}", quiet)
             continue
 
@@ -1436,7 +1548,7 @@ def install_skills_into_prefix(
         if spec.get("status") == "upcoming":
             msg = f"Skipping skill '{sname}' (status=upcoming). Supply --local-skill {sname}=<dir> to install locally."
             warnings.append(msg)
-            actions.append({"skill": sname, "action": "skip_upcoming", "note": msg})
+            actions.append({"skill": sname, "install_name": dir_name, "action": "skip_upcoming", "note": msg})
             log_info(f"  [skip] {msg}", quiet)
             continue
 
@@ -1444,13 +1556,22 @@ def install_skills_into_prefix(
         if stype == "bundled_local":
             local_rel = spec.get("local_path") or f"skills/{sname}"
             src_dir = (SCRIPT_DIR / local_rel).resolve()
-            actions.append({"skill": sname, "action": "install_bundled_local", "source": str(src_dir)})
+            actions.append({
+                "skill": sname,
+                "install_name": dir_name,
+                "action": "install_bundled_local",
+                "source": str(src_dir),
+            })
             if not dry_run:
                 count = copy_skill_tree(src_dir, dst_dir)
-                write_skill_marker(dst_dir, sname, ver, source="bundled-local")
-                log_info(f"  [skill] {sname} ({ver}) -> {dst_dir} ({count} files)", quiet)
+                write_skill_marker(
+                    dst_dir, sname, ver, source="bundled-local", install_name=dir_name
+                )
+                cleanup_legacy_managed_skill_dir(skills_root, sname, dir_name, dry_run=False, quiet=quiet)
+                log_info(f"  [skill] {dir_name} ({ver}) -> {dst_dir} ({count} files)", quiet)
                 installed[sname] = {
                     "source": "bundled-local",
+                    "install_name": dir_name,
                     "path": str(dst_dir / "SKILL.md"),
                     "version": ver,
                     "file_count": count,
@@ -1461,6 +1582,7 @@ def install_skills_into_prefix(
         if isinstance(src_arc, dict) and src_arc.get("url"):
             actions.append({
                 "skill": sname,
+                "install_name": dir_name,
                 "action": "download_and_extract_skill",
                 "url": src_arc["url"],
                 "sha256": src_arc["sha256"],
@@ -1477,10 +1599,19 @@ def install_skills_into_prefix(
                 count = extract_skill_subdir_from_archive(
                     arc_file, src_arc["archive_type"], src_arc.get("extract_subdir"), dst_dir
                 )
-                write_skill_marker(dst_dir, sname, ver, source="upstream-archive", sha256=src_arc["sha256"])
-                log_info(f"  [skill] {sname} ({ver}) verified & installed -> {dst_dir} ({count} files)", quiet)
+                write_skill_marker(
+                    dst_dir,
+                    sname,
+                    ver,
+                    source="upstream-archive",
+                    sha256=src_arc["sha256"],
+                    install_name=dir_name,
+                )
+                cleanup_legacy_managed_skill_dir(skills_root, sname, dir_name, dry_run=False, quiet=quiet)
+                log_info(f"  [skill] {dir_name} ({ver}) verified & installed -> {dst_dir} ({count} files)", quiet)
                 installed[sname] = {
                     "source": "upstream-archive",
+                    "install_name": dir_name,
                     "path": str(dst_dir / "SKILL.md"),
                     "version": ver,
                     "sha256": src_arc["sha256"],
@@ -1490,7 +1621,7 @@ def install_skills_into_prefix(
 
         msg = f"No installable archive defined for skill '{sname}'"
         warnings.append(msg)
-        actions.append({"skill": sname, "action": "skip_no_source", "note": msg})
+        actions.append({"skill": sname, "install_name": dir_name, "action": "skip_no_source", "note": msg})
 
     # Target sync
     effective_targets = resolve_effective_skill_targets(skills_targets, skills_dirs, dry_run)
@@ -1499,7 +1630,12 @@ def install_skills_into_prefix(
         a["skill"] for a in actions if a["action"] not in ("skip_upcoming", "missing_in_bundle", "skip_no_source")
     ]
     deployed_map, sync_warnings = sync_skills_to_targets(
-        prefix, installed_names, target_dirs, dry_run=dry_run, quiet=quiet
+        prefix,
+        installed_names,
+        target_dirs,
+        dry_run=dry_run,
+        quiet=quiet,
+        skill_dir_names=skill_dir_names,
     )
     warnings.extend(sync_warnings)
 
@@ -1656,8 +1792,19 @@ def verify_manifest_data(
     if isinstance(skills_index, dict) and skills_index.get("skills"):
         if skills_index.get("schema") != SKILLS_SCHEMA:
             errors.append(f"skills/index.json: invalid schema {skills_index.get('schema')!r}")
+        seen_install_names: Dict[str, str] = {}
         for sname, sspec in skills_index["skills"].items():
             skill_count += 1
+            try:
+                dir_name = skill_install_name(sname, sspec)
+                if dir_name in seen_install_names:
+                    errors.append(
+                        f"skills.{sname}: install_name {dir_name!r} collides with skills.{seen_install_names[dir_name]}"
+                    )
+                else:
+                    seen_install_names[dir_name] = sname
+            except ValueError as exc:
+                errors.append(f"skills.{sname}: {exc}")
             if sspec.get("source_type") == "bundled_local":
                 lpath = SCRIPT_DIR / (sspec.get("local_path") or f"skills/{sname}") / "SKILL.md"
                 if not lpath.is_file():
@@ -1939,17 +2086,27 @@ def probe_skills(
 
     report: Dict[str, Any] = {}
     entries = skills_index.get("skills", {})
+    install_dir_map: Dict[str, str] = {
+        k: skill_install_name(k, v) for k, v in entries.items()
+    }
     known_names = list(entries.keys())
+    known_dirs = set(known_names) | set(install_dir_map.values())
     if skills_root.is_dir():
         for child in sorted(skills_root.iterdir()):
-            if child.is_dir() and (child / "SKILL.md").is_file() and child.name not in known_names:
+            if child.is_dir() and (child / "SKILL.md").is_file() and child.name not in known_dirs:
                 known_names.append(child.name)
+                known_dirs.add(child.name)
 
     for sname in known_names:
         spec = entries.get(sname, {})
         required = bool(spec.get("required", False))
         m_status = str(spec.get("status", "local"))
-        skill_dir = skills_root / sname
+        dir_name = install_dir_map.get(sname, sname)
+        skill_dir = skills_root / dir_name
+        legacy_dir = False
+        if dir_name != sname and not (skill_dir / "SKILL.md").is_file() and (skills_root / sname / "SKILL.md").is_file():
+            skill_dir = skills_root / sname
+            legacy_dir = True
         skill_md = skill_dir / "SKILL.md"
         marker_file = skill_dir / SKILL_MARKER_NAME
         active_targets = [p for p in deployed_map.get(sname, []) if Path(p).is_file()]
@@ -1964,6 +2121,13 @@ def probe_skills(
                     source = mdata.get("source") or source
                 except Exception:
                     pass
+            details: Dict[str, Any] = {
+                "source": source,
+                "managed_marker": marker_file.is_file(),
+                "install_name": dir_name,
+            }
+            if legacy_dir:
+                details["legacy_dir"] = True
             report[sname] = {
                 "status": "ok",
                 "required": required,
@@ -1971,7 +2135,7 @@ def probe_skills(
                 "version": str(ver) if ver else None,
                 "path": str(skill_md),
                 "deployed_targets": active_targets,
-                "details": {"source": source, "managed_marker": marker_file.is_file()},
+                "details": details,
             }
         elif skip_missing_skills:
             report[sname] = {
@@ -1981,7 +2145,7 @@ def probe_skills(
                 "version": None,
                 "path": None,
                 "deployed_targets": active_targets,
-                "details": {"reason": skip_reason},
+                "details": {"reason": skip_reason, "install_name": dir_name},
             }
         else:
             if not required:
@@ -2003,7 +2167,7 @@ def probe_skills(
                 "version": None,
                 "path": None,
                 "deployed_targets": active_targets,
-                "details": {},
+                "details": {"install_name": dir_name},
             }
     return report
 

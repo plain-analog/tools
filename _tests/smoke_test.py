@@ -308,11 +308,25 @@ def check_skills_and_env(prefix: Path) -> Dict[str, Any]:
     if missing:
         return {"name": "skills_and_env", "status": "fail", "detail": f"missing required installed skills: {', '.join(missing)}"}
 
-    extras = [
-        d.name
-        for d in sorted(skills_root.iterdir())
-        if d.is_dir() and (d / "SKILL.md").is_file() and d.name not in required_skills
-    ]
+    extras: List[str] = []
+    for d in sorted(skills_root.iterdir()):
+        if not (d.is_dir() and (d / "SKILL.md").is_file() and d.name not in required_skills):
+            continue
+        marker = d / ".plain-analog-skill.json"
+        if not marker.is_file():
+            return {"name": "skills_and_env", "status": "fail", "detail": f"skill '{d.name}' missing .plain-analog-skill.json marker"}
+        mdata = json.loads(marker.read_text(encoding="utf-8"))
+        if mdata.get("managed_by") != "plain-analog-tools":
+            return {"name": "skills_and_env", "status": "fail", "detail": f"skill '{d.name}' has unexpected marker: {mdata}"}
+        extras.append(d.name)
+
+    if "seancer" in extras and "seancer-client" in extras:
+        return {
+            "name": "skills_and_env",
+            "status": "fail",
+            "detail": "duplicate legacy 'seancer' and 'seancer-client' skill directories present under skills/",
+        }
+
     extra_note = f" + extras={','.join(extras)}" if extras else ""
     return {
         "name": "skills_and_env",

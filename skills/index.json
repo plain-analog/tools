@@ -111,6 +111,7 @@
     },
     "seancer": {
       "tool": "seancer",
+      "install_name": "seancer-client",
       "tool_version": "0.3.1",
       "format_version": null,
       "status": "available",

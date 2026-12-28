@@ -45,7 +45,7 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
    - **`ngspice` (`47`)** — minimal headless SPICE simulator (`ngspice` + `spinit` + XSPICE `*.cm` code models + OSDI `*.osdi` compact models, ~19 MiB uncompressed on Windows).
    - **`pa-verify` (Headless Physical Verification CLI, runtime `0.30.14`)** — unified cross-platform read-only physical verification CLI (`pa-verify drc|lvs|pex|self-test|version`) encapsulating pinned PyPI `klayout.db`/`klayout.pex` wheels (for Python-deck PDKs `mock180`–`mock28` and declarative 2.5D RC parasitic extraction) plus an auto-tracked Qt-less headless `pv-engine` (`strmrun` + bundled Ruby, `GPL-3.0-or-later`) for open foundry Ruby DRC/LVS decks (`sky130A`, `gf180mcuD`, etc.), while remaining cleanly swappable with external verifiers.
 3. **Version-Locked AI Agent Skills** (`skills/`)
-   - Ships the master [`plain-analog`](skills/plain-analog/SKILL.md) workflow skill plus verified upstream **`toa`** (`v0.3.1`), **`rnl`** (`core-v0.7.0`), **`laylark`** (`core-v0.2.0`), and **`seancer`** (`client/v0.2.0`) skills — all 5 install online automatically with zero overrides.
+   - Ships the master [`plain-analog`](skills/plain-analog/SKILL.md) workflow skill plus verified upstream **`toa`** (`v0.3.1`), **`rnl`** (`core-v0.7.0`), **`laylark`** (`core-v0.2.0`), and **`seancer-client`** (`client/v0.3.1`, indexed as `seancer`) skills — all 5 install online automatically with zero overrides.
    - Automatically installs skills into `<prefix>/skills/<name>/` and safely syncs into already-existing coding agent harnesses (`~/.codex/skills`, `~/.claude/skills`, `~/.agents/skills`) by default without overwriting unrelated user skills. Passing `--skills-dir <dir>` without `--skills-target` syncs only to `<dir>` (pass `--skills-target auto` as well to sync both).
 4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.1.0`)**
    - Default synthetic reference PDK: **`mock180`** (1P4M, 180 nm, 1.8 V, MIT via `ted-team/openpdk`), installed automatically in `minimal` and included in Full Offline Bundles.
@@ -86,7 +86,7 @@ Default prefix is `~/.plain-analog` (override via `PLAIN_ANALOG_HOME` or `--pref
   share/ngspice/scripts/ # spinit, ciderinit, devload, setplot, spectrum
   engines/pv-runtime/    # Encapsulated read-only pa-verify CLI, Python site-packages/, and headless pv-engine (strmrun + Ruby)
   pdks/                  # Installed plain-analog-pdk/1 packs (mock180 by default)
-  skills/                # Installed SKILL.md dirs (plain-analog, toa, rnl, laylark, seancer) + index.json
+  skills/                # Installed SKILL.md dirs (plain-analog, toa, rnl, laylark, seancer-client) + index.json
   installed.json         # Provenance ledger (versions, sources, SHA-256 digests, PATH status)
 ```
 
