@@ -47,7 +47,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Overlay staged sync files
-        if: github.event_name == 'workflow_call' && inputs.staged_artifact != ''
+        if: inputs.staged_artifact != ''
         uses: actions/download-artifact@v4
         with:
           name: ${{ inputs.staged_artifact }}
@@ -109,7 +109,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Overlay staged sync files
-        if: github.event_name == 'workflow_call' && inputs.staged_artifact != ''
+        if: inputs.staged_artifact != ''
         uses: actions/download-artifact@v4
         with:
           name: ${{ inputs.staged_artifact }}
@@ -119,6 +119,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Log active manifest versions
+        shell: bash
+        run: |
+          PY_BIN="python3"; command -v python3 >/dev/null 2>&1 || PY_BIN="python"
+          "${PY_BIN}" -c "import json,pathlib; m=json.loads(pathlib.Path('manifest.json').read_text(encoding='utf-8')); print('manifest:', m['distribution'].get('release_tag') or m['distribution']['version'], 'pdks:', m['pdks']['mock180']['version'], 'seancer:', m['tools']['seancer']['version'], 'pa-verify:', m['tools']['pa-verify']['version'])"
 
       - name: Build minimal headless ngspice (Linux)
         if: startsWith(matrix.platform, 'linux-')
@@ -232,7 +238,7 @@ jobs:
 
   publish-release:
     needs: [validate, build-platform-bundle]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && inputs.staged_artifact == ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
