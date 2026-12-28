@@ -31,7 +31,7 @@
 | `laylark-viewer` | Prebuilt (`raw`) | Prebuilt (`raw`) | `--local-bin` | Prebuilt (`raw`) | Prebuilt (`raw`) |
 | `seancer` | Prebuilt (`zip`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) |
 | `ngspice` | Stripped minimal `.7z` / bundle | Offline bundle / source / system | Offline bundle / source / system | Offline bundle / source / system | Offline bundle / source / system |
-| `pa-verify` | PyPI wheel (cp310–cp314) | PyPI wheel (cp310–cp314) | PyPI wheel (cp310–cp314) | PyPI wheel (cp310–cp314) | PyPI wheel (cp310–cp314) |
+| `pa-verify` | PyPI (cp310–cp314) + `pv-engine` | PyPI (cp310–cp314) + `pv-engine` | PyPI (cp310–cp314) + `pv-engine` | PyPI (cp310–cp314) + `pv-engine` | PyPI (cp310–cp314) + `pv-engine` |
 
 ## Open PDK Packs (`plain-analog-pdk/1`)
 

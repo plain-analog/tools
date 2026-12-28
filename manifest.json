@@ -523,7 +523,7 @@
     },
     "pa-verify": {
       "name": "pa-verify (Headless Physical Verification CLI)",
-      "role": "Read-only headless DRC/LVS verification CLI backed by pinned zero-dependency KLayout runtime wheels",
+      "role": "Unified read-only headless DRC/LVS/2.5D-PEX CLI backed by pinned KLayout Python wheels and Qt-less pv-engine (strmrun + Ruby)",
       "category": "open-engine",
       "status": "available",
       "required": true,
@@ -532,7 +532,8 @@
       "homepage": "https://www.klayout.de/",
       "version": "0.30.14",
       "release_tag": "v0.30.14",
-      "packaging": "python-wheel-and-cli",
+      "packaging": "python-wheel-and-pv-engine",
+      "engine_checksums_url": "https://github.com/plain-analog/tools/releases/download/pv-engine-v0.30.14/SHA256SUMS",
       "binaries": [
         "pa-verify"
       ],
@@ -545,7 +546,51 @@
         "parse": "json",
         "field": "runtime_version"
       },
-      "notes": "Read-only physical verification CLI (pa-verify drc|lvs|self-test|version) backed by unmodified official zero-dependency PyPI klayout==0.30.14 wheels (GPL-3.0-or-later, requires_dist: none) extracted into <prefix>/engines/pv-runtime/site-packages/ using Python stdlib zipfile (no pip required).",
+      "notes": "Unified read-only physical verification CLI (pa-verify drc|lvs|pex|self-test|version) backed by unmodified official zero-dependency PyPI klayout==0.30.14 wheels (klayout.db/rdb/pex) plus the Qt-less headless pv-engine-v0.30.14 runtime (strmrun + bundled Ruby, GPL-3.0-or-later) encapsulated strictly under <prefix>/engines/pv-runtime/.",
+      "source": {
+        "url": "https://github.com/KLayout/klayout/archive/refs/tags/v0.30.14.tar.gz",
+        "filename": "klayout-v0.30.14.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 101454037,
+        "sha256": "46feb5fb47a18c7325c5af86d0be044e06c46d3b71c88c1687272d3347a75a4e"
+      },
+      "engine_artifacts": {
+        "windows-x86_64": {
+          "url": "https://github.com/plain-analog/tools/releases/download/pv-engine-v0.30.14/pv-engine-v0.30.14-windows-x86_64.zip",
+          "filename": "pv-engine-v0.30.14-windows-x86_64.zip",
+          "archive_type": "zip",
+          "size": 23228596,
+          "sha256": "fd39ebf044ef49ef300e139fd3eb67bea92ed73f46d66d76f82a9243ae70dbd9"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/plain-analog/tools/releases/download/pv-engine-v0.30.14/pv-engine-v0.30.14-linux-x86_64.tar.gz",
+          "filename": "pv-engine-v0.30.14-linux-x86_64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 20856059,
+          "sha256": "b03d823cff4b96396aff4710c695228034d58d2563aa55c767ae309838b78e34"
+        },
+        "linux-aarch64": {
+          "url": "https://github.com/plain-analog/tools/releases/download/pv-engine-v0.30.14/pv-engine-v0.30.14-linux-aarch64.tar.gz",
+          "filename": "pv-engine-v0.30.14-linux-aarch64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 19892637,
+          "sha256": "1731452bc4abda9ef3958fcd2aaaa628f9b06d00f357254b12e976017e7401d5"
+        },
+        "macos-arm64": {
+          "url": "https://github.com/plain-analog/tools/releases/download/pv-engine-v0.30.14/pv-engine-v0.30.14-macos-arm64.tar.gz",
+          "filename": "pv-engine-v0.30.14-macos-arm64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 20596947,
+          "sha256": "a24d45da4f22d75d8a27cfd6ffd5692f668648a7a9c1be79e60943692fb44a10"
+        },
+        "macos-x86_64": {
+          "url": "https://github.com/plain-analog/tools/releases/download/pv-engine-v0.30.14/pv-engine-v0.30.14-macos-x86_64.tar.gz",
+          "filename": "pv-engine-v0.30.14-macos-x86_64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 24264533,
+          "sha256": "73b4655c5bb4685f8e0e8760111d589740e7b0622e9287eba746ff0f568798f8"
+        }
+      },
       "python_wheels": {
         "windows-x86_64": {
           "cp310": {
