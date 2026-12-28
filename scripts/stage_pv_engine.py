@@ -78,6 +78,64 @@ LINUX_SYSTEM_LIB_PREFIXES = (
 )
 
 # Ruby stdlib directories / gems to prune to keep pv-engine lean without breaking DRC/LVS decks.
+# Allowlist of Ruby stdlib / default / bundled gems needed by KLayout DRC/LVS decks.
+# Using an allowlist prevents sweeping unrelated host runner gems (e.g. xcodeproj/xcpretty)
+# or DWARF debug dirs into the self-contained pv-engine archive.
+RUBY_ALLOWED_GEMS = {
+    "abbrev",
+    "base64",
+    "benchmark",
+    "bigdecimal",
+    "cgi",
+    "csv",
+    "date",
+    "delegate",
+    "digest",
+    "english",
+    "erb",
+    "etc",
+    "fiddle",
+    "fileutils",
+    "find",
+    "forwardable",
+    "getoptlong",
+    "io-console",
+    "io-nonblock",
+    "io-wait",
+    "ipaddr",
+    "json",
+    "logger",
+    "monitor",
+    "mutex_m",
+    "observer",
+    "open3",
+    "optparse",
+    "ostruct",
+    "pathname",
+    "pp",
+    "prettyprint",
+    "pstore",
+    "psych",
+    "resolv",
+    "resolv-replace",
+    "rexml",
+    "securerandom",
+    "set",
+    "shellwords",
+    "singleton",
+    "stringio",
+    "strscan",
+    "tempfile",
+    "time",
+    "timeout",
+    "tmpdir",
+    "tsort",
+    "uri",
+    "weakref",
+    "yaml",
+    "zlib",
+}
+
 RUBY_PRUNE_TOP_NAMES = {
     "rdoc",
     "irb",
@@ -130,9 +188,10 @@ RUBY_PRUNE_EXT_STEMS = {
 }
 
 PA_STRMRUN_COMPAT_RB = """# PlainAnalog headless strmrun compatibility shim.
-# Loaded via RUBYOPT="-rpa_strmrun_compat" with runtime dir on RUBYLIB.
-# Defines minimal RBA::Application metadata absent in Qt-less (-without-qt) builds
-# so unmodified open PDK DRC/LVS decks querying RBA::Application.instance.version work.
+# Loaded via RUBYOPT="--disable-gems -rpa_strmrun_compat" with runtime dir on RUBYLIB.
+# Defines minimal RBA::Application metadata & headless no-op hooks absent in Qt-less
+# (-without-qt) builds so KLayout's built-in DRC/LVS interpreters and unmodified open
+# PDK decks querying RBA::Application.instance.version work cleanly without Qt.
 module RBA
   unless const_defined?(:Application)
     class Application
@@ -151,6 +210,30 @@ module RBA
       def is_editable?
         false
       end
+
+      def add_macro_category(*_args)
+        nil
+      end
+
+      def process_events(*_args)
+        nil
+      end
+
+      def get_config(_name)
+        ""
+      end
+
+      def set_config(_name, _value)
+        nil
+      end
+
+      def application_data_path
+        ""
+      end
+
+      def inst_path
+        ""
+      end
     end
   end
 end
@@ -166,7 +249,15 @@ def sha256_file(path: Path) -> str:
 
 
 def run_checked(cmd: Sequence[str], cwd: Optional[Path] = None, env: Optional[Dict[str, str]] = None) -> str:
-    proc = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+    proc = subprocess.run(
+        cmd,
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if proc.returncode != 0:
         raise RuntimeError(
             f"Command failed (rc={proc.returncode}): {' '.join(str(c) for c in cmd)}\n"
@@ -286,7 +377,7 @@ def stage_ruby_stdlib(ruby_info: Dict[str, object], stage_root: Path) -> List[st
             if "gems" in rp.parts and rp.name == "lib":
                 gem_name = rp.parent.name
                 base_gem = re.sub(r"-[0-9].*$", "", gem_name).lower()
-                if base_gem not in RUBY_PRUNE_TOP_NAMES:
+                if base_gem in RUBY_ALLOWED_GEMS:
                     dst_g = gems_dst / gem_name
                     if _copy_pruned_ruby_tree(rp, dst_g) > 0:
                         rel_str = f"lib/ruby/gems/{gem_name}"
@@ -298,7 +389,7 @@ def stage_ruby_stdlib(ruby_info: Dict[str, object], stage_root: Path) -> List[st
             if not child.is_dir():
                 continue
             base_gem = re.sub(r"-[0-9].*$", "", child.name).lower()
-            if base_gem in RUBY_PRUNE_TOP_NAMES:
+            if base_gem not in RUBY_ALLOWED_GEMS:
                 continue
             lib_sub = child / "lib"
             if lib_sub.is_dir():
@@ -314,6 +405,8 @@ def stage_ruby_stdlib(ruby_info: Dict[str, object], stage_root: Path) -> List[st
             for ext_file in sorted(ext_root.rglob("*")):
                 if not ext_file.is_file():
                     continue
+                if any(part.endswith(".dSYM") or part == "DWARF" for part in ext_file.parts):
+                    continue
                 if ext_file.suffix.lower() not in (".so", ".bundle", ".dll"):
                     continue
                 if ext_file.stem.lower() in RUBY_PRUNE_EXT_STEMS:
@@ -321,7 +414,7 @@ def stage_ruby_stdlib(ruby_info: Dict[str, object], stage_root: Path) -> List[st
                 # Find the gem-version folder containing this extension
                 gem_dir_name = ext_file.parent.name
                 base_gem = re.sub(r"-[0-9].*$", "", gem_dir_name).lower()
-                if base_gem in RUBY_PRUNE_TOP_NAMES:
+                if base_gem not in RUBY_ALLOWED_GEMS:
                     continue
                 dst_ext_dir = gems_dst / gem_dir_name
                 dst_ext_dir.mkdir(parents=True, exist_ok=True)
@@ -950,7 +1043,10 @@ def _extract_archive_preserving_links(archive: Path, dest: Path) -> Path:
             zf.extractall(dest)
     elif lower.endswith((".tar.gz", ".tgz")):
         with tarfile.open(archive, "r:*") as tf:
-            tf.extractall(dest)
+            try:
+                tf.extractall(dest, filter="tar")
+            except TypeError:
+                tf.extractall(dest)
     else:
         raise RuntimeError(f"Unsupported archive format: {archive}")
     children = [p for p in dest.iterdir() if p.is_dir()]
@@ -1016,10 +1112,12 @@ app_ver = RBA::Application.instance.version
 raise "Missing RBA::Application version" unless app_ver && !app_ver.empty?
 
 # Verify every loaded Ruby stdlib file came from inside the unpacked pv-engine tree
-engine_root = File.expand_path($engine_root).downcase.tr('\\\\', '/')
+# (Use File.realpath so macOS /var -> /private/var symlinks match cleanly)
+engine_root = File.realpath($engine_root).downcase.tr('\\\\', '/')
 leaks = $LOADED_FEATURES.select do |f|
-  nf = File.expand_path(f).downcase.tr('\\\\', '/')
-  File.exist?(f) && !nf.start_with?(engine_root)
+  next false unless File.exist?(f)
+  nf = File.realpath(f).downcase.tr('\\\\', '/')
+  !nf.start_with?(engine_root)
 end
 unless leaks.empty?
   raise "System Ruby leak detected: #{leaks.inspect}"

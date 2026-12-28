@@ -449,6 +449,11 @@ def parse_lyrdb_report(report_path: Path) -> Dict[str, Any]:
     }
 
 
+def _call_or_get(obj: Any, attr: str) -> Any:
+    val = getattr(obj, attr, None)
+    return val() if callable(val) else val
+
+
 def _parse_lvsdb_with_klayout_db(report_path: Path) -> Optional[Dict[str, Any]]:
     try:
         _, db, _ = _load_python_runtime()
@@ -473,9 +478,9 @@ def _parse_lvsdb_with_klayout_db(report_path: Path) -> Optional[Dict[str, Any]]:
 
     if xref is not None:
         for cp in xref.each_circuit_pair():
-            ca = cp.first
-            cb = cp.second
-            st = cp.status
+            ca = _call_or_get(cp, "first")
+            cb = _call_or_get(cp, "second")
+            st = _call_or_get(cp, "status")
             st_name = (
                 "match"
                 if st == match_code
@@ -486,25 +491,25 @@ def _parse_lvsdb_with_klayout_db(report_path: Path) -> Optional[Dict[str, Any]]:
 
             m_nets = mm_nets = 0
             for np in xref.each_net_pair(cp):
-                if np.status in (match_code, warn_code):
+                if _call_or_get(np, "status") in (match_code, warn_code):
                     m_nets += 1
                 else:
                     mm_nets += 1
 
             m_devs = mm_devs = 0
             for dp in xref.each_device_pair(cp):
-                if dp.first is not None:
+                if _call_or_get(dp, "first") is not None:
                     total_ext_devs += 1
-                if dp.second is not None:
+                if _call_or_get(dp, "second") is not None:
                     total_sch_devs += 1
-                if dp.status in (match_code, warn_code):
+                if _call_or_get(dp, "status") in (match_code, warn_code):
                     m_devs += 1
                 else:
                     mm_devs += 1
 
             m_pins = mm_pins = 0
             for pp in xref.each_pin_pair(cp):
-                if pp.status in (match_code, warn_code):
+                if _call_or_get(pp, "status") in (match_code, warn_code):
                     m_pins += 1
                 else:
                     mm_pins += 1
@@ -528,8 +533,10 @@ def _parse_lvsdb_with_klayout_db(report_path: Path) -> Optional[Dict[str, Any]]:
     errors: List[str] = []
     try:
         for entry in lvs.each_log_entry():
-            if hasattr(entry, "severity") and int(entry.severity) >= 2:
-                errors.append(str(entry.message))
+            sev = _call_or_get(entry, "severity")
+            msg = _call_or_get(entry, "message")
+            if sev is not None and str(sev).lower() in ("error", "2", "3"):
+                errors.append(str(msg or ""))
     except Exception:
         pass
 
@@ -1354,7 +1361,15 @@ def _probe_strmrun_health() -> Dict[str, Any]:
                 encoding="utf-8",
                 newline="\n",
             )
-            proc = subprocess.run([str(strmrun), str(rb)], env=env, capture_output=True, text=True, timeout=20)
+            proc = subprocess.run(
+                [str(strmrun), str(rb)],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=20,
+            )
             if proc.returncode == 0 and proc.stdout.strip():
                 last = proc.stdout.strip().splitlines()[-1]
                 info = json.loads(last)
@@ -1441,7 +1456,14 @@ def _cmd_drc(
             cmd.extend(["--top", top])
         if as_json:
             cmd.append("--json")
-            proc = subprocess.run(cmd, env=_python_runtime_env(), capture_output=True, text=True)
+            proc = subprocess.run(
+                cmd,
+                env=_python_runtime_env(),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             try:
                 raw = json.loads(proc.stdout)
                 viols = raw.get("violations") if isinstance(raw.get("violations"), dict) else {}
@@ -1498,6 +1520,8 @@ def _cmd_drc(
             env=_build_strmrun_env(RUNTIME_DIR, eng_meta),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         parsed = parse_lyrdb_report(report_path) if report_path.is_file() else {
             "exists": False,
@@ -1575,7 +1599,14 @@ def _cmd_lvs(
         cmd.extend(["--schematic", str(sch_path), "--subckt", effective_subckt])
         if as_json:
             cmd.append("--json")
-            proc = subprocess.run(cmd, env=_python_runtime_env(), capture_output=True, text=True)
+            proc = subprocess.run(
+                cmd,
+                env=_python_runtime_env(),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             try:
                 raw = json.loads(proc.stdout)
                 normalized = {
@@ -1637,6 +1668,8 @@ def _cmd_lvs(
             env=_build_strmrun_env(RUNTIME_DIR, eng_meta),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         parsed = parse_lvsdb_report(report_path)
         ok = bool(proc.returncode == 0 and parsed["exists"] and parsed["matched"] and parsed["mismatches"] == 0)

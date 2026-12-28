@@ -393,9 +393,15 @@ jobs:
           rm -rf "$(cygpath -u "${BUILD_DIR}")" "$(cygpath -u "${INSTALL_DIR}")"
           mkdir -p "$(cygpath -u "${BUILD_DIR}")/qmake-features" "$(cygpath -u "${INSTALL_DIR}")"
 
-          QMAKE_BIN="/ucrt64/bin/qmake6.exe"
+          QMAKE_BIN="$(command -v qmake-qt6 || command -v qmake6 || command -v qmake || true)"
+          if [ -z "${QMAKE_BIN}" ]; then
+            echo "ERROR: qmake not found under /ucrt64/bin:"
+            ls -la /ucrt64/bin/qmake* || true
+            exit 1
+          fi
           RUBY_BIN="/ucrt64/bin/ruby.exe"
           PY_BIN="$(cygpath -m /ucrt64/bin/python3.exe)"
+          MAKE_BIN="$(command -v mingw32-make || command -v make)"
           JOBS="$(nproc)"
 
           RUBY_VER_CODE="$("${RUBY_BIN}" -rrbconfig -e "puts (RbConfig::CONFIG['MAJOR'].to_i*10000 + RbConfig::CONFIG['MINOR'].to_i*100 + RbConfig::CONFIG['TEENY'].to_i)" | tr -d '\r')"
@@ -481,8 +487,8 @@ jobs:
           )
           for sub in "${SUBDIRS[@]}"; do
             echo "=== Building ${sub} ==="
-            mingw32-make -C "$(cygpath -u "${BUILD_DIR}")/${sub}" -j"${JOBS}"
-            mingw32-make -C "$(cygpath -u "${BUILD_DIR}")/${sub}" install
+            "${MAKE_BIN}" -C "$(cygpath -u "${BUILD_DIR}")/${sub}" -j"${JOBS}"
+            "${MAKE_BIN}" -C "$(cygpath -u "${BUILD_DIR}")/${sub}" install
           done
 
           find "$(cygpath -u "${BUILD_DIR}")/drc/drc" -name "qrc_drcResources.cc" | grep -q .
