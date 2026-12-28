@@ -9,7 +9,7 @@
     "repository": "https://github.com/plain-analog/tools",
     "license": "MIT",
     "build_date": "2026-12-28",
-    "release_tag": "v0.1.0-20261228"
+    "release_tag": "v0.1.0-20261228.2"
   },
   "platforms": [
     "windows-x86_64",
@@ -273,10 +273,10 @@
       "license": "MIT",
       "upstream_repo": "layout-lark/laylark",
       "homepage": "https://layout-lark.github.io/laylark",
-      "version": "0.2.0",
-      "release_tag": "core-v0.2.0",
+      "version": "0.2.1",
+      "release_tag": "core-v0.2.1",
       "format_version": "0.2",
-      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.0/SHA256SUMS.txt",
+      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.1/SHA256SUMS.txt",
       "binaries": [
         "laylark"
       ],
@@ -289,35 +289,35 @@
         "parse": "regex",
         "pattern": "laylark\\s+([0-9]+\\.[0-9]+\\.[0-9]+)"
       },
-      "notes": "Upstream core-v0.2.0 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin laylark=/path/to/laylark.",
+      "notes": "Upstream core-v0.2.1 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin laylark=/path/to/laylark.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.0/laylark-x86_64-pc-windows-msvc.zip",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.1/laylark-x86_64-pc-windows-msvc.zip",
           "filename": "laylark-x86_64-pc-windows-msvc.zip",
           "archive_type": "zip",
-          "size": 6803135,
-          "sha256": "0173b27141f1f804394d4472c1cb2e4dcd88abbd316d7180ab9a1b0a83742b69"
+          "size": 7314785,
+          "sha256": "183f10a06fbdf27d4fb283aeeaa4a1cb6eb42e466582c16f955406e2ad3ccb5d"
         },
         "linux-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.0/laylark-x86_64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.1/laylark-x86_64-unknown-linux-musl.tar.gz",
           "filename": "laylark-x86_64-unknown-linux-musl.tar.gz",
           "archive_type": "tar.gz",
-          "size": 7567259,
-          "sha256": "5cce123a5ab538bd3eeafc9bf6290f1477a84a076fad053382d92c1c62d0293d"
+          "size": 8202814,
+          "sha256": "71568151fa8aab1c19690f4ba4ad9bde4db0999e4228a5bba9d6d35a5ee618d3"
         },
         "macos-arm64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.0/laylark-aarch64-apple-darwin.tar.gz",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.1/laylark-aarch64-apple-darwin.tar.gz",
           "filename": "laylark-aarch64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 6571060,
-          "sha256": "a09ffa5da01b404e0537c797d618b54f35d8aa51d77ff16472d9707d6931ecef"
+          "size": 7053008,
+          "sha256": "63b5931f1d30a3cf462ea28ab7e1d8b8a6d326885060cbfc47f137cc38a6d68d"
         },
         "macos-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.0/laylark-x86_64-apple-darwin.tar.gz",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.1/laylark-x86_64-apple-darwin.tar.gz",
           "filename": "laylark-x86_64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 7223136,
-          "sha256": "ead0cbac10984ce589fe9de6a43645898c75a6f0ca5c222b049492b6dfbb3731"
+          "size": 7765272,
+          "sha256": "e9df6fc691a35a84508c0cfa8bbf43b5e6bd1929aab61ad8bb6c76e9bc52dcf4"
         }
       }
     },

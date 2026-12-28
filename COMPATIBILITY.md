@@ -4,7 +4,7 @@
 
 - **Manifest Schema**: `plain-analog-tools/1`
 - **Distribution**: `plain-analog-tools` `0.1.0` (`stable`)
-- **Release Tag**: `v0.1.0-20261228`
+- **Release Tag**: `v0.1.0-20261228.2`
 - **Build Date**: `2026-12-28`
 - **Updated**: `2026-12-28`
 - **Default Prefix**: `~/.plain-analog`
@@ -16,7 +16,7 @@
 | `toa` | plain-text-core | `0.3.1` | `0.3` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
 | `rnl` | plain-text-core | `0.7.0` | `0.4` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
 | `rnl-viewer` | viewer | `0.7.1` | `—` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
-| `laylark` | plain-text-core | `0.2.0` | `0.2` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
+| `laylark` | plain-text-core | `0.2.1` | `0.2` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
 | `laylark-viewer` | viewer | `0.2.1` | `—` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
 | `seancer` | remote-scheduler | `0.3.1` | `—` | **available** | `MIT` | [`many-question/seancer`](https://github.com/many-question/seancer) |
 | `ngspice` | open-engine | `47` | `—` | **available** | `BSD-3-Clause` | [`ngspice/ngspice`](https://github.com/ngspice/ngspice) |
