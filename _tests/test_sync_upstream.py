@@ -250,7 +250,7 @@ class SyncUpstreamTests(unittest.TestCase):
             98000000,
         )
 
-        # 4. Bump plain-analog/pdks -> v0.1.1 (all 9 PDKs)
+        # 4. Bump plain-analog/pdks -> v0.1.1 (all 8 PDKs)
         pdk_tag, pdk_ver = "v0.1.1", "0.1.1"
         pdk_sums_lines = []
         pdk_assets = []
@@ -321,7 +321,8 @@ class SyncUpstreamTests(unittest.TestCase):
             self.assertIn(plat, new_m["tools"]["pa-verify"]["engine_artifacts"])
             self.assertIn("pv-engine-v0.30.15-", new_m["tools"]["pa-verify"]["engine_artifacts"][plat]["filename"])
 
-        # All 9 PDKs bumped to 0.1.1
+        # All 8 PDKs bumped to 0.1.1
+        self.assertEqual(len(new_m["pdks"]), 8)
         for pid, pspec in new_m["pdks"].items():
             self.assertEqual(pspec["version"], "0.1.1")
             self.assertEqual(pspec["release_tag"], "v0.1.1")

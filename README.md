@@ -49,7 +49,7 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
    - Automatically installs skills into `<prefix>/skills/<name>/` and safely syncs into already-existing coding agent harnesses (`~/.codex/skills`, `~/.claude/skills`, `~/.agents/skills`) by default without overwriting unrelated user skills. Passing `--skills-dir <dir>` without `--skills-target` syncs only to `<dir>` (pass `--skills-target auto` as well to sync both).
 4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.1.0`)**
    - Default synthetic reference PDK: **`mock180`** (1P4M, 180 nm, 1.8 V, MIT via `ted-team/openpdk`), installed automatically in `minimal` and included in Full Offline Bundles.
-   - Optional additional synthetic packs (`mini`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`, MIT) plus optional open foundry adapter packs (`sky130A`, `gf180mcuD`, Apache-2.0) available in `full` or via `--pdk`.
+   - Optional additional synthetic packs (`mock130`, `mock90`, `mock65`, `mock40`, `mock28`, MIT) plus optional open foundry adapter packs (`sky130A`, `gf180mcuD`, Apache-2.0) available in `full` or via `--pdk`.
 
 ---
 

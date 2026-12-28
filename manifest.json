@@ -32,7 +32,7 @@
       ]
     },
     "full": {
-      "description": "Complete open AMS distribution adding optional RNL & Laylark Desktop Viewers and open PDK packs (mock180, sky130A, gf180mcuD; plus optional synthetic packs mini, mock130, mock90, mock65, mock40, mock28 via --pdk).",
+      "description": "Complete open AMS distribution adding optional RNL & Laylark Desktop Viewers and open PDK packs (mock180, sky130A, gf180mcuD; plus optional synthetic packs mock130, mock90, mock65, mock40, mock28 via --pdk).",
       "tools": [
         "toa",
         "rnl",
@@ -800,27 +800,6 @@
         "archive_type": "tar.gz",
         "size": 26282,
         "sha256": "fedb0f4b0c35c3ea2bde51a009765a713c5425fbabf09c70615e7f57b9ede08c"
-      }
-    },
-    "mini": {
-      "name": "mini Synthetic Teaching CMOS (1P4M, 180 nm, 1.2 V)",
-      "status": "available",
-      "default": false,
-      "optional": true,
-      "maturity": "placeholder",
-      "license": "MIT",
-      "upstream_repo": "plain-analog/pdks",
-      "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.1.0",
-      "release_tag": "v0.1.0",
-      "local_override_supported": true,
-      "notes": "Optional compact synthetic teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mini or override with --local-pdk mini=/path/to/pdks/mini.",
-      "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.1.0/mini-0.1.0-complete.tar.gz",
-        "filename": "mini-0.1.0-complete.tar.gz",
-        "archive_type": "tar.gz",
-        "size": 26270,
-        "sha256": "d0d5a9de876121c5b4cbaf817f9a9d9cdfbfda41469ab0796138c72421b8c76b"
       }
     },
     "mock130": {

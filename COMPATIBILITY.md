@@ -38,7 +38,6 @@
 | PDK ID | Default Profile | Version | Status | License | Upstream |
 |---|---|---|---|---|---|
 | `mock180` | Yes (`minimal`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mini` | Optional (`--pdk`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
 | `mock130` | Optional (`--pdk`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
 | `mock90` | Optional (`--pdk`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
 | `mock65` | Optional (`--pdk`) | `0.1.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |

@@ -1,6 +1,6 @@
 ---
 name: plain-analog
-description: Master workflow skill for PlainAnalog — an open, plain-text, AI-native analog and mixed-signal (AMS) IC design workflow backed by TOA, RNL, Laylark, optional Seancer, minimal ngspice, and headless physical verification (pa-verify). Use when setting up or verifying a PlainAnalog toolchain prefix, routing tasks across sub-skills, running local open SPICE simulation or headless DRC/LVS, or mounting open/external PDKs safely.
+description: Master workflow skill for PlainAnalog — an open, plain-text, AI-native analog and mixed-signal (AMS) IC design workflow backed by TOA, RNL, Laylark, optional Seancer, minimal ngspice, and headless physical verification (pa-verify DRC/LVS/2.5D PEX). Use when setting up or verifying a PlainAnalog toolchain prefix, routing tasks across sub-skills, running local open SPICE simulation or headless DRC/LVS/PEX, or mounting open/external PDKs and core stdcells safely.
 ---
 
 # PlainAnalog — Master AMS Workflow Skill
@@ -23,7 +23,7 @@ python3 bootstrap.py doctor --json
 
 Interpret `plain-analog-doctor/1`:
 - Require `"ok": true`.
-- Confirm `tools.toa` (`subtools_found: 9`), `tools.rnl`, `tools.laylark`, `tools.seancer`, `tools.ngspice` (`spinit_present: true`), and `tools["pa-verify"]` (`drc_region_engine: true`, `lvs_layout_to_netlist: true`, `lvs_netlist_comparer: true`).
+- Confirm `tools.toa` (`subtools_found: 9`), `tools.rnl`, `tools.laylark`, `tools.seancer`, `tools.ngspice` (`spinit_present: true`), and `tools["pa-verify"]` (`drc_region_engine: true`, `lvs_layout_to_netlist: true`, `lvs_netlist_comparer: true`, `pex_engine_available: true`, and `strmrun.ok: true`).
 - Check `skills` to verify `plain-analog`, `toa`, `rnl`, `laylark`, and `seancer` are available.
 - Check `pdks` for installed `plain-analog-pdk/1` packs under `<prefix>/pdks/`.
 
@@ -64,7 +64,7 @@ ngspice -b testbench.cir
 
 ### Physical Verification (`pa-verify`)
 
-PlainAnalog provides **`pa-verify`**, a unified cross-platform read-only headless physical verification CLI (`drc`, `lvs`, `pex`, `self-test`, `version`) encapsulating pinned Python `klayout.db`/`klayout.pex` wheels (for Python-deck PDKs `mock180`–`mock28` and 2.5D RC parasitic extraction) plus the Qt-less headless `pv-engine` (`strmrun` + bundled Ruby) for open foundry Ruby decks (`sky130A`, `gf180mcuD`, etc.). Verification engines remain swappable with external tools such as Magic/Netgen or commercial verifiers. Procedural layout authoring uses **Laylark 0.2 (`laylark`)**.
+PlainAnalog provides **`pa-verify`**, a unified cross-platform read-only headless physical verification CLI (`drc`, `lvs`, `pex`, `self-test`, `version`) encapsulating pinned Python `klayout.db`/`klayout.pex` wheels (for Python-deck PDKs `mock180`–`mock28` and declarative 2.5D RC parasitic extraction) plus the self-contained Qt-less headless `pv-engine` (`strmrun` + bundled Ruby) for open foundry Ruby DRC/LVS decks (`sky130A`, `gf180mcuD`). Open foundry DRC, LVS, and 2.5D PEX run natively on Windows, macOS, and Linux with **zero Magic and zero WSL required** (while remaining cleanly swappable with external tools such as Magic/Netgen or commercial verifiers). Procedural layout authoring uses **Laylark 0.2 (`laylark`)**.
 
 ```bash
 # Check CLI and headless verification runtime versions (Python + pv-engine)
@@ -92,7 +92,10 @@ pa-verify pex --pdk mock180 --gds layout.gds --schematic ref.spi --top <cell> --
 ## 4. Mounting Open & External PDKs (Zero-NDA Discipline)
 
 PlainAnalog PDK packs follow the `plain-analog-pdk/1` schema (`<pdk-id>/pdk.json`):
-- **Open PDKs** (`plain-analog/pdks` `v0.1.0`) live under `<prefix>/pdks/<pdk-id>/`. The default reference pack is **`mock180`** (1P4M, 1.8 V synthetic MIT PDK, installed automatically in `minimal`); optional synthetic siblings (`mini`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`) and open foundry adapter packs (`sky130A`, `gf180mcuD`) can be installed via `--pdk` or overridden locally via `--local-pdk <id>=<dir>`.
+- **8 Open PDKs** (`plain-analog/pdks`) live under `<prefix>/pdks/<pdk-id>/`:
+  - **6 Synthetic teaching PDKs (MIT)**: **`mock180`** (1P4M, 1.8 V default reference pack, installed automatically in `minimal`) plus optional siblings `mock130`, `mock90`, `mock65`, `mock40`, `mock28`.
+  - **2 Open foundry adapter packs (Apache-2.0)**: **`sky130A`** and **`gf180mcuD`**, both executing DRC, LVS, and 2.5D PEX natively through `pa-verify` across Windows, macOS, and Linux with **zero Magic and zero WSL**. Install via `--pdk mock180,sky130A,gf180mcuD` or override locally via `--local-pdk <id>=<dir>`.
+- **Core Mixed-Signal Standard Cells (`stdcells/`)**: Every PDK pack ships a portable 21-cell core mixed-signal standard-cell library under `<pdk-id>/stdcells/` (`catalog.json`, `cells.sp`, `cells.v`, `symbols.rnl`, `cells.lyk`, `eval-config.json`, plus reference GDS/CDL/LVS views) for digital glue logic, buffers, inverters, latches, flip-flops, and mixed-signal top-level assembly.
 - **Private / External PDKs**: Projects may mount an external read-only foundry PDK path outside Git via `project.yaml` (`pdk.path` override).
 - **Strict Public-Safety / Zero-NDA Rule**:
   - NEVER copy proprietary foundry models, rule decks, PDK names, hostnames, API keys, or confidential metrics into public repositories, open PDK packs, or shared skill files.
