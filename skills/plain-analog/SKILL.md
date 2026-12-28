@@ -64,21 +64,27 @@ ngspice -b testbench.cir
 
 ### Physical Verification (`pa-verify`)
 
-PlainAnalog provides **`pa-verify`**, a read-only headless DRC/LVS CLI whose bundled runtime is powered by pinned zero-dependency KLayout wheels (swappable with external verifiers such as Magic/Netgen or commercial tools). Procedural layout authoring uses **Laylark 0.2 (`laylark`)**.
+PlainAnalog provides **`pa-verify`**, a unified cross-platform read-only headless physical verification CLI (`drc`, `lvs`, `pex`, `self-test`, `version`) encapsulating pinned Python `klayout.db`/`klayout.pex` wheels (for Python-deck PDKs `mock180`–`mock28` and 2.5D RC parasitic extraction) plus the Qt-less headless `pv-engine` (`strmrun` + bundled Ruby) for open foundry Ruby decks (`sky130A`, `gf180mcuD`, etc.). Verification engines remain swappable with external tools such as Magic/Netgen or commercial verifiers. Procedural layout authoring uses **Laylark 0.2 (`laylark`)**.
 
 ```bash
-# Check CLI and headless verification runtime versions
+# Check CLI and headless verification runtime versions (Python + pv-engine)
 pa-verify version --json
 
 # Run built-in runtime health check or a PDK verification self-test
 pa-verify self-test --json
 pa-verify self-test --pdk mock180 --json
 
-# Run read-only DRC on a Laylark-generated GDSII layout
+# Run read-only DRC on a Laylark-generated GDSII layout (auto-dispatches Python or Ruby deck via pdk.json)
 pa-verify drc --pdk mock180 --gds layout.gds --top <cell> --json
+pa-verify drc --pdk sky130A --gds layout.gds --top <cell> --json
 
 # Run read-only LVS comparing a GDSII layout against a SPICE netlist
 pa-verify lvs --pdk mock180 --gds layout.gds --top <cell> --schematic ref.spi --subckt <name> --json
+pa-verify lvs --pdk sky130A --gds layout.gds --top <cell> --schematic ref.spi --json
+
+# Run 2.5D RC parasitic extraction using a PDK's verification/pex/stack.json
+pa-verify pex --pdk mock180 --gds layout.gds --schematic ref.spi --top <cell> --out pex.sp --mode c --coupling --json
+pa-verify pex --pdk mock180 --gds layout.gds --schematic ref.spi --top <cell> --out pex_rc.sp --mode rc --json
 ```
 
 ---
@@ -100,4 +106,4 @@ PlainAnalog PDK packs follow the `plain-analog-pdk/1` schema (`<pdk-id>/pdk.json
 2. **Author Schematic + Netlist (`ckt` + `rnl`)**: Write SPICE/Spectre circuit netlist with `@RNL` schematic records; validate with `rnl check` and `toa check`.
 3. **Simulate & Capture Evidence (`tbn` + `ngspice` + `evd`)**: Assemble netlist via TOA, run headless `ngspice -b` across target corners, and seal evidence (`evd`).
 4. **Generate & Check Layout (`lay` + `laylark`)**: Build layout from `.lyk` with `laylark build --check --check-level full --fail-on violation,unchecked`.
-5. **Physical Verification (`pa-verify`)**: Run `pa-verify drc` (`0` violations) and `pa-verify lvs` (exact netlist + parameter match), then seal layout evidence in TOA.
+5. **Physical Verification & Post-Layout PEX (`pa-verify`)**: Run `pa-verify drc` (`0` violations), `pa-verify lvs` (exact netlist + parameter match), and optional `pa-verify pex` (2.5D C/RC extraction into `ngspice`-simulatable SPICE), then seal layout evidence in TOA.

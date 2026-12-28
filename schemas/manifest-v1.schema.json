@@ -145,6 +145,7 @@
         "format_version": { "type": ["string", "null"] },
         "packaging": { "type": "string" },
         "checksums_url": { "type": "string", "pattern": "^https://" },
+        "engine_checksums_url": { "type": "string", "pattern": "^https://" },
         "local_override_supported": { "type": "boolean" },
         "binaries": {
           "type": "array",
@@ -173,6 +174,10 @@
           }
         },
         "skill_artifacts": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/downloadArtifact" }
+        },
+        "engine_artifacts": {
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/downloadArtifact" }
         },

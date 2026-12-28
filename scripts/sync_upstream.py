@@ -714,6 +714,13 @@ class SyncEngine:
     ) -> Dict[str, Any]:
         spec = manifest["tools"]["pa-verify"]
         pinned_ver = str(spec["version"])
+        pinned_tuple = parse_version_tuple(pinned_ver)
+        tools_repo = "plain-analog/tools"
+        repo_url = str((manifest.get("distribution") or {}).get("repository") or "")
+        m_repo = re.match(r"^https://github\.com/([^/]+/[^/]+)/?$", repo_url)
+        if m_repo:
+            tools_repo = m_repo.group(1)
+
         pypi = self.http.fetch_json("https://pypi.org/pypi/klayout/json")
         releases = pypi.get("releases") or {}
         stable_candidates: List[Tuple[Tuple[int, ...], str]] = []
@@ -729,69 +736,163 @@ class SyncEngine:
 
         stable_candidates.sort(key=lambda x: x[0], reverse=True)
         latest_tuple, latest_ver = stable_candidates[0]
-        if latest_tuple <= parse_version_tuple(pinned_ver):
+
+        existing_eng = spec.get("engine_artifacts") if isinstance(spec.get("engine_artifacts"), dict) else {}
+        needs_engine_backfill = not all(p in existing_eng for p in ALL_PLATFORMS)
+        is_version_bump = latest_tuple > pinned_tuple
+
+        if not is_version_bump and not needs_engine_backfill:
             return {"component": "pa-verify", "pinned": pinned_ver, "latest": latest_ver, "status": "up-to-date"}
 
-        files = [
-            f for f in releases[latest_ver]
-            if isinstance(f, dict) and f.get("packagetype") == "bdist_wheel" and not f.get("yanked")
-        ]
+        target_ver = latest_ver if is_version_bump else pinned_ver
 
-        plat_patterns = {
-            "windows-x86_64": lambda cp: re.compile(rf"^klayout-{re.escape(latest_ver)}-{cp}-{cp}-win_amd64\.whl$"),
-            "linux-x86_64": lambda cp: re.compile(rf"^klayout-{re.escape(latest_ver)}-{cp}-{cp}-manylinux.*x86_64\.whl$"),
-            "linux-aarch64": lambda cp: re.compile(rf"^klayout-{re.escape(latest_ver)}-{cp}-{cp}-manylinux.*aarch64\.whl$"),
-            "macos-arm64": lambda cp: re.compile(rf"^klayout-{re.escape(latest_ver)}-{cp}-{cp}-macosx_.*_arm64\.whl$"),
-            "macos-x86_64": lambda cp: re.compile(rf"^klayout-{re.escape(latest_ver)}-{cp}-{cp}-macosx_.*_x86_64\.whl$"),
-        }
+        # 1. Verify PyPI wheels for target_ver when bumping version
+        new_wheels: Optional[Dict[str, Dict[str, Any]]] = None
+        if is_version_bump:
+            files = [
+                f for f in releases[target_ver]
+                if isinstance(f, dict) and f.get("packagetype") == "bdist_wheel" and not f.get("yanked")
+            ]
 
-        new_wheels: Dict[str, Dict[str, Any]] = {}
-        missing: List[str] = []
-        for plat in ALL_PLATFORMS:
-            new_wheels[plat] = {}
-            for cp in PY_TAGS:
-                pat = plat_patterns[plat](cp)
-                matched = [f for f in files if pat.match(str(f.get("filename") or ""))]
-                if not matched:
-                    missing.append(f"{plat}/{cp}")
-                    continue
-                chosen = sorted(matched, key=lambda x: str(x["filename"]))[-1]
-                sha = str((chosen.get("digests") or {}).get("sha256") or "").lower()
-                size = chosen.get("size")
-                url = str(chosen.get("url") or "")
-                if not SHA256_RE.match(sha) or not isinstance(size, int) or size <= 0 or not url.startswith("https://"):
-                    missing.append(f"{plat}/{cp}(invalid-meta)")
-                    continue
-                new_wheels[plat][cp] = {
-                    "url": url,
-                    "filename": str(chosen["filename"]),
-                    "archive_type": "whl",
-                    "size": size,
-                    "sha256": sha,
+            plat_patterns = {
+                "windows-x86_64": lambda cp: re.compile(rf"^klayout-{re.escape(target_ver)}-{cp}-{cp}-win_amd64\.whl$"),
+                "linux-x86_64": lambda cp: re.compile(rf"^klayout-{re.escape(target_ver)}-{cp}-{cp}-manylinux.*x86_64\.whl$"),
+                "linux-aarch64": lambda cp: re.compile(rf"^klayout-{re.escape(target_ver)}-{cp}-{cp}-manylinux.*aarch64\.whl$"),
+                "macos-arm64": lambda cp: re.compile(rf"^klayout-{re.escape(target_ver)}-{cp}-{cp}-macosx_.*_arm64\.whl$"),
+                "macos-x86_64": lambda cp: re.compile(rf"^klayout-{re.escape(target_ver)}-{cp}-{cp}-macosx_.*_x86_64\.whl$"),
+            }
+
+            wheels_map: Dict[str, Dict[str, Any]] = {}
+            missing: List[str] = []
+            for plat in ALL_PLATFORMS:
+                wheels_map[plat] = {}
+                for cp in PY_TAGS:
+                    pat = plat_patterns[plat](cp)
+                    matched = [f for f in files if pat.match(str(f.get("filename") or ""))]
+                    if not matched:
+                        missing.append(f"{plat}/{cp}")
+                        continue
+                    chosen = sorted(matched, key=lambda x: str(x["filename"]))[-1]
+                    sha = str((chosen.get("digests") or {}).get("sha256") or "").lower()
+                    size = chosen.get("size")
+                    url = str(chosen.get("url") or "")
+                    if not SHA256_RE.match(sha) or not isinstance(size, int) or size <= 0 or not url.startswith("https://"):
+                        missing.append(f"{plat}/{cp}(invalid-meta)")
+                        continue
+                    wheels_map[plat][cp] = {
+                        "url": url,
+                        "filename": str(chosen["filename"]),
+                        "archive_type": "whl",
+                        "size": size,
+                        "sha256": sha,
+                    }
+
+            if missing:
+                return {
+                    "component": "pa-verify",
+                    "pinned": pinned_ver,
+                    "latest": target_ver,
+                    "status": "deferred",
+                    "note": f"incomplete klayout=={target_ver} PyPI wheels (missing: {', '.join(missing[:6])})",
                 }
+            new_wheels = wheels_map
 
-        if missing:
+        # 2. Verify matching headless pv-engine-v<target_ver> release assets across all 5 OS platforms
+        engine_tag = f"pv-engine-v{target_ver}"
+        tools_rels = self._get_gh_releases(tools_repo)
+        eng_rel = next(
+            (
+                r for r in tools_rels
+                if isinstance(r, dict)
+                and not r.get("draft")
+                and not r.get("prerelease")
+                and str(r.get("tag_name") or "") == engine_tag
+            ),
+            None,
+        )
+        if eng_rel is None:
+            if not is_version_bump:
+                return {"component": "pa-verify", "pinned": pinned_ver, "latest": pinned_ver, "status": "up-to-date"}
             return {
                 "component": "pa-verify",
                 "pinned": pinned_ver,
-                "latest": latest_ver,
+                "latest": target_ver,
                 "status": "deferred",
-                "note": f"incomplete klayout=={latest_ver} PyPI wheels (missing: {', '.join(missing[:6])})",
+                "note": f"waiting for {engine_tag} release on {tools_repo} (PyPI klayout=={target_ver} is ready)",
+            }
+
+        eng_assets = index_release_assets(eng_rel)
+        eng_cs_url, eng_sums, eng_err = fetch_checksums_asset(
+            f"pa-verify({engine_tag})", eng_assets, ("SHA256SUMS", "SHA256SUMS.txt"), self.http
+        )
+        if eng_err or not eng_cs_url or not eng_sums:
+            if not is_version_bump:
+                return {"component": "pa-verify", "pinned": pinned_ver, "latest": pinned_ver, "status": "up-to-date"}
+            return {
+                "component": "pa-verify",
+                "pinned": pinned_ver,
+                "latest": target_ver,
+                "status": "deferred",
+                "note": eng_err or f"missing SHA256SUMS in {engine_tag}",
+            }
+
+        new_engine_arts: Dict[str, Any] = {}
+        missing_eng: List[str] = []
+        for plat in ALL_PLATFORMS:
+            ext = "zip" if plat.startswith("windows-") else "tar.gz"
+            fname = f"pv-engine-v{target_ver}-{plat}.{ext}"
+            asset = eng_assets.get(fname)
+            if not asset:
+                missing_eng.append(plat)
+                continue
+            entry, verr = verify_asset_with_sums(f"pa-verify.engine.{plat}", asset, eng_sums)
+            if verr or not entry:
+                return {
+                    "component": "pa-verify",
+                    "pinned": pinned_ver,
+                    "latest": target_ver,
+                    "status": "deferred",
+                    "note": verr,
+                }
+            new_engine_arts[plat] = entry
+
+        if missing_eng:
+            if not is_version_bump:
+                return {"component": "pa-verify", "pinned": pinned_ver, "latest": pinned_ver, "status": "up-to-date"}
+            return {
+                "component": "pa-verify",
+                "pinned": pinned_ver,
+                "latest": target_ver,
+                "status": "deferred",
+                "note": f"incomplete {engine_tag} release assets (missing: {', '.join(missing_eng)})",
             }
 
         if apply_changes:
-            spec["version"] = latest_ver
-            spec["release_tag"] = f"v{latest_ver}"
-            spec["python_wheels"] = new_wheels
+            klayout_repo = str(spec.get("upstream_repo") or "KLayout/klayout")
+            src_url = f"https://github.com/{klayout_repo}/archive/refs/tags/v{target_ver}.tar.gz"
+            src_sha, src_size = self.http.stream_sha256_and_size(src_url)
+            spec["version"] = target_ver
+            spec["release_tag"] = f"v{target_ver}"
+            spec["source"] = {
+                "url": src_url,
+                "filename": f"klayout-v{target_ver}.tar.gz",
+                "archive_type": "tar.gz",
+                "size": src_size,
+                "sha256": src_sha,
+            }
+            if new_wheels is not None:
+                spec["python_wheels"] = new_wheels
+            spec["engine_checksums_url"] = eng_cs_url
+            spec["engine_artifacts"] = new_engine_arts
             if isinstance(spec.get("notes"), str):
-                spec["notes"] = re.sub(r"klayout==[0-9]+(?:\.[0-9]+)+", f"klayout=={latest_ver}", spec["notes"])
+                spec["notes"] = re.sub(r"klayout==[0-9]+(?:\.[0-9]+)+", f"klayout=={target_ver}", spec["notes"])
 
         return {
             "component": "pa-verify",
             "pinned": pinned_ver,
-            "latest": latest_ver,
+            "latest": target_ver,
             "status": "updated" if apply_changes else "update-available",
-            "release_url": f"https://pypi.org/project/klayout/{latest_ver}/",
+            "release_url": f"https://github.com/{tools_repo}/releases/tag/{engine_tag}",
         }
 
     def _sync_pdks(

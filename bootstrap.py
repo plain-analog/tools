@@ -71,287 +71,6 @@ sys.argv[0] = str(_CLI)
 runpy.run_path(str(_CLI), run_name="__main__")
 '''
 
-PA_VERIFY_CLI_PY = r'''#!/usr/bin/env python3
-"""PlainAnalog read-only physical verification CLI (pa-verify).
-
-Exposes only read-only DRC/LVS verification subcommands (`version`, `drc`,
-`lvs`, `self-test`) backed by the pinned headless runtime under
-`<prefix>/engines/pv-runtime/site-packages/`.
-"""
-
-from __future__ import annotations
-
-import argparse
-import json
-import os
-import subprocess
-import sys
-from pathlib import Path
-from typing import List, Optional, Tuple
-
-CLI_VERSION = "0.1.0"
-RUNTIME_DIR = Path(__file__).resolve().parent
-PREFIX_DIR = RUNTIME_DIR.parent.parent
-SITE_PACKAGES = RUNTIME_DIR / "site-packages"
-
-
-def _inject_runtime() -> Path:
-    if SITE_PACKAGES.is_dir() and str(SITE_PACKAGES) not in sys.path:
-        sys.path.insert(0, str(SITE_PACKAGES))
-    return SITE_PACKAGES
-
-
-def _load_runtime():
-    sp = _inject_runtime()
-    try:
-        import klayout  # type: ignore
-        import klayout.db as db  # type: ignore
-        return klayout, db, sp
-    except Exception as exc:
-        print(f"error: failed to load headless verification runtime ({exc})", file=sys.stderr)
-        sys.exit(2)
-
-
-def _emit_error(msg: str, as_json: bool) -> int:
-    if as_json:
-        print(json.dumps({"ok": False, "error": msg}, indent=2))
-    else:
-        print(f"error: {msg}", file=sys.stderr)
-    return 2
-
-
-def _resolve_pdk_and_runner(pdk_arg: str) -> Tuple[Path, Path]:
-    raw = Path(pdk_arg).expanduser()
-    if raw.is_dir():
-        pdk_dir = raw.resolve()
-    else:
-        cand = (PREFIX_DIR / "pdks" / pdk_arg).resolve()
-        if cand.is_dir():
-            pdk_dir = cand
-        else:
-            raise FileNotFoundError(
-                f"PDK directory not found: {pdk_arg!r} (checked path and {PREFIX_DIR / 'pdks' / pdk_arg})"
-            )
-
-    runner_rel = "verification/run_klayout.py"
-    pdk_json = pdk_dir / "pdk.json"
-    if pdk_json.is_file():
-        meta = json.loads(pdk_json.read_text(encoding="utf-8"))
-        ver = meta.get("verification")
-        if isinstance(ver, dict) and ver.get("klayout_runner"):
-            runner_rel = str(ver["klayout_runner"])
-
-    runner = (pdk_dir / runner_rel).resolve()
-    if pdk_dir not in runner.parents:
-        raise ValueError(f"Unsafe verification runner path outside PDK root: {runner_rel!r}")
-    if not runner.is_file():
-        raise FileNotFoundError(
-            f"PDK {pdk_dir.name!r} does not define a headless Python verification runner at {runner_rel!r}. "
-            "Consult pdk.json capabilities.drc/lvs for external verification decks."
-        )
-    return pdk_dir, runner
-
-
-def _runtime_env() -> dict:
-    env = os.environ.copy()
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    if SITE_PACKAGES.is_dir():
-        existing = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = str(SITE_PACKAGES) + (os.pathsep + existing if existing else "")
-    return env
-
-
-def _cmd_version(as_json: bool) -> int:
-    klayout, _, sp = _load_runtime()
-    rt_ver = getattr(klayout, "__version__", "unknown")
-    pyver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    if as_json:
-        print(
-            json.dumps(
-                {
-                    "schema": "plain-analog-verify-version/1",
-                    "ok": True,
-                    "cli_version": CLI_VERSION,
-                    "runtime": "klayout-db",
-                    "runtime_version": rt_ver,
-                    "python": pyver,
-                    "site_packages": str(sp) if sp.is_dir() else None,
-                },
-                indent=2,
-            )
-        )
-    else:
-        print(f"pa-verify {CLI_VERSION} (runtime klayout-db {rt_ver}, python {pyver})")
-    return 0
-
-
-def _cmd_drc(pdk: str, gds: str, top: Optional[str], as_json: bool) -> int:
-    try:
-        _, runner = _resolve_pdk_and_runner(pdk)
-    except Exception as exc:
-        return _emit_error(str(exc), as_json)
-    gds_path = Path(gds).expanduser().resolve()
-    if not gds_path.is_file():
-        return _emit_error(f"GDS file not found: {gds}", as_json)
-
-    cmd: List[str] = [sys.executable, str(runner), "drc", "--gds", str(gds_path)]
-    if top:
-        cmd.extend(["--top", top])
-    if as_json:
-        cmd.append("--json")
-    return subprocess.run(cmd, env=_runtime_env()).returncode
-
-
-def _cmd_lvs(
-    pdk: str,
-    gds: str,
-    schematic: str,
-    top: Optional[str],
-    subckt: Optional[str],
-    as_json: bool,
-) -> int:
-    try:
-        _, runner = _resolve_pdk_and_runner(pdk)
-    except Exception as exc:
-        return _emit_error(str(exc), as_json)
-    gds_path = Path(gds).expanduser().resolve()
-    if not gds_path.is_file():
-        return _emit_error(f"GDS file not found: {gds}", as_json)
-    sch_path = Path(schematic).expanduser().resolve()
-    if not sch_path.is_file():
-        return _emit_error(f"Schematic netlist not found: {schematic}", as_json)
-
-    effective_subckt = subckt or top
-    if not effective_subckt:
-        return _emit_error("LVS requires --subckt <name> (or --top <cell>)", as_json)
-
-    cmd: List[str] = [sys.executable, str(runner), "lvs", "--gds", str(gds_path)]
-    if top:
-        cmd.extend(["--top", top])
-    cmd.extend(["--schematic", str(sch_path), "--subckt", effective_subckt])
-    if as_json:
-        cmd.append("--json")
-    return subprocess.run(cmd, env=_runtime_env()).returncode
-
-
-def _cmd_self_test(pdk: Optional[str], as_json: bool) -> int:
-    if pdk:
-        try:
-            _, runner = _resolve_pdk_and_runner(pdk)
-        except Exception as exc:
-            return _emit_error(str(exc), as_json)
-        cmd: List[str] = [sys.executable, str(runner), "--self-test"]
-        if as_json:
-            cmd.append("--json")
-        return subprocess.run(cmd, env=_runtime_env()).returncode
-
-    klayout, db, sp = _load_runtime()
-    rt_ver = getattr(klayout, "__version__", "unknown")
-    drc_engine = all(hasattr(db.Region, attr) for attr in ("width_check", "space_check", "enclosing_check"))
-    lvs_l2n = hasattr(db, "LayoutToNetlist")
-    lvs_cmp = hasattr(db, "NetlistComparer")
-
-    # Compact in-memory read-only DRC/LVS health check (writes zero files to disk)
-    ly = db.Layout()
-    ly.dbu = 0.001
-    top = ly.create_cell("PA_VERIFY_SELFTEST")
-    m1 = ly.layer(10, 0)
-    top.shapes(m1).insert(db.Box(0, 0, 200, 1000))
-    top.shapes(m1).insert(db.Box(400, 0, 600, 1000))
-    top.shapes(m1).insert(db.Box(1000, 0, 1050, 1000))
-
-    reg = db.Region(top.begin_shapes_rec(m1))
-    drc_w = len(reg.width_check(150))
-    drc_s = len(reg.space_check(150))
-
-    l2n = db.LayoutToNetlist(db.RecursiveShapeIterator(ly, top, [m1]))
-    rm1 = l2n.make_layer(m1, "M1")
-    l2n.connect(rm1)
-    l2n.extract_netlist()
-    nl = l2n.netlist()
-    net_cnt = sum(1 for _ in nl.top_circuit().each_net())
-    lvs_match = bool(db.NetlistComparer().compare(nl, nl))
-
-    checks = {
-        "drc_width_detected": drc_w == 1,
-        "drc_space_clean": drc_s == 0,
-        "lvs_nets_extracted": net_cnt,
-        "lvs_self_match": lvs_match,
-    }
-    ok = bool(drc_engine and lvs_l2n and lvs_cmp and drc_w == 1 and drc_s == 0 and net_cnt == 3 and lvs_match)
-    payload = {
-        "schema": "plain-analog-verify-selftest/1",
-        "ok": ok,
-        "version": rt_ver,
-        "cli_version": CLI_VERSION,
-        "runtime": "klayout-db",
-        "site_packages": str(sp) if sp.is_dir() else None,
-        "drc_region_engine": drc_engine,
-        "lvs_layout_to_netlist": lvs_l2n,
-        "lvs_netlist_comparer": lvs_cmp,
-        "checks": checks,
-    }
-    if as_json:
-        print(json.dumps(payload, indent=2))
-    else:
-        state = "OK" if ok else "FAILED"
-        print(f"pa-verify self-test [{state}] (runtime={rt_ver}, drc_w={drc_w}, nets={net_cnt}, lvs={lvs_match})")
-    return 0 if ok else 1
-
-
-def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="pa-verify",
-        description="PlainAnalog read-only headless physical verification CLI (DRC/LVS).",
-    )
-    p.add_argument("--version", action="store_true", help="Print pa-verify and headless runtime versions")
-    sub = p.add_subparsers(dest="cmd")
-
-    p_ver = sub.add_parser("version", help="Print pa-verify and headless runtime versions")
-    p_ver.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
-
-    p_drc = sub.add_parser("drc", help="Run read-only PDK DRC on a GDSII layout")
-    p_drc.add_argument("--pdk", required=True, help="PDK directory path or installed PDK ID (e.g. mock180)")
-    p_drc.add_argument("--gds", required=True, help="Input GDSII file path")
-    p_drc.add_argument("--top", help="Optional top cell name")
-    p_drc.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
-
-    p_lvs = sub.add_parser("lvs", help="Run read-only PDK LVS comparing a GDSII layout to a SPICE netlist")
-    p_lvs.add_argument("--pdk", required=True, help="PDK directory path or installed PDK ID (e.g. mock180)")
-    p_lvs.add_argument("--gds", required=True, help="Input GDSII file path")
-    p_lvs.add_argument("--schematic", required=True, help="Reference SPICE netlist path")
-    p_lvs.add_argument("--top", help="Optional layout top cell name")
-    p_lvs.add_argument("--subckt", help="Reference subcircuit name (defaults to --top if omitted)")
-    p_lvs.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
-
-    p_st = sub.add_parser("self-test", help="Run read-only runtime or PDK verification self-test")
-    p_st.add_argument("--pdk", help="Optional PDK directory path or installed PDK ID to run PDK --self-test")
-    p_st.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
-
-    return p
-
-
-def main(argv: Optional[List[str]] = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if args.version:
-        return _cmd_version(as_json=False)
-    if args.cmd == "version":
-        return _cmd_version(as_json=args.as_json)
-    if args.cmd == "drc":
-        return _cmd_drc(args.pdk, args.gds, args.top, args.as_json)
-    if args.cmd == "lvs":
-        return _cmd_lvs(args.pdk, args.gds, args.schematic, args.top, args.subckt, args.as_json)
-    if args.cmd == "self-test":
-        return _cmd_self_test(args.pdk, args.as_json)
-    parser.print_help()
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
-'''
-
 NGSPICE_UNIX_WRAPPER = r'''#!/usr/bin/env sh
 # Relocatable PlainAnalog headless ngspice wrapper
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -512,6 +231,57 @@ def safe_extract_tar(tar_path: Path, dest_dir: Path) -> List[Path]:
                 except OSError:
                     pass
             extracted.append(target)
+    return extracted
+
+
+def safe_extract_tar_preserve_rel_symlinks(tar_path: Path, dest_dir: Path) -> List[Path]:
+    """Extract tar archive preserving safe in-tree relative symlinks (needed for Unix shared libraries)."""
+    extracted: List[Path] = []
+    dest_resolved = dest_dir.resolve()
+    symlinks: List[Tuple[Path, str]] = []
+    with tarfile.open(tar_path, "r:*") as tf:
+        for member in tf.getmembers():
+            target = (dest_resolved / member.name).resolve()
+            if not (target == dest_resolved or dest_resolved in target.parents):
+                raise RuntimeError(f"Unsafe tar entry path traversal: {member.name}")
+            if member.issym():
+                link_target = member.linkname
+                if os.path.isabs(link_target):
+                    raise RuntimeError(f"Unsafe absolute symlink in tar: {member.name} -> {link_target}")
+                resolved_link = (target.parent / link_target).resolve()
+                if not (resolved_link == dest_resolved or dest_resolved in resolved_link.parents):
+                    raise RuntimeError(f"Unsafe escaping symlink in tar: {member.name} -> {link_target}")
+                symlinks.append((target, link_target))
+                continue
+            if not member.isfile():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            with src, target.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            if os.name != "nt" and member.mode:
+                os.chmod(target, member.mode & 0o777)
+            if member.mtime:
+                try:
+                    os.utime(target, (member.mtime, member.mtime))
+                except OSError:
+                    pass
+            extracted.append(target)
+
+    for link_path, link_target in symlinks:
+        link_path.parent.mkdir(parents=True, exist_ok=True)
+        if link_path.exists() or link_path.is_symlink():
+            link_path.unlink()
+        if os.name == "nt":
+            # Windows fallback: copy target file if symlinks are unavailable
+            src_file = (link_path.parent / link_target).resolve()
+            if src_file.is_file():
+                shutil.copy2(src_file, link_path)
+        else:
+            os.symlink(link_target, link_path)
+        extracted.append(link_path)
     return extracted
 
 
@@ -1049,8 +819,11 @@ def install_pa_verify_cli(prefix: Path, plat: str) -> Path:
         if leg_path.is_file():
             leg_path.unlink()
 
+    src_cli_py = SCRIPT_DIR / "scripts" / "pa_verify_cli.py"
+    if not src_cli_py.is_file():
+        raise RuntimeError(f"Missing pa-verify CLI implementation at {src_cli_py}")
     cli_py = runtime_dir / "pa_verify_cli.py"
-    cli_py.write_text(PA_VERIFY_CLI_PY, encoding="utf-8", newline="\n")
+    shutil.copy2(src_cli_py, cli_py)
     mark_executable(cli_py)
 
     posix_launcher = bin_dir / "pa-verify"
@@ -1070,6 +843,64 @@ def install_pa_verify_cli(prefix: Path, plat: str) -> Path:
         cmd_shim.write_text(cmd_content, encoding="utf-8", newline="")
         return cmd_shim
     return posix_launcher
+
+
+def install_pv_engine_archive(
+    archive_path: Path, archive_type: str, prefix: Path, quiet: bool
+) -> Dict[str, Any]:
+    """Extract headless pv-engine (strmrun + Ruby runtime) strictly under <prefix>/engines/pv-runtime/.
+
+    Never exposes `strmrun` or `klayout` in `<prefix>/bin/`.
+    """
+    runtime_dir = prefix / "engines" / "pv-runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="pa-pv-engine-") as td:
+        tmp = Path(td)
+        if archive_type == "zip":
+            safe_extract_zip(archive_path, tmp)
+        elif archive_type in ("tar.gz", "tgz"):
+            safe_extract_tar_preserve_rel_symlinks(archive_path, tmp)
+        else:
+            raise RuntimeError(f"Unsupported pv-engine archive type: {archive_type}")
+
+        if (tmp / "engine-meta.json").is_file():
+            src_root = tmp
+        else:
+            subdirs = [d for d in tmp.iterdir() if d.is_dir() and (d / "engine-meta.json").is_file()]
+            if len(subdirs) == 1:
+                src_root = subdirs[0]
+            else:
+                raise RuntimeError(f"pv-engine archive {archive_path.name} missing engine-meta.json")
+
+        # Replace engine runtime subdirectories without touching site-packages/ or pa_verify_cli.py
+        for sub in ("bin", "lib"):
+            dst_sub = runtime_dir / sub
+            if dst_sub.exists():
+                shutil.rmtree(dst_sub)
+            src_sub = src_root / sub
+            if src_sub.is_dir():
+                shutil.copytree(src_sub, dst_sub, symlinks=(os.name != "nt"))
+
+        for fname in ("engine-meta.json", "pa_strmrun_compat.rb", "LICENSE.klayout-gpl3.txt", "THIRD-PARTY-LICENSES.txt"):
+            sf = src_root / fname
+            if sf.is_file():
+                shutil.copy2(sf, runtime_dir / fname)
+
+    meta = json.loads((runtime_dir / "engine-meta.json").read_text(encoding="utf-8"))
+    strmrun_path = runtime_dir / str(meta.get("strmrun_rel") or ("bin/strmrun.exe" if os.name == "nt" else "bin/strmrun"))
+    if strmrun_path.is_file():
+        mark_executable(strmrun_path)
+    log_info(
+        f"  [installed] pv-engine {meta.get('klayout_version')} (ruby {meta.get('ruby_version')}) -> {runtime_dir}",
+        quiet,
+    )
+    return {
+        "engine_archive": archive_path.name,
+        "klayout_version": meta.get("klayout_version"),
+        "ruby_version": meta.get("ruby_version"),
+        "strmrun": str(strmrun_path),
+    }
 
 
 def install_pv_runtime_wheel(wheel_path: Path, prefix: Path, plat: str, quiet: bool) -> Dict[str, Any]:
@@ -1790,6 +1621,14 @@ def verify_manifest_data(
                 if isinstance(art, dict):
                     _validate_artifact(f"tools.{tid}.skill_artifacts.{p_key}", art)
 
+        engine_artifacts = tspec.get("engine_artifacts", {})
+        if isinstance(engine_artifacts, dict):
+            for p_key, art in engine_artifacts.items():
+                if p_key not in platforms:
+                    errors.append(f"tools.{tid}.engine_artifacts.{p_key}: unknown platform")
+                if isinstance(art, dict):
+                    _validate_artifact(f"tools.{tid}.engine_artifacts.{p_key}", art)
+
         wheels = tspec.get("python_wheels", {})
         if isinstance(wheels, dict):
             for p_key, py_map in wheels.items():
@@ -1910,13 +1749,17 @@ def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
     for tid, spec in tools.items():
         cells = []
         wheels = spec.get("python_wheels", {})
+        eng_arts = spec.get("engine_artifacts", {})
         arts = spec.get("artifacts", {})
         for p in platforms:
             if spec["status"] == "upcoming":
                 cells.append("Upcoming (`--local-bin`)")
             elif p in wheels and wheels[p]:
                 tags = sorted(wheels[p].keys())
-                cells.append(f"PyPI wheel ({tags[0]}–{tags[-1]})")
+                if p in eng_arts and eng_arts[p]:
+                    cells.append(f"PyPI ({tags[0]}–{tags[-1]}) + `pv-engine`")
+                else:
+                    cells.append(f"PyPI wheel ({tags[0]}–{tags[-1]})")
             elif p in arts:
                 art = arts[p]
                 acq = art.get("acquisition", "")
@@ -1967,7 +1810,9 @@ def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
         "## Minimal Engine Packaging Notes",
         "",
         "- **ngspice (`47`)**: Strips GUI executables, PDF manuals, and example trees. Keeps only the headless simulator binary (`ngspice`), `spinit` scripts, XSPICE code models (`*.cm`), and OSDI compact model plugins (`*.osdi`) (~19 MiB uncompressed on Windows). Linux and macOS Full Offline Bundles compile relocatable minimal headless `ngspice-47` from verified `ngspice-47.tar.gz`.",
-        "- **`pa-verify` (Headless Physical Verification CLI, runtime `0.30.14`)**: Read-only DRC/LVS CLI (`pa-verify drc|lvs|self-test|version`) powered by unmodified official zero-dependency PyPI `klayout` wheels (`GPL-3.0-or-later`, 13–28 MiB) extracted under `<prefix>/engines/pv-runtime/site-packages/`. Layout authoring uses Laylark 0.2 (`laylark`); verification engines remain swappable with external tools such as Magic/Netgen or commercial verifiers.",
+        "- **`pa-verify` (Headless Physical Verification CLI, runtime `"
+        + str(tools.get("pa-verify", {}).get("version", "0.30.14"))
+        + "`)**: Read-only DRC/LVS/2.5D-PEX CLI (`pa-verify drc|lvs|pex|self-test|version`) powered by unmodified official zero-dependency PyPI `klayout` wheels (`GPL-3.0-or-later`, 13–28 MiB) plus the auto-tracked Qt-less headless `pv-engine` (`strmrun` + bundled Ruby) encapsulated under `<prefix>/engines/pv-runtime/`. Layout authoring uses Laylark 0.2 (`laylark`); verification engines remain swappable with external tools such as Magic/Netgen or commercial verifiers.",
         "",
     ])
     return "\n".join(lines)
@@ -2030,6 +1875,8 @@ def probe_pa_verify(prefix: Path, plat: str) -> Dict[str, Any]:
                         "drc_region_engine": drc_ok,
                         "lvs_layout_to_netlist": bool(info.get("lvs_layout_to_netlist")),
                         "lvs_netlist_comparer": bool(info.get("lvs_netlist_comparer")),
+                        "pex_engine_available": bool(info.get("pex_engine_available", False)),
+                        "strmrun": info.get("strmrun", {}),
                         "checks": info.get("checks", {}),
                     },
                 }
@@ -2209,6 +2056,17 @@ def run_doctor(
             tools_report[tid] = entry
             if entry["status"] != "ok":
                 errors.append("pa-verify headless physical verification runtime is missing or unhealthy")
+            else:
+                has_manifest_engine = bool((spec.get("engine_artifacts") or {}).get(plat))
+                sr = (entry.get("details") or {}).get("strmrun") or {}
+                if has_manifest_engine and not sr.get("installed"):
+                    msg = "pa-verify headless Ruby engine (pv-engine/strmrun) is not installed under engines/pv-runtime/"
+                    if strict:
+                        errors.append(msg)
+                    else:
+                        warnings.append(msg)
+                elif sr.get("installed") and not sr.get("ok"):
+                    errors.append("pa-verify headless Ruby engine (pv-engine/strmrun) failed health probe")
             continue
 
         vc = spec.get("version_check") or {}
@@ -2495,6 +2353,7 @@ def cmd_install_online(
         if tid == "pa-verify":
             wheels_for_plat = spec.get("python_wheels", {}).get(plat, {})
             wheel_art = wheels_for_plat.get(cp)
+            eng_art = (spec.get("engine_artifacts") or {}).get(plat)
             if not wheel_art:
                 msg = (
                     f"No pinned pa-verify runtime wheel for ({plat}, {cp}); "
@@ -2510,6 +2369,13 @@ def cmd_install_online(
                 "url": wheel_art["url"],
                 "sha256": wheel_art["sha256"],
             })
+            if isinstance(eng_art, dict) and eng_art.get("url"):
+                actions.append({
+                    "tool": tid,
+                    "action": "download_and_extract_pv_engine",
+                    "url": eng_art["url"],
+                    "sha256": eng_art["sha256"],
+                })
             if not dry_run:
                 whl = download_verified(
                     wheel_art["url"],
@@ -2519,11 +2385,25 @@ def cmd_install_online(
                     quiet=quiet,
                     expected_size=wheel_art.get("size"),
                 )
-                installed_tools[tid] = {
+                pv_info: Dict[str, Any] = {
                     "version": spec["version"],
                     "sha256": wheel_art["sha256"],
                     **install_pv_runtime_wheel(whl, prefix, plat, quiet),
                 }
+                if isinstance(eng_art, dict) and eng_art.get("url"):
+                    eng_arc = download_verified(
+                        eng_art["url"],
+                        eng_art["sha256"],
+                        cache_dir,
+                        eng_art["filename"],
+                        quiet=quiet,
+                        expected_size=eng_art.get("size"),
+                    )
+                    pv_info["pv_engine"] = {
+                        "sha256": eng_art["sha256"],
+                        **install_pv_engine_archive(eng_arc, eng_art["archive_type"], prefix, quiet),
+                    }
+                installed_tools[tid] = pv_info
             continue
 
         if tid == "ngspice":
@@ -2843,6 +2723,21 @@ def cmd_install_offline(
                         f"Offline bundle has no pa-verify runtime wheel for {cp}; available: {', '.join(avail) or 'none'}"
                     )
 
+            pv_engine_dir = root / "engines" / "pv-engine"
+            if pv_engine_dir.is_dir():
+                eng_archives = sorted(
+                    p for p in pv_engine_dir.iterdir()
+                    if p.is_file() and p.name.startswith("pv-engine-") and p.name.lower().endswith((".tar.gz", ".tgz", ".zip"))
+                )
+                if eng_archives:
+                    earc = eng_archives[0]
+                    etype = "zip" if earc.name.lower().endswith(".zip") else "tar.gz"
+                    eng_info = install_pv_engine_archive(earc, etype, prefix, quiet)
+                    if isinstance(installed_tools.get("pa-verify"), dict):
+                        installed_tools["pa-verify"]["pv_engine"] = eng_info
+                    else:
+                        installed_tools["pa-verify"] = {"pv_engine": eng_info}
+
             for tid, src in local_bins.items():
                 if tid in manifest["tools"]:
                     installed_tools[tid] = install_local_bin_override(
@@ -3039,6 +2934,11 @@ def copy_lite_files(repo_root: Path, dest_dir: Path) -> None:
                 dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
+    pv_cli_src = repo_root / "scripts" / "pa_verify_cli.py"
+    if pv_cli_src.is_file():
+        (dest_dir / "scripts").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(pv_cli_src, dest_dir / "scripts" / "pa_verify_cli.py")
+        mark_executable(dest_dir / "scripts" / "pa_verify_cli.py")
 
 
 def write_bundle_internal_sums(bundle_root: Path) -> None:
@@ -3169,10 +3069,30 @@ def cmd_bundle(
                     shutil.copy2(whl, wheels_out / whl.name)
                     bundled_wheels.append(whl.name)
                 install_pa_verify_cli(full_stage, target_platform)
-                bundled_tools["pa-verify"] = {
+                pv_bundle_info: Dict[str, Any] = {
                     "version": pv_spec["version"],
                     "wheels": bundled_wheels,
                 }
+                eng_art = (pv_spec.get("engine_artifacts") or {}).get(target_platform)
+                if "pv-engine" in local_bins and local_bins["pv-engine"].is_file():
+                    eng_out = full_stage / "engines" / "pv-engine"
+                    eng_out.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(local_bins["pv-engine"], eng_out / local_bins["pv-engine"].name)
+                    pv_bundle_info["pv_engine"] = local_bins["pv-engine"].name
+                elif isinstance(eng_art, dict) and eng_art.get("url"):
+                    eng_arc = download_verified(
+                        eng_art["url"],
+                        eng_art["sha256"],
+                        cache_dir,
+                        eng_art["filename"],
+                        quiet=quiet,
+                        expected_size=eng_art.get("size"),
+                    )
+                    eng_out = full_stage / "engines" / "pv-engine"
+                    eng_out.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(eng_arc, eng_out / eng_arc.name)
+                    pv_bundle_info["pv_engine"] = eng_arc.name
+                bundled_tools["pa-verify"] = pv_bundle_info
 
             # Stage verified skills inside the offline bundle
             if include_skills:

@@ -229,10 +229,10 @@ def check_pa_verify(prefix: Path, env: Dict[str, str]) -> Dict[str, Any]:
     if not cli_bin:
         return {"name": "pa_verify", "status": "fail", "detail": f"pa-verify CLI not found under {prefix / 'bin'}"}
 
-    # Ensure legacy klayout-py is not exposed in prefix/bin
-    for legacy in ("klayout-py", "klayout-py.cmd"):
-        if (prefix / "bin" / legacy).exists():
-            return {"name": "pa_verify", "status": "fail", "detail": f"unexpected legacy shim in bin/: {legacy}"}
+    # Ensure raw KLayout/strmrun binaries and legacy klayout-py shims are never exposed in prefix/bin
+    for forbidden in ("klayout", "klayout.exe", "strmrun", "strmrun.exe", "klayout-py", "klayout-py.cmd"):
+        if (prefix / "bin" / forbidden).exists():
+            return {"name": "pa_verify", "status": "fail", "detail": f"unexpected exposed engine binary in bin/: {forbidden}"}
 
     rc_v, out_v, err_v = run_proc([str(cli_bin), "--version"], env=env)
     if rc_v != 0 or not out_v.startswith("pa-verify "):

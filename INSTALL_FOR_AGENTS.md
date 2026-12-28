@@ -116,7 +116,7 @@ Response conforms to `schemas/doctor-v1.schema.json` (`"schema": "plain-analog-d
 1. `"ok": true`.
 2. `tools.toa.status == "ok"` (`details.subtools_found == 9`), `tools.rnl.status == "ok"`, `tools.laylark.status == "ok"`, `tools.seancer.status == "ok"`.
 3. `tools.ngspice.status == "ok"` (`details.spinit_present == true`, `codemodels_count >= 7`).
-4. `tools["pa-verify"].status == "ok"` (`drc_region_engine`, `lvs_layout_to_netlist`, `lvs_netlist_comparer` all `true`).
+4. `tools["pa-verify"].status == "ok"` (`drc_region_engine`, `lvs_layout_to_netlist`, `lvs_netlist_comparer`, `pex_engine_available` all `true`, plus `strmrun.ok == true` when `pv-engine` is installed).
 5. `skills["plain-analog"].status == "ok"`, `skills.toa.status == "ok"`, `skills.rnl.status == "ok"`, `skills.laylark.status == "ok"`, `skills.seancer.status == "ok"`, plus expected `deployed_targets` (if the prefix was installed with `--no-skills`, `doctor` automatically marks uninstalled skills `"skipped"` and returns `"ok": true`; pass `--ignore-skills` to force skipping under `--strict`, or run `bootstrap.py install-skills` later to enable skills).
 6. `pdks.mock180.status == "ok"` (`schema == "plain-analog-pdk/1"`).
 

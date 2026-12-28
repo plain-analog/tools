@@ -60,22 +60,23 @@ file-format, or standalone Python module boundaries without relicensing them.
   - Full upstream source code is available from:
     https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/ngspice-47.tar.gz
 
-## 6. KLayout Runtime Wheels (Backing `pa-verify`)
+## 6. KLayout Runtime Wheels & Headless `pv-engine` (Backing `pa-verify`)
 - Upstream: https://github.com/KLayout/klayout (https://www.klayout.de/)
-- Pinned Release: `0.30.14` (PyPI `klayout` standalone Python wheels)
+- Pinned Release: `0.30.14` (PyPI `klayout` standalone Python wheels + Qt-less headless `pv-engine-v0.30.14` runtime)
 - License: GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
 - Copyright: Matthias Koefferlein and KLayout Contributors
 - Notes:
-  - PlainAnalog's read-only `pa-verify` CLI extracts unmodified official PyPI
-    `klayout==0.30.14` wheels (`klayout.db`, `klayout.rdb`, `klayout.tl`) under
-    `<prefix>/engines/pv-runtime/site-packages/` solely for headless DRC and
-    LVS physical verification without GUI/Qt installers.
-  - KLayout is distributed under GPL-3.0-or-later. Corresponding upstream
-    source code for version `0.30.14` is available at:
-    https://github.com/KLayout/klayout/releases/tag/v0.30.14
-  - PlainAnalog invokes the KLayout Python runtime strictly across an external
-    CLI/subprocess boundary; the MIT-licensed PlainAnalog scripts and schemas do
-    not link into KLayout.
+  - PlainAnalog's read-only `pa-verify` CLI encapsulates two minimal headless runtimes strictly under `<prefix>/engines/pv-runtime/` (never exposing GUI executables or layout editors in `<prefix>/bin/`):
+    1. Unmodified official PyPI `klayout==0.30.14` wheels (`klayout.db`, `klayout.rdb`, `klayout.pex`, `klayout.tl`) under `<prefix>/engines/pv-runtime/site-packages/` for Python DRC/LVS decks and 2.5D RC parasitic extraction (`pa-verify pex`).
+    2. Qt-less headless KLayout `pv-engine` (`strmrun`, minimal core shared libraries, and `db_plugins/`) built from unmodified upstream `KLayout/klayout` release source (`HAVE_QT=0`, `HAVE_PYTHON=0`, `HAVE_RUBY=1`, `HAVE_EXPAT=1`) for running unmodified open foundry Ruby DRC/LVS decks (`sky130A`, `gf180mcuD`, etc.).
+  - KLayout is distributed under GPL-3.0-or-later. Corresponding unmodified upstream source code for version `0.30.14` is available at:
+    https://github.com/KLayout/klayout/archive/refs/tags/v0.30.14.tar.gz
+    (Release page: https://github.com/KLayout/klayout/releases/tag/v0.30.14)
+  - PlainAnalog invokes both runtimes strictly across an external CLI/subprocess boundary; the MIT-licensed PlainAnalog scripts and schemas do not link into KLayout.
+  - Self-contained `pv-engine` archives also bundle the matching embedded runtime dependencies required by headless `strmrun`:
+    - **Ruby runtime & standard library** (2-clause BSD License / Ruby License, https://www.ruby-lang.org/)
+    - **Expat XML parser** (`libexpat`, MIT License, https://libexpat.github.io/)
+    - **zlib** (zlib License, https://zlib.net/) and standard C/C++ compiler runtime libraries where dynamically linked on Windows/macOS/Linux.
 
 ## 7. Open PDK Packs (`plain-analog/pdks`)
 - Upstream: https://github.com/plain-analog/pdks (Pinned Release: `v0.1.0`)

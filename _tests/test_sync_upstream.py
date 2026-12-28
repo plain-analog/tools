@@ -103,8 +103,31 @@ def _baseline_fixtures(manifest: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[s
         "https://api.github.com/repos/plain-analog/pdks/releases?per_page=30": [
             {"tag_name": pdk_tag, "draft": False, "prerelease": False, "assets": []},
         ],
+        "https://api.github.com/repos/plain-analog/tools/releases?per_page=30": [
+            {"tag_name": "v0.1.0", "draft": False, "prerelease": False, "assets": []},
+        ],
     }
     return json_map, {}, {}
+
+
+def _build_pv_engine_release(
+    ver: str,
+    platforms: Tuple[str, ...] = sync_upstream.ALL_PLATFORMS,
+) -> Tuple[Dict[str, Any], str, str]:
+    tag = f"pv-engine-v{ver}"
+    repo = "plain-analog/tools"
+    sums_lines: List[str] = []
+    assets: List[Dict[str, Any]] = []
+    for idx, plat in enumerate(platforms):
+        ext = "zip" if plat.startswith("windows-") else "tar.gz"
+        fn = f"pv-engine-v{ver}-{plat}.{ext}"
+        sha = _hex64(f"pv-engine:{ver}:{plat}")
+        sums_lines.append(f"{sha}  {fn}")
+        assets.append(_make_asset(repo, tag, fn, 18000000 + idx, sha))
+    cs_url = f"https://github.com/{repo}/releases/download/{tag}/SHA256SUMS"
+    assets.append({"name": "SHA256SUMS", "size": 500, "browser_download_url": cs_url})
+    rel = {"tag_name": tag, "draft": False, "prerelease": False, "assets": assets}
+    return rel, cs_url, "\n".join(sums_lines) + "\n"
 
 
 def _build_full_pypi_wheels(ver: str) -> List[Dict[str, Any]]:
@@ -216,9 +239,16 @@ class SyncUpstreamTests(unittest.TestCase):
             13300000,
         )
 
-        # 3. Bump pa-verify (PyPI klayout) -> 0.30.15
+        # 3. Bump pa-verify (PyPI klayout + matching pv-engine-v0.30.15 across all 5 OSes) -> 0.30.15
         kl_new = "0.30.15"
         jmap["https://pypi.org/pypi/klayout/json"]["releases"][kl_new] = _build_full_pypi_wheels(kl_new)
+        eng_rel, eng_cs_url, eng_sums_txt = _build_pv_engine_release(kl_new)
+        jmap["https://api.github.com/repos/plain-analog/tools/releases?per_page=30"].insert(0, eng_rel)
+        tmap[eng_cs_url] = eng_sums_txt
+        smap[f"https://github.com/KLayout/klayout/archive/refs/tags/v{kl_new}.tar.gz"] = (
+            _hex64("klayout-src-0.30.15"),
+            98000000,
+        )
 
         # 4. Bump plain-analog/pdks -> v0.1.1 (all 9 PDKs)
         pdk_tag, pdk_ver = "v0.1.1", "0.1.1"
@@ -279,11 +309,17 @@ class SyncUpstreamTests(unittest.TestCase):
         self.assertEqual(new_s["skills"]["rnl"]["source_archive"]["extract_subdir"], "rnl-core-v0.7.1/skills/rnl")
         self.assertEqual(new_s["skills"]["toa"]["source_archive"]["extract_subdir"], "toa-0.3.2/skills/toa")
 
-        # PyPI klayout wheels updated across all 5 platforms x 5 cp tags
+        # PyPI klayout wheels AND headless pv-engine updated across all 5 platforms
         self.assertEqual(new_m["tools"]["pa-verify"]["version"], "0.30.15")
         self.assertIn("klayout==0.30.15", new_m["tools"]["pa-verify"]["notes"])
+        self.assertEqual(
+            new_m["tools"]["pa-verify"]["source"]["url"],
+            "https://github.com/KLayout/klayout/archive/refs/tags/v0.30.15.tar.gz",
+        )
         for plat in sync_upstream.ALL_PLATFORMS:
             self.assertEqual(set(new_m["tools"]["pa-verify"]["python_wheels"][plat].keys()), set(sync_upstream.PY_TAGS))
+            self.assertIn(plat, new_m["tools"]["pa-verify"]["engine_artifacts"])
+            self.assertIn("pv-engine-v0.30.15-", new_m["tools"]["pa-verify"]["engine_artifacts"][plat]["filename"])
 
         # All 9 PDKs bumped to 0.1.1
         for pid, pspec in new_m["pdks"].items():
@@ -352,6 +388,39 @@ class SyncUpstreamTests(unittest.TestCase):
         self.assertEqual(deferred_ids, {"toa", "pa-verify"})
         self.assertEqual(new_m, self.manifest)
         self.assertEqual(new_s, self.skills)
+
+    def test_pa_verify_dual_gate_defers_when_pv_engine_missing_or_partial(self) -> None:
+        # Case 1: PyPI klayout 0.30.15 is complete, but pv-engine-v0.30.15 has not been published yet
+        jmap, tmap, smap = _baseline_fixtures(self.manifest)
+        jmap["https://pypi.org/pypi/klayout/json"]["releases"]["0.30.15"] = _build_full_pypi_wheels("0.30.15")
+        engine = sync_upstream.SyncEngine(MockHttpClient(jmap, tmap, smap))
+        report, new_m, _ = engine.run(
+            manifest=self.manifest,
+            skills_index=self.skills,
+            existing_tags=["v0.1.0"],
+            apply_changes=True,
+        )
+        self.assertFalse(report["has_updates"])
+        self.assertEqual([d["component"] for d in report["deferred"]], ["pa-verify"])
+        self.assertIn("pv-engine-v0.30.15", report["deferred"][0]["note"])
+        self.assertEqual(new_m["tools"]["pa-verify"]["version"], self.manifest["tools"]["pa-verify"]["version"])
+
+        # Case 2: pv-engine-v0.30.15 published with only 4/5 platforms (missing macos-x86_64)
+        partial_plats = tuple(p for p in sync_upstream.ALL_PLATFORMS if p != "macos-x86_64")
+        eng_rel, eng_cs_url, eng_sums_txt = _build_pv_engine_release("0.30.15", platforms=partial_plats)
+        jmap["https://api.github.com/repos/plain-analog/tools/releases?per_page=30"].insert(0, eng_rel)
+        tmap[eng_cs_url] = eng_sums_txt
+        engine2 = sync_upstream.SyncEngine(MockHttpClient(jmap, tmap, smap))
+        report2, new_m2, _ = engine2.run(
+            manifest=self.manifest,
+            skills_index=self.skills,
+            existing_tags=["v0.1.0"],
+            apply_changes=True,
+        )
+        self.assertFalse(report2["has_updates"])
+        self.assertEqual([d["component"] for d in report2["deferred"]], ["pa-verify"])
+        self.assertIn("macos-x86_64", report2["deferred"][0]["note"])
+        self.assertEqual(new_m2["tools"]["pa-verify"]["version"], self.manifest["tools"]["pa-verify"]["version"])
 
     def test_checksum_mismatch_raises_loudly(self) -> None:
         jmap, tmap, smap = _baseline_fixtures(self.manifest)
@@ -449,6 +518,8 @@ class SyncUpstreamTests(unittest.TestCase):
         releases = [
             {"tag_name": "v0.1.0", "draft": False, "published_at": "2026-12-20T00:00:00Z"},
             {"tag_name": "v0.2.0", "draft": False, "published_at": "2026-12-25T00:00:00Z"},
+            {"tag_name": "pv-engine-v0.30.14", "draft": False, "published_at": "2026-12-21T01:00:00Z"},
+            {"tag_name": "pv-engine-v0.30.15", "draft": False, "published_at": "2026-12-26T01:00:00Z"},
             {"tag_name": "v0.1.0-20261201", "draft": True, "published_at": ""},
             {"tag_name": "custom-preview", "draft": False, "published_at": "2026-12-21T00:00:00Z"},
             {"tag_name": "v0.1.0-20261220", "draft": False, "published_at": "2026-12-20T03:00:00Z"},
@@ -468,7 +539,7 @@ class SyncUpstreamTests(unittest.TestCase):
         )
         self.assertEqual(
             set(plan["preserved_non_rolling"]),
-            {"v0.1.0", "v0.2.0", "v0.1.0-20261201", "custom-preview"},
+            {"v0.1.0", "v0.2.0", "pv-engine-v0.30.14", "pv-engine-v0.30.15", "v0.1.0-20261201", "custom-preview"},
         )
 
         # Explicitly protected tag is never marked for deletion even if older than keep window

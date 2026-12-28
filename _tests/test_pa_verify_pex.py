@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""Offline unit tests for pa-verify 0.2.0 (dual-engine dispatch, parsers, and 2.5D PEX).
+
+Uses Python 3.9+ stdlib only (plus klayout.db when available on PYTHONPATH/runtime).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import pa_verify_cli  # noqa: E402
+
+
+def _has_klayout_db() -> bool:
+    try:
+        import klayout.db  # type: ignore # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+class PaVerifyDispatchAndParserTests(unittest.TestCase):
+    def test_parse_lyrdb_clean_and_violations(self) -> None:
+        xml_clean = """<?xml version="1.0" encoding="utf-8"?>
+<report-database>
+  <description>Test DRC</description>
+  <categories>
+    <category><name>M1.W.1</name><description>Min M1 width</description></category>
+    <category><name>M1.S.1</name><description>Min M1 space</description></category>
+  </categories>
+  <cells><cell><name>TOP</name></cell></cells>
+  <items/>
+</report-database>
+"""
+        xml_dirty = """<?xml version="1.0" encoding="utf-8"?>
+<report-database>
+  <description>Test DRC</description>
+  <categories>
+    <category><name>'M1.W.1'</name><description>Min M1 width</description></category>
+    <category><name>M1.S.1</name><description>Min M1 space</description></category>
+  </categories>
+  <cells><cell><name>TOP</name></cell></cells>
+  <items>
+    <item><category>'M1.W.1'</category><cell>TOP</cell></item>
+    <item><category>'M1.W.1'</category><cell>TOP</cell></item>
+    <item><category>M1.S.1</category><cell>TOP</cell></item>
+  </items>
+</report-database>
+"""
+        with tempfile.TemporaryDirectory(prefix="pa-test-lyrdb-") as td:
+            p1 = Path(td) / "clean.lyrdb"
+            p2 = Path(td) / "dirty.lyrdb"
+            p1.write_text(xml_clean, encoding="utf-8")
+            p2.write_text(xml_dirty, encoding="utf-8")
+
+            r1 = pa_verify_cli.parse_lyrdb_report(p1)
+            self.assertTrue(r1["exists"])
+            self.assertEqual(r1["rules_checked"], 2)
+            self.assertEqual(r1["total_violations"], 0)
+            self.assertEqual(r1["violations"], {})
+
+            r2 = pa_verify_cli.parse_lyrdb_report(p2)
+            self.assertTrue(r2["exists"])
+            self.assertEqual(r2["rules_checked"], 2)
+            self.assertEqual(r2["total_violations"], 3)
+            self.assertEqual(r2["violations"], {"M1.S.1": 1, "M1.W.1": 2})
+
+    def test_dispatch_python_vs_strmrun_and_var_expansion(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pa-test-dispatch-") as td:
+            root = Path(td)
+
+            # Python runner PDK
+            py_pdk = root / "mock180"
+            (py_pdk / "verification").mkdir(parents=True)
+            (py_pdk / "verification" / "run_klayout.py").write_text("# stub\n", encoding="utf-8")
+            py_meta = {
+                "id": "mock180",
+                "verification": {"klayout_runner": "verification/run_klayout.py"},
+                "capabilities": {"drc": {"runner": "python"}, "lvs": {"runner": "python"}},
+            }
+            d_py = pa_verify_cli.resolve_verification_dispatch(py_pdk, py_meta, "drc")
+            self.assertEqual(d_py["runner"], "python")
+            self.assertEqual(d_py["script"], (py_pdk / "verification" / "run_klayout.py").resolve())
+
+            # Explicit strmrun Ruby PDK
+            rb_pdk = root / "sky130A"
+            (rb_pdk / "verification" / "drc" / "klayout").mkdir(parents=True)
+            deck = rb_pdk / "verification" / "drc" / "klayout" / "sky130A_mr.drc"
+            deck.write_text("# ruby drc\n", encoding="utf-8")
+            rb_meta = {
+                "id": "sky130A",
+                "capabilities": {
+                    "drc": {
+                        "runner": "strmrun",
+                        "deck": "verification/drc/klayout/sky130A_mr.drc",
+                        "vars": {
+                            "input": "{input}",
+                            "top_cell": "{top}",
+                            "report": "{report}",
+                            "feol": "true",
+                        },
+                    }
+                },
+            }
+            d_rb = pa_verify_cli.resolve_verification_dispatch(rb_pdk, rb_meta, "drc")
+            self.assertEqual(d_rb["runner"], "strmrun")
+            self.assertEqual(d_rb["deck"], deck.resolve())
+
+            expanded = dict(
+                pa_verify_cli.expand_strmrun_vars(
+                    d_rb["vars"],
+                    {"input": "/tmp/a.gds", "top": None, "report": "/tmp/out.lyrdb"},
+                    overrides={"feol": "false", "beol": "true"},
+                )
+            )
+            self.assertEqual(expanded["input"], "/tmp/a.gds")
+            self.assertNotIn("top_cell", expanded)
+            self.assertEqual(expanded["report"], "/tmp/out.lyrdb")
+            self.assertEqual(expanded["feol"], "false")
+            self.assertEqual(expanded["beol"], "true")
+
+    def test_missing_pv_engine_returns_clean_error_hint(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pa-test-missing-eng-") as td:
+            root = Path(td)
+            rb_pdk = root / "open_pdk"
+            (rb_pdk / "verification").mkdir(parents=True)
+            (rb_pdk / "verification" / "test.drc").write_text("# stub\n", encoding="utf-8")
+            (rb_pdk / "pdk.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "plain-analog-pdk/1",
+                        "id": "open_pdk",
+                        "capabilities": {"drc": {"runner": "strmrun", "deck": "verification/test.drc"}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            gds = root / "dummy.gds"
+            gds.write_bytes(b"\x00\x06\x00\x02\x02\x58")
+
+            old_rt = pa_verify_cli.RUNTIME_DIR
+            try:
+                pa_verify_cli.RUNTIME_DIR = root / "empty_runtime"
+                rc = pa_verify_cli._cmd_drc(str(rb_pdk), str(gds), None, None, None, [], as_json=True)
+                self.assertEqual(rc, 2)
+            finally:
+                pa_verify_cli.RUNTIME_DIR = old_rt
+
+
+@unittest.skipUnless(_has_klayout_db(), "klayout.db not installed in current Python environment")
+class PaVerifyPex25DTests(unittest.TestCase):
+    def _build_fixture(self, root: Path):
+        import klayout.db as db  # type: ignore
+
+        pdk_dir = root / "testpdk"
+        (pdk_dir / "verification" / "pex").mkdir(parents=True)
+
+        stack = {
+            "schema": "plain-analog-pex-stack/1",
+            "pdk": "testpdk",
+            "substrate_net": "VSS",
+            "dbu_um": 0.001,
+            "layers": [
+                {
+                    "name": "PO",
+                    "gds": [2, 0],
+                    "label_gds": [2, 5],
+                    "r_sheet_ohm_sq": 10.0,
+                    "c_area_fF_um2": 0.10,
+                    "c_fringe_fF_um": 0.05,
+                    "c_lateral_fF_um_at_min_s": 0.0,
+                    "min_space_um": 0.2,
+                    "max_coupling_dist_um": 0.0,
+                },
+                {
+                    "name": "M1",
+                    "gds": [10, 0],
+                    "label_gds": [10, 5],
+                    "r_sheet_ohm_sq": 0.10,
+                    "c_area_fF_um2": 0.04,
+                    "c_fringe_fF_um": 0.02,
+                    "c_lateral_fF_um_at_min_s": 0.06,
+                    "min_space_um": 0.20,
+                    "max_coupling_dist_um": 1.00,
+                },
+                {
+                    "name": "M2",
+                    "gds": [12, 0],
+                    "label_gds": [12, 5],
+                    "r_sheet_ohm_sq": 0.08,
+                    "c_area_fF_um2": 0.02,
+                    "c_fringe_fF_um": 0.015,
+                    "c_lateral_fF_um_at_min_s": 0.05,
+                    "min_space_um": 0.25,
+                    "max_coupling_dist_um": 1.00,
+                },
+            ],
+            "vias": [
+                {"name": "CT", "gds": [3, 0], "lower": "PO", "upper": "M1", "r_via_ohm": 12.0},
+                {"name": "V1", "gds": [11, 0], "lower": "M1", "upper": "M2", "r_via_ohm": 4.0},
+            ],
+            "overlaps": [
+                {"lower": "M1", "upper": "M2", "c_overlap_fF_um2": 0.08},
+            ],
+            "exclude_device_regions": [
+                {"name": "mos_gate", "op": "and", "layers": [[1, 0], [2, 0]], "apply_to": ["PO"]},
+            ],
+        }
+        (pdk_dir / "verification" / "pex" / "stack.json").write_text(json.dumps(stack, indent=2), encoding="utf-8")
+        pdk_meta = {"schema": "plain-analog-pdk/1", "id": "testpdk"}
+        (pdk_dir / "pdk.json").write_text(json.dumps(pdk_meta, indent=2), encoding="utf-8")
+
+        ly = db.Layout()
+        ly.dbu = 0.001
+        top = ly.create_cell("INV")
+        od = ly.layer(1, 0)
+        po = ly.layer(2, 0)
+        ct = ly.layer(3, 0)
+        m1 = ly.layer(10, 0)
+        m1_lbl = ly.layer(10, 5)
+        v1 = ly.layer(11, 0)
+        m2 = ly.layer(12, 0)
+        m2_lbl = ly.layer(12, 5)
+
+        # Net IN: PO 2um x 1um crossing OD 1um x 1um (so 1um^2 excluded -> 1um^2 remaining PO) + CT + M1 1um x 10um
+        top.shapes(od).insert(db.Box(0, 0, 1000, 1000))
+        top.shapes(po).insert(db.Box(0, 0, 2000, 1000))
+        top.shapes(ct).insert(db.Box(1400, 400, 1600, 600))
+        top.shapes(m1).insert(db.Box(1000, 0, 2000, 10000))
+        top.shapes(m1_lbl).insert(db.Text("IN", db.Trans(1500, 5000)))
+
+        # Net OUT: M1 parallel to IN at spacing 0.4um (2x min_space_um) over 5um facing length
+        top.shapes(m1).insert(db.Box(2400, 2000, 3400, 7000))
+        top.shapes(m1_lbl).insert(db.Text("OUT", db.Trans(2900, 4500)))
+        # Via V1 + M2 crossing over IN's M1 by 1um x 2um (2 um^2 overlap!)
+        top.shapes(v1).insert(db.Box(2800, 4400, 3000, 4600))
+        top.shapes(m2).insert(db.Box(1000, 3500, 3400, 5500))
+        top.shapes(m2_lbl).insert(db.Text("OUT", db.Trans(3000, 4500)))
+
+        gds_path = root / "inv.gds"
+        ly.write(str(gds_path))
+
+        sch_path = root / "inv.sp"
+        sch_path.write_text(
+            ".subckt inv in out vdd vss\n"
+            "M1 out in vss vss nch w=1u l=0.2u\n"
+            "M2 out in vdd vdd pch w=2u l=0.2u\n"
+            ".ends inv\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        return pdk_dir, pdk_meta, gds_path, sch_path
+
+    def test_pex_mode_c_coupling_and_no_coupling_and_device_exclusion(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pa-test-pex-c-") as td:
+            root = Path(td)
+            pdk_dir, pdk_meta, gds_path, sch_path = self._build_fixture(root)
+
+            # 1. Mode C with coupling + schematic annotation
+            out_c = root / "inv_pex_c.sp"
+            res_c = pa_verify_cli.run_pex_extraction(
+                pdk_dir=pdk_dir,
+                pdk_meta=pdk_meta,
+                gds_path=gds_path,
+                out_path=out_c,
+                schematic_path=sch_path,
+                top_cell="INV",
+                mode="c",
+                coupling=True,
+            )
+            self.assertEqual(res_c["schema"], "plain-analog-verify-pex/1")
+            self.assertTrue(res_c["ok"])
+            self.assertEqual(res_c["mode"], "c")
+            self.assertEqual(res_c["nets_extracted"], 2)
+            self.assertEqual(res_c["resistors_count"], 0)
+            self.assertGreater(res_c["capacitors_count"], 2)
+            self.assertGreater(res_c["total_cap_fF"], 0.0)
+
+            spice_c = out_c.read_text(encoding="utf-8")
+            # Case-insensitive schematic net matching: IN -> in, OUT -> out, VSS -> vss
+            self.assertIn("C_pex_gnd_in in vss", spice_c)
+            self.assertIn("C_pex_gnd_out out vss", spice_c)
+            self.assertIn("C_pex_ovl_in_out in out", spice_c)
+            self.assertIn("C_pex_lat_in_out in out", spice_c)
+            # Verify analytical overlap C: 1um x 2um = 2.0 um^2 * 0.08 fF/um^2 = 0.16 fF
+            self.assertIn("C_pex_ovl_in_out in out 0.16f", spice_c)
+            # Verify analytical lateral C: 5um facing * 0.06 fF/um * (0.2 / 0.4) = 0.15 fF
+            self.assertIn("C_pex_lat_in_out in out 0.15f", spice_c)
+
+            # 2. Mode C with --no-coupling omits inter-net coupling capacitors
+            out_nc = root / "inv_pex_nc.sp"
+            res_nc = pa_verify_cli.run_pex_extraction(
+                pdk_dir=pdk_dir,
+                pdk_meta=pdk_meta,
+                gds_path=gds_path,
+                out_path=out_nc,
+                schematic_path=sch_path,
+                top_cell="INV",
+                mode="c",
+                coupling=False,
+            )
+            spice_nc = out_nc.read_text(encoding="utf-8")
+            self.assertNotIn("C_pex_ovl_", spice_nc)
+            self.assertNotIn("C_pex_lat_", spice_nc)
+            self.assertLess(res_nc["total_cap_fF"], res_c["total_cap_fF"])
+            # Analytical grounded C for IN:
+            # PO after excluding 1x1 OD&PO leaves 1x1 um (area=1, perim=4): 1*0.10 + 4*0.05 = 0.30 fF
+            # M1 is 1x10 um (area=10, perim=22): 10*0.04 + 22*0.02 = 0.84 fF
+            # Total grounded IN = 1.14 fF
+            self.assertAlmostEqual(res_nc["per_net_cap_fF"]["IN"], 1.14, places=3)
+
+    def test_pex_mode_rc_and_standalone_subckt(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pa-test-pex-rc-") as td:
+            root = Path(td)
+            pdk_dir, pdk_meta, gds_path, sch_path = self._build_fixture(root)
+
+            # Mode RC with schematic annotation -> emits symmetric RC pi-model + rewires port pins
+            out_rc = root / "inv_pex_rc.sp"
+            res_rc = pa_verify_cli.run_pex_extraction(
+                pdk_dir=pdk_dir,
+                pdk_meta=pdk_meta,
+                gds_path=gds_path,
+                out_path=out_rc,
+                schematic_path=sch_path,
+                top_cell="INV",
+                mode="rc",
+                coupling=True,
+            )
+            self.assertEqual(res_rc["mode"], "rc")
+            self.assertGreater(res_rc["resistors_count"], 0)
+            spice_rc = out_rc.read_text(encoding="utf-8")
+            self.assertIn("R_pex_in in in__pex_int", spice_rc)
+            self.assertIn("C_pex_gnd_in_a in vss", spice_rc)
+            self.assertIn("C_pex_gnd_in_b in__pex_int vss", spice_rc)
+            self.assertIn("M1 out__pex_int in__pex_int vss vss nch", spice_rc)
+
+            # Standalone output (no --schematic)
+            out_sa = root / "inv_standalone.sp"
+            res_sa = pa_verify_cli.run_pex_extraction(
+                pdk_dir=pdk_dir,
+                pdk_meta=pdk_meta,
+                gds_path=gds_path,
+                out_path=out_sa,
+                schematic_path=None,
+                top_cell="INV",
+                mode="c",
+                coupling=True,
+            )
+            self.assertTrue(res_sa["ok"])
+            spice_sa = out_sa.read_text(encoding="utf-8")
+            self.assertIn(".subckt INV_pex", spice_sa)
+            self.assertIn(".ends INV_pex", spice_sa)
+
+
+if __name__ == "__main__":
+    unittest.main()
