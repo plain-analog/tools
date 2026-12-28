@@ -177,7 +177,7 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          update: false
+          update: true
           install: >-
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-make
@@ -310,8 +310,14 @@ jobs:
           }
           EOF
 
+          # Source KLayout version.sh with -e disabled because it invokes `git rev-parse`
+          set +e
           # shellcheck source=/dev/null
           source "${SRC_DIR}/version.sh"
+          set -e
+          KLAYOUT_VERSION="${KLAYOUT_VERSION:-${KLAYOUT_VER}}"
+          KLAYOUT_VERSION_DATE="${KLAYOUT_VERSION_DATE:-$(date +%Y-%m-%d)}"
+          KLAYOUT_VERSION_REV="LatestSourcePackage"
 
           export QMAKEFEATURES="${BUILD_DIR}/qmake-features"
           cd "${BUILD_DIR}"
@@ -434,8 +440,18 @@ jobs:
           }
           EOF
 
+          # Source KLayout version.sh with -e disabled because it invokes `git rev-parse` (not on MSYS2 PATH)
+          set +e
           # shellcheck source=/dev/null
           source "$(cygpath -u "${SRC_DIR}")/version.sh"
+          set -e
+          KLAYOUT_VERSION="${KLAYOUT_VERSION:-${KLAYOUT_VER}}"
+          KLAYOUT_VERSION_DATE="${KLAYOUT_VERSION_DATE:-$(date +%Y-%m-%d)}"
+          KLAYOUT_VERSION_REV="LatestSourcePackage"
+
+          export PATH="/ucrt64/bin:${PATH}"
+          "${QMAKE_BIN}" -v
+          "${MAKE_BIN}" --version | head -n 2
 
           export QMAKEFEATURES="${BUILD_DIR}/qmake-features"
           cd "$(cygpath -u "${BUILD_DIR}")"
