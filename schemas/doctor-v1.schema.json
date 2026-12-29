@@ -50,7 +50,8 @@
       "type": "object",
       "properties": {
         "sh": { "type": ["string", "null"] },
-        "ps1": { "type": ["string", "null"] }
+        "ps1": { "type": ["string", "null"] },
+        "cmd": { "type": ["string", "null"] }
       }
     },
     "tools": {

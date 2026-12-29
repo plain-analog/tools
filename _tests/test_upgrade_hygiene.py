@@ -460,5 +460,121 @@ class UpgradeSubcommandTests(unittest.TestCase):
         self.assertFalse(p_fresh["upgrade"]["preserved_from_ledger"])
 
 
+class EnvScriptsAndDoctorModelsOverlayTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory(prefix="pa-env-doctor-test-")
+        self.root = Path(self._td.name).resolve()
+        self.prefix = self.root / "prefix"
+
+    def tearDown(self) -> None:
+        self._td.cleanup()
+
+    def test_write_env_scripts_exports_spice_scripts_in_sh_ps1_and_cmd(self) -> None:
+        scripts = bootstrap.write_env_scripts(self.prefix)
+        self.assertEqual(set(scripts.keys()), {"sh", "ps1", "cmd"})
+
+        sh_txt = Path(scripts["sh"]).read_text(encoding="utf-8")
+        ps1_txt = Path(scripts["ps1"]).read_text(encoding="utf-8")
+        cmd_txt = Path(scripts["cmd"]).read_text(encoding="utf-8")
+
+        self.assertIn('export SPICE_SCRIPTS="${SPICE_SCRIPTS:-${PLAIN_ANALOG_HOME}/share/ngspice/scripts}"', sh_txt)
+        self.assertIn('if (-not $env:SPICE_SCRIPTS)', ps1_txt)
+        self.assertIn('Join-Path $env:PLAIN_ANALOG_HOME "share\\ngspice\\scripts"', ps1_txt)
+        self.assertIn('if not defined SPICE_SCRIPTS set "SPICE_SCRIPTS=%PLAIN_ANALOG_HOME%\\share\\ngspice\\scripts"', cmd_txt)
+
+        # Verify doctor reports all three env scripts and matches doctor-v1.schema.json
+        manifest = bootstrap.load_manifest(bootstrap.DEFAULT_MANIFEST)
+        skills_idx = bootstrap.load_skills_index()
+        rep = bootstrap.run_doctor(manifest, self.prefix, strict=False, skills_index=skills_idx, ignore_skills=True)
+        self.assertEqual(rep["env_scripts"]["sh"], scripts["sh"])
+        self.assertEqual(rep["env_scripts"]["ps1"], scripts["ps1"])
+        self.assertEqual(rep["env_scripts"]["cmd"], scripts["cmd"])
+
+    def test_doctor_warns_missing_external_models_overlay_and_clears_when_present(self) -> None:
+        manifest = bootstrap.load_manifest(bootstrap.DEFAULT_MANIFEST)
+        skills_idx = bootstrap.load_skills_index()
+
+        # Install an adapter PDK declaring external device models (e.g. sky130A-style adapter pack)
+        pdk_dir = self.prefix / "pdks" / "open_adapter"
+        pdk_dir.mkdir(parents=True, exist_ok=True)
+        (pdk_dir / "pdk.json").write_text(
+            json.dumps(
+                {
+                    "schema": "plain-analog-pdk/1",
+                    "id": "open_adapter",
+                    "version": "0.2.0",
+                    "upstream": "upstream.json",
+                    "capabilities": {
+                        "models": {
+                            "status": "external",
+                            "tool": "ngspice",
+                            "entries": ["upstream.json"],
+                        }
+                    },
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (pdk_dir / "upstream.json").write_text(
+            json.dumps(
+                {
+                    "schema": "plain-analog-pdk-upstream/1",
+                    "id": "open_adapter",
+                    "overlays": [{"target_path": "frontend/models"}],
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        # 1. Missing frontend/models/ -> status stays "ok", details.models_overlay == "missing", warning emitted
+        rep_missing = bootstrap.run_doctor(
+            manifest, self.prefix, strict=False, skills_index=skills_idx, ignore_skills=True
+        )
+        entry_missing = rep_missing["pdks"]["open_adapter"]
+        self.assertEqual(entry_missing["status"], "ok")
+        self.assertEqual(entry_missing["details"]["models_overlay"], "missing")
+        self.assertTrue(
+            any("open_adapter" in w and "upstream.json" in w for w in rep_missing["warnings"]),
+            f"Expected external-model warning in {rep_missing['warnings']}",
+        )
+
+        # 2. Empty or placeholder-only frontend/models/ -> still "missing"
+        models_dir = pdk_dir / "frontend" / "models"
+        models_dir.mkdir(parents=True, exist_ok=True)
+        (models_dir / ".gitkeep").write_text("", encoding="utf-8")
+        rep_empty = bootstrap.run_doctor(
+            manifest, self.prefix, strict=False, skills_index=skills_idx, ignore_skills=True
+        )
+        self.assertEqual(rep_empty["pdks"]["open_adapter"]["details"]["models_overlay"], "missing")
+
+        # 3. Populated frontend/models/ -> details.models_overlay == "present" and zero overlay warnings
+        (models_dir / "libs.tech" / "ngspice").mkdir(parents=True, exist_ok=True)
+        (models_dir / "libs.tech" / "ngspice" / "models.lib").write_text("* dummy open model\n", encoding="utf-8")
+        rep_present = bootstrap.run_doctor(
+            manifest, self.prefix, strict=False, skills_index=skills_idx, ignore_skills=True
+        )
+        entry_present = rep_present["pdks"]["open_adapter"]
+        self.assertEqual(entry_present["status"], "ok")
+        self.assertEqual(entry_present["details"]["models_overlay"], "present")
+        self.assertFalse(
+            any("open_adapter" in w for w in rep_present["warnings"]),
+            f"Unexpected warning after populating models: {rep_present['warnings']}",
+        )
+
+        # Validate both missing & present doctor reports against schemas/doctor-v1.schema.json when jsonschema is installed
+        try:
+            import jsonschema  # type: ignore
+
+            schema = json.loads((REPO_ROOT / "schemas" / "doctor-v1.schema.json").read_text(encoding="utf-8"))
+            jsonschema.validate(instance=rep_missing, schema=schema)
+            jsonschema.validate(instance=rep_present, schema=schema)
+        except ImportError:
+            pass
+
+
 if __name__ == "__main__":
     unittest.main()

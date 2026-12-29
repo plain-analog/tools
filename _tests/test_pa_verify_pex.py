@@ -156,6 +156,83 @@ class PaVerifyDispatchAndParserTests(unittest.TestCase):
             finally:
                 pa_verify_cli.RUNTIME_DIR = old_rt
 
+    def test_emit_pex_omits_orphan_n_pex_and_strips_rnl_records(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pa-test-f006-f007-") as td:
+            root = Path(td)
+            sch = root / "amp_rnl.sp"
+            sch.write_text(
+                "* @RNL 0.4\n"
+                "* @RNL package pdk-demo 0.1\n"
+                "* Regular electrical header comment\n"
+                ".subckt amp in out vdd vss\n"
+                "* @RNL sheet size=A4\n"
+                "* @RNL port &in left\n"
+                "* @RNL wire net=in \\\n"
+                "*   (0,0) (10,0)\n"
+                "* @RNL wire net=out\n"
+                "* + (20,0) (30,0)\n"
+                "// @RNL note x=5 y=5 text=\"spectre-style\"\n"
+                "M1 out in vss vss nch w=2u l=0.5u\n"
+                "M2 out in vdd vdd pch w=4u l=0.5u\n"
+                ".ends amp\n"
+                "* @RNL footer end\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            out_sch = root / "amp_pex_rc.sp"
+            info = pa_verify_cli._emit_pex_spice(
+                top_name="amp",
+                mode="rc",
+                substrate_net="VSS",
+                gnd_caps_fF={"in": 1.2, "out": 2.4, "n_pex_8": 0.9, "n_pex_9": 0.4},
+                ovl_caps_fF={("in", "out"): 0.3, ("in", "n_pex_8"): 0.5},
+                lat_caps_fF={("n_pex_8", "n_pex_9"): 0.25},
+                net_res_ohm={"in": 12.0, "out": 8.0, "n_pex_8": 25.0},
+                schematic_path=sch,
+                out_path=out_sch,
+            )
+            spice = out_sch.read_text(encoding="utf-8")
+
+            # F-006: zero floating n_pex_* nodes emitted into schematic back-annotation
+            self.assertNotIn("n_pex_8", spice)
+            self.assertNotIn("n_pex_9", spice)
+            self.assertEqual(info["omitted_unmatched_nets"], ["n_pex_8", "n_pex_9"])
+            self.assertAlmostEqual(info["omitted_cap_fF"], 0.9 + 0.4 + 0.5 + 0.25, places=4)
+            self.assertAlmostEqual(info["omitted_res_ohm"], 25.0, places=4)
+            self.assertIn("* [pa-verify pex] omitted 2 unlabeled internal metal cluster(s)", spice)
+            # Matched port parasitics remain emitted
+            self.assertIn("R_pex_in in in__pex_int 12", spice)
+            self.assertIn("C_pex_gnd_in_a in vss 0.6f", spice)
+            self.assertIn("C_pex_ovl_in_out in out 0.3f", spice)
+
+            # F-007: all * @RNL and // @RNL (plus continuations) stripped, electrical statements preserved
+            self.assertNotIn("@RNL", spice.replace("stripped 10 schematic @RNL comment line(s)", ""))
+            self.assertEqual(info["stripped_rnl_lines"], 10)
+            self.assertIn("* [pa-verify pex] stripped 10 schematic @RNL comment line(s) from extracted netlist", spice)
+            self.assertIn("* Regular electrical header comment", spice)
+            self.assertIn("M1 out__pex_int in__pex_int vss vss nch w=2u l=0.5u", spice)
+            self.assertIn("M2 out__pex_int in__pex_int vdd vdd pch w=4u l=0.5u", spice)
+
+            # Standalone output (no --schematic) keeps all n_pex_* nodes untouched
+            out_sa = root / "amp_standalone.sp"
+            info_sa = pa_verify_cli._emit_pex_spice(
+                top_name="amp",
+                mode="rc",
+                substrate_net="VSS",
+                gnd_caps_fF={"in": 1.2, "n_pex_8": 0.9},
+                ovl_caps_fF={("in", "n_pex_8"): 0.5},
+                lat_caps_fF={},
+                net_res_ohm={"in": 12.0, "n_pex_8": 25.0},
+                schematic_path=None,
+                out_path=out_sa,
+            )
+            sa_spice = out_sa.read_text(encoding="utf-8")
+            self.assertIn("n_pex_8", sa_spice)
+            self.assertEqual(info_sa["omitted_unmatched_nets"], [])
+            self.assertEqual(info_sa["omitted_cap_fF"], 0.0)
+            self.assertEqual(info_sa["omitted_res_ohm"], 0.0)
+            self.assertEqual(info_sa["stripped_rnl_lines"], 0)
+
 
 @unittest.skipUnless(_has_klayout_db(), "klayout.db not installed in current Python environment")
 class PaVerifyPex25DTests(unittest.TestCase):
@@ -360,6 +437,76 @@ class PaVerifyPex25DTests(unittest.TestCase):
             spice_sa = out_sa.read_text(encoding="utf-8")
             self.assertIn(".subckt INV_pex", spice_sa)
             self.assertIn(".ends INV_pex", spice_sa)
+
+    def test_pex_real_layout_omits_unlabeled_island_and_strips_rnl_on_schematic_mode(self) -> None:
+        import klayout.db as db  # type: ignore
+
+        with tempfile.TemporaryDirectory(prefix="pa-test-pex-orphan-") as td:
+            root = Path(td)
+            pdk_dir, pdk_meta, gds_path, sch_path = self._build_fixture(root)
+
+            # Add an unlabeled floating metal island right next to OUT in the GDS
+            ly = db.Layout()
+            ly.read(str(gds_path))
+            top = ly.cell("INV")
+            m1 = ly.find_layer(10, 0)
+            top.shapes(m1).insert(db.Box(3800, 2000, 4800, 7000))
+            ly.write(str(gds_path))
+
+            # Add @RNL records to schematic
+            sch_path.write_text(
+                "* @RNL 0.4\n"
+                ".subckt inv in out vdd vss\n"
+                "* @RNL port &in left\n"
+                "// @RNL port &out right\n"
+                "M1 out in vss vss nch w=1u l=0.2u\n"
+                "M2 out in vdd vdd pch w=2u l=0.2u\n"
+                ".ends inv\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            out_rc = root / "inv_orphan_rc.sp"
+            res_rc = pa_verify_cli.run_pex_extraction(
+                pdk_dir=pdk_dir,
+                pdk_meta=pdk_meta,
+                gds_path=gds_path,
+                out_path=out_rc,
+                schematic_path=sch_path,
+                top_cell="INV",
+                mode="rc",
+                coupling=True,
+            )
+            self.assertTrue(res_rc["ok"])
+            self.assertEqual(len(res_rc["omitted_unmatched_nets"]), 1)
+            self.assertTrue(res_rc["omitted_unmatched_nets"][0].startswith("n_pex_"))
+            self.assertGreater(res_rc["omitted_cap_fF"], 0.0)
+            self.assertGreater(res_rc["omitted_res_ohm"], 0.0)
+            self.assertEqual(res_rc["stripped_rnl_lines"], 3)
+
+            spice_rc = out_rc.read_text(encoding="utf-8")
+            self.assertNotIn("n_pex_", spice_rc)
+            self.assertNotIn("* @RNL", spice_rc)
+            self.assertNotIn("// @RNL", spice_rc)
+            self.assertIn("* [pa-verify pex] omitted 1 unlabeled internal metal cluster(s)", spice_rc)
+            self.assertIn("* [pa-verify pex] stripped 3 schematic @RNL comment line(s) from extracted netlist", spice_rc)
+            self.assertIn("C_pex_gnd_in_a in vss", spice_rc)
+            self.assertIn("R_pex_out out out__pex_int", spice_rc)
+
+            # Standalone mode (no --schematic) still emits the unlabeled n_pex_* cluster
+            out_sa = root / "inv_orphan_sa.sp"
+            res_sa = pa_verify_cli.run_pex_extraction(
+                pdk_dir=pdk_dir,
+                pdk_meta=pdk_meta,
+                gds_path=gds_path,
+                out_path=out_sa,
+                schematic_path=None,
+                top_cell="INV",
+                mode="c",
+                coupling=True,
+            )
+            self.assertEqual(res_sa["omitted_unmatched_nets"], [])
+            self.assertIn("n_pex_", out_sa.read_text(encoding="utf-8"))
 
     def test_parse_real_klayout_lvsdb_match_and_mismatch(self) -> None:
         import klayout.db as db  # type: ignore

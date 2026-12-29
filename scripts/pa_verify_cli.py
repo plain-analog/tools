@@ -745,6 +745,37 @@ def _format_spice_res_ohm(val_ohm: float) -> str:
     return f"{val_ohm:.6g}"
 
 
+_RNL_COMMENT_START_RE = re.compile(r"^\s*(?:\*|//)\s*@RNL(?:\b|$)", re.IGNORECASE)
+_RNL_COMMENT_CONT_RE = re.compile(r"^\s*(?:\*|//)\s*\+")
+
+
+def _strip_rnl_comment_lines(lines: List[str]) -> Tuple[List[str], int]:
+    """Strip `* @RNL` / `// @RNL` records (and their continuations) while keeping electrical SPICE untouched."""
+    kept: List[str] = []
+    stripped = 0
+    in_rnl = False
+    in_rnl_backslash = False
+    for ln in lines:
+        if in_rnl_backslash:
+            stripped += 1
+            in_rnl = True
+            in_rnl_backslash = ln.rstrip().endswith("\\")
+            continue
+        if _RNL_COMMENT_START_RE.match(ln):
+            stripped += 1
+            in_rnl = True
+            in_rnl_backslash = ln.rstrip().endswith("\\")
+            continue
+        if in_rnl and _RNL_COMMENT_CONT_RE.match(ln):
+            stripped += 1
+            in_rnl_backslash = ln.rstrip().endswith("\\")
+            continue
+        in_rnl = False
+        in_rnl_backslash = False
+        kept.append(ln)
+    return kept, stripped
+
+
 def _emit_pex_spice(
     top_name: str,
     mode: str,
@@ -755,43 +786,50 @@ def _emit_pex_spice(
     net_res_ohm: Dict[str, float],
     schematic_path: Optional[Path],
     out_path: Path,
-) -> Tuple[int, int]:
-    """Emit ngspice-simulatable post-layout SPICE file. Returns (cap_count, res_count)."""
+) -> Dict[str, Any]:
+    """Emit ngspice-simulatable post-layout SPICE file and return emission metadata."""
     cap_lines: List[str] = []
     res_lines: List[str] = []
 
     if schematic_path is not None:
-        raw_lines = schematic_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        orig_lines = schematic_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        raw_lines, stripped_rnl_count = _strip_rnl_comment_lines(orig_lines)
         subckt_start = -1
+        subckt_header_end = -1
         subckt_end = -1
         subckt_ports: List[str] = []
         target_lo = top_name.lower()
 
         # Locate matching .subckt (prefer matching top_name, fallback to first .subckt)
-        first_subckt: Optional[Tuple[int, int, List[str]]] = None
+        first_subckt: Optional[Tuple[int, int, int, List[str]]] = None
         i = 0
         while i < len(raw_lines):
             toks = raw_lines[i].strip().split()
             if toks and toks[0].lower() == ".subckt" and len(toks) >= 2:
                 sname = toks[1].lower()
-                ports = toks[2:]
-                j = i + 1
+                ports = [t for t in toks[2:] if "=" not in t]
+                hdr_end = i
+                while hdr_end + 1 < len(raw_lines) and raw_lines[hdr_end + 1].lstrip().startswith("+"):
+                    hdr_end += 1
+                    ctoks = raw_lines[hdr_end].lstrip()[1:].strip().split()
+                    ports.extend(t for t in ctoks if "=" not in t)
+                j = hdr_end + 1
                 while j < len(raw_lines):
                     etoks = raw_lines[j].strip().split()
                     if etoks and etoks[0].lower() == ".ends":
                         break
                     j += 1
                 if first_subckt is None:
-                    first_subckt = (i, j, ports)
+                    first_subckt = (i, hdr_end, j, ports)
                 if sname == target_lo:
-                    subckt_start, subckt_end, subckt_ports = i, j, ports
+                    subckt_start, subckt_header_end, subckt_end, subckt_ports = i, hdr_end, j, ports
                     break
                 i = j + 1
                 continue
             i += 1
 
         if subckt_start < 0 and first_subckt is not None:
-            subckt_start, subckt_end, subckt_ports = first_subckt
+            subckt_start, subckt_header_end, subckt_end, subckt_ports = first_subckt
 
         if subckt_start < 0:
             raise ValueError(f"No .subckt definition found in schematic {schematic_path}")
@@ -802,12 +840,12 @@ def _emit_pex_spice(
             sch_net_map.setdefault(p.lower(), p)
 
         # Count terminal occurrences per net inside .subckt body for clean RC pi-network splitting
-        body_lines = list(raw_lines[subckt_start + 1 : subckt_end])
+        body_lines = list(raw_lines[subckt_header_end + 1 : subckt_end])
         dev_pin_counts = {"m": 4, "q": 3, "j": 3, "r": 2, "c": 2, "l": 2, "d": 2, "v": 2, "i": 2}
         net_occurrences: Dict[str, int] = {}
         for ln in body_lines:
             s = ln.strip()
-            if not s or s.startswith("*") or s.startswith(".") or s.startswith("+"):
+            if not s or s.startswith("*") or s.startswith(".") or s.startswith("+") or s.startswith("//"):
                 continue
             toks = s.split()
             prefix = toks[0][0].lower()
@@ -828,9 +866,18 @@ def _emit_pex_spice(
         sub_lo = substrate_net.lower()
         sch_sub = sch_net_map.get(sub_lo, substrate_net)
         port_set_lo = {p.lower() for p in subckt_ports}
+        active_nets_lo = set(sch_net_map.keys()) | {sub_lo}
+
+        def _is_unmatched_synthetic(n: str) -> bool:
+            lo = n.lower()
+            return lo.startswith("n_pex_") and lo not in active_nets_lo
 
         def _map_net(n: str) -> str:
             return sch_net_map.get(n.lower(), n)
+
+        omitted_nets: set = set()
+        omitted_cap_fF = 0.0
+        omitted_res_ohm = 0.0
 
         # In --mode rc, split non-substrate matched nets into symmetric RC pi-networks
         split_nets: Dict[str, str] = {}
@@ -839,6 +886,10 @@ def _emit_pex_spice(
                 r_val = net_res_ohm[net_name]
                 lo = net_name.lower()
                 if lo == sub_lo or r_val < 0.01:
+                    continue
+                if _is_unmatched_synthetic(net_name):
+                    omitted_nets.add(net_name)
+                    omitted_res_ohm += r_val
                     continue
                 if lo not in sch_net_map:
                     continue
@@ -853,7 +904,7 @@ def _emit_pex_spice(
                 rewired_body: List[str] = []
                 for ln in body_lines:
                     s = ln.strip()
-                    if not s or s.startswith("*") or s.startswith(".") or s.startswith("+"):
+                    if not s or s.startswith("*") or s.startswith(".") or s.startswith("+") or s.startswith("//"):
                         rewired_body.append(ln)
                         continue
                     toks = s.split()
@@ -883,10 +934,14 @@ def _emit_pex_spice(
                     rewired_body.append(" ".join(toks))
                 body_lines = rewired_body
 
-        # Emit grounded capacitors (split 50/50 across pi-model endpoints in --mode rc)
+        # Emit grounded capacitors (omitting unattached synthetic n_pex_* islands to prevent floating singular matrices)
         for net_name in sorted(gnd_caps_fF.keys()):
             c_val = gnd_caps_fF[net_name]
             if c_val <= 1e-6 or net_name.lower() == sub_lo:
+                continue
+            if _is_unmatched_synthetic(net_name):
+                omitted_nets.add(net_name)
+                omitted_cap_fF += c_val
                 continue
             mapped = _map_net(net_name)
             sid = _sanitize_spice_id(mapped)
@@ -902,6 +957,13 @@ def _emit_pex_spice(
             c_val = ovl_caps_fF[(n1, n2)]
             if c_val <= 1e-6:
                 continue
+            if _is_unmatched_synthetic(n1) or _is_unmatched_synthetic(n2):
+                if _is_unmatched_synthetic(n1):
+                    omitted_nets.add(n1)
+                if _is_unmatched_synthetic(n2):
+                    omitted_nets.add(n2)
+                omitted_cap_fF += c_val
+                continue
             m1, m2 = _map_net(n1), _map_net(n2)
             if m1.lower() == m2.lower():
                 continue
@@ -913,6 +975,13 @@ def _emit_pex_spice(
             c_val = lat_caps_fF[(n1, n2)]
             if c_val <= 1e-6:
                 continue
+            if _is_unmatched_synthetic(n1) or _is_unmatched_synthetic(n2):
+                if _is_unmatched_synthetic(n1):
+                    omitted_nets.add(n1)
+                if _is_unmatched_synthetic(n2):
+                    omitted_nets.add(n2)
+                omitted_cap_fF += c_val
+                continue
             m1, m2 = _map_net(n1), _map_net(n2)
             if m1.lower() == m2.lower():
                 continue
@@ -920,21 +989,41 @@ def _emit_pex_spice(
                 f"C_pex_lat_{_sanitize_spice_id(m1)}_{_sanitize_spice_id(m2)} {m1} {m2} {_format_spice_cap_fF(c_val)}"
             )
 
+        pex_notes: List[str] = []
+        if stripped_rnl_count > 0:
+            pex_notes.append(
+                f"* [pa-verify pex] stripped {stripped_rnl_count} schematic @RNL comment line(s) from extracted netlist"
+            )
+        if omitted_nets:
+            pex_notes.append(
+                f"* [pa-verify pex] omitted {len(omitted_nets)} unlabeled internal metal cluster(s) "
+                f"(total C={round(omitted_cap_fF, 4):.6g} fF, R={round(omitted_res_ohm, 4):.6g} ohm) "
+                "not matched to schematic nets"
+            )
+
         pex_block = [
             "* --- PlainAnalog pa-verify pex (2.5D) ---",
+            *pex_notes,
             *res_lines,
             *cap_lines,
             "* --- End pa-verify pex ---",
         ]
         out_lines = [
-            *raw_lines[: subckt_start + 1],
+            *raw_lines[: subckt_header_end + 1],
             *body_lines,
             *pex_block,
             *raw_lines[subckt_end:],
         ]
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8", newline="\n")
-        return len(cap_lines), len(res_lines)
+        return {
+            "capacitors_count": len(cap_lines),
+            "resistors_count": len(res_lines),
+            "omitted_unmatched_nets": sorted(omitted_nets),
+            "omitted_cap_fF": round(omitted_cap_fF, 4),
+            "omitted_res_ohm": round(omitted_res_ohm, 4),
+            "stripped_rnl_lines": stripped_rnl_count,
+        }
 
     # Standalone parasitic subcircuit output (when --schematic is omitted)
     sub_lo = substrate_net.lower()
@@ -995,7 +1084,14 @@ def _emit_pex_spice(
     ]
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    return len(cap_lines), len(res_lines)
+    return {
+        "capacitors_count": len(cap_lines),
+        "resistors_count": len(res_lines),
+        "omitted_unmatched_nets": [],
+        "omitted_cap_fF": 0.0,
+        "omitted_res_ohm": 0.0,
+        "stripped_rnl_lines": 0,
+    }
 
 
 def run_pex_extraction(
@@ -1292,7 +1388,7 @@ def run_pex_extraction(
             if r_total >= 0.01:
                 net_res_ohm[nname] = round(r_total, 4)
 
-    cap_count, res_count = _emit_pex_spice(
+    emit_info = _emit_pex_spice(
         top_name=cell_name,
         mode=mode,
         substrate_net=substrate_net,
@@ -1303,6 +1399,8 @@ def run_pex_extraction(
         schematic_path=schematic_path,
         out_path=out_path,
     )
+    cap_count = int(emit_info["capacitors_count"])
+    res_count = int(emit_info["resistors_count"])
 
     # Per-net total capacitance summary (grounded + coupling attached to each net)
     per_net_cap: Dict[str, float] = {}
@@ -1335,6 +1433,10 @@ def run_pex_extraction(
         "total_cap_fF": total_cap_fF,
         "capacitors_count": cap_count,
         "resistors_count": res_count,
+        "omitted_unmatched_nets": emit_info["omitted_unmatched_nets"],
+        "omitted_cap_fF": emit_info["omitted_cap_fF"],
+        "omitted_res_ohm": emit_info["omitted_res_ohm"],
+        "stripped_rnl_lines": emit_info["stripped_rnl_lines"],
         "per_net_cap_fF": per_net_cap_rounded,
         "per_net_res_ohm": {k: net_res_ohm[k] for k in sorted(net_res_ohm)},
         "out_file": str(out_path.resolve()),

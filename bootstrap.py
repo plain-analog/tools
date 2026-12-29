@@ -344,13 +344,14 @@ def download_verified(
 
 
 def write_env_scripts(prefix: Path) -> Dict[str, str]:
-    """Write <prefix>/env.sh and <prefix>/env.ps1 for immediate shell activation."""
+    """Write <prefix>/env.sh, <prefix>/env.ps1, and <prefix>/env.cmd for immediate shell activation."""
     prefix.mkdir(parents=True, exist_ok=True)
     posix_prefix = prefix.as_posix()
     sh_path = prefix / "env.sh"
     sh_content = (
         f'# PlainAnalog environment activation (run: . "{posix_prefix}/env.sh")\n'
         f'export PLAIN_ANALOG_HOME="{posix_prefix}"\n'
+        'export SPICE_SCRIPTS="${SPICE_SCRIPTS:-${PLAIN_ANALOG_HOME}/share/ngspice/scripts}"\n'
         'case ":${PATH}:" in\n'
         '  *":${PLAIN_ANALOG_HOME}/bin:"*) ;;\n'
         '  *) export PATH="${PLAIN_ANALOG_HOME}/bin:${PATH}" ;;\n'
@@ -364,13 +365,26 @@ def write_env_scripts(prefix: Path) -> Dict[str, str]:
     ps_content = (
         f'# PlainAnalog environment activation (dot-source: . "{win_prefix}\\env.ps1")\r\n'
         f'$env:PLAIN_ANALOG_HOME = "{win_prefix}"\r\n'
+        'if (-not $env:SPICE_SCRIPTS) {\r\n'
+        '    $env:SPICE_SCRIPTS = Join-Path $env:PLAIN_ANALOG_HOME "share\\ngspice\\scripts"\r\n'
+        '}\r\n'
         '$paBin = Join-Path $env:PLAIN_ANALOG_HOME "bin"\r\n'
         'if (($env:Path -split ";") -notcontains $paBin) {\r\n'
         '    $env:Path = "$paBin;$env:Path"\r\n'
         '}\r\n'
     )
     ps_path.write_text(ps_content, encoding="utf-8", newline="")
-    return {"sh": str(sh_path), "ps1": str(ps_path)}
+
+    cmd_path = prefix / "env.cmd"
+    cmd_content = (
+        "@echo off\r\n"
+        f'REM PlainAnalog environment activation (run: call "{win_prefix}\\env.cmd")\r\n'
+        f'set "PLAIN_ANALOG_HOME={win_prefix}"\r\n'
+        'if not defined SPICE_SCRIPTS set "SPICE_SCRIPTS=%PLAIN_ANALOG_HOME%\\share\\ngspice\\scripts"\r\n'
+        'echo ;%PATH%; | findstr /I /C:";%PLAIN_ANALOG_HOME%\\bin;" >nul || set "PATH=%PLAIN_ANALOG_HOME%\\bin;%PATH%"\r\n'
+    )
+    cmd_path.write_text(cmd_content, encoding="utf-8", newline="")
+    return {"sh": str(sh_path), "ps1": str(ps_path), "cmd": str(cmd_path)}
 
 
 def detect_posix_shell_profile(home: Optional[Path] = None) -> Path:
@@ -2227,6 +2241,58 @@ def probe_skills(
     return report
 
 
+def _probe_pdk_models_overlay(
+    pid: str, pdir: Path, pmeta: Dict[str, Any]
+) -> Tuple[Optional[str], Dict[str, Any], Optional[str]]:
+    """Inspect whether an adapter PDK declaring external device models has its models overlay populated."""
+    caps = pmeta.get("capabilities")
+    models_cap = caps.get("models") if isinstance(caps, dict) else None
+    if not isinstance(models_cap, dict) or str(models_cap.get("status") or "").lower() != "external":
+        return None, {}, None
+
+    upstream_rel = str(pmeta.get("upstream") or "upstream.json")
+    upstream_path = pdir / upstream_rel
+    target_rels: List[str] = []
+    if upstream_path.is_file():
+        try:
+            up_meta = json.loads(upstream_path.read_text(encoding="utf-8"))
+            for ov in up_meta.get("overlays") or []:
+                if isinstance(ov, dict) and isinstance(ov.get("target_path"), str) and ov["target_path"].strip():
+                    target_rels.append(ov["target_path"].strip())
+        except Exception:
+            pass
+    if not target_rels:
+        target_rels = ["frontend/models"]
+
+    populated = True
+    for rel in target_rels:
+        tdir = pdir / rel
+        if not tdir.is_dir():
+            populated = False
+            break
+        has_real_file = any(
+            p.is_file() and p.name not in (".gitkeep", ".keep")
+            for p in tdir.rglob("*")
+        )
+        if not has_real_file:
+            populated = False
+            break
+
+    extra: Dict[str, Any] = {
+        "models_overlay": "present" if populated else "missing",
+        "upstream_manifest": str(upstream_path) if upstream_path.is_file() else upstream_rel,
+    }
+    if populated:
+        return "present", extra, None
+
+    ref_hint = str(upstream_path) if upstream_path.is_file() else f"{pdir / 'upstream.json'}"
+    warn_msg = (
+        f"PDK '{pid}' declares external device models (capabilities.models.status='external') but "
+        f"{', '.join(target_rels)} is missing or empty; see {ref_hint} to fetch/overlay device models before running ngspice."
+    )
+    return "missing", extra, warn_msg
+
+
 def run_doctor(
     manifest: Dict[str, Any],
     prefix: Path,
@@ -2429,13 +2495,19 @@ def run_doctor(
             try:
                 pmeta = json.loads(pjson.read_text(encoding="utf-8"))
                 valid = pmeta.get("schema") == PDK_SCHEMA
+                pdk_details: Dict[str, Any] = {"id": pmeta.get("id", pid)}
+                if valid:
+                    _, overlay_details, overlay_warn = _probe_pdk_models_overlay(pid, pdir, pmeta)
+                    pdk_details.update(overlay_details)
+                    if overlay_warn:
+                        warnings.append(overlay_warn)
                 pdks_report[pid] = {
                     "status": "ok" if valid else "invalid",
                     "default": is_default,
                     "path": str(pdir),
                     "schema": pmeta.get("schema"),
                     "version": pmeta.get("version"),
-                    "details": {"id": pmeta.get("id", pid)},
+                    "details": pdk_details,
                 }
                 if not valid:
                     errors.append(f"PDK '{pid}' has unexpected schema {pmeta.get('schema')!r}")
@@ -2473,6 +2545,7 @@ def run_doctor(
 
     env_sh = prefix / "env.sh"
     env_ps1 = prefix / "env.ps1"
+    env_cmd = prefix / "env.cmd"
     return {
         "schema": DOCTOR_SCHEMA,
         "ok": len(errors) == 0,
@@ -2488,6 +2561,7 @@ def run_doctor(
         "env_scripts": {
             "sh": str(env_sh) if env_sh.is_file() else None,
             "ps1": str(env_ps1) if env_ps1.is_file() else None,
+            "cmd": str(env_cmd) if env_cmd.is_file() else None,
         },
         "tools": tools_report,
         "skills": skills_report,
