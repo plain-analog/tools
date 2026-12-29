@@ -93,7 +93,8 @@ Default prefix is `~/.plain-analog` (override via `PLAIN_ANALOG_HOME` or `--pref
 ## CLI Reference (`bootstrap.py`)
 
 - `python3 bootstrap.py verify-manifest [--check-urls] [--json]` — validate `manifest.json` and `skills/index.json` SHA-256 digests.
-- `python3 bootstrap.py install [--mode auto|online|offline] [--bundle PATH] [--profile minimal|full] [--no-path] [--no-skills] [--skills-target auto|none|codex|claude|agents|project] [--skills-dir DIR] [--dry-run] [--json]` — full turnkey install.
+- `python3 bootstrap.py install [--mode auto|online|offline] [--bundle PATH] [--profile minimal|full] [--no-path] [--no-skills] [--skills-target auto|none|codex|claude|agents|project] [--skills-dir DIR] [--dry-run] [--quiet] [--json]` — full turnkey install.
+- `python3 bootstrap.py upgrade [--prefix DIR] [--profile minimal|full] [--bundle PATH] [--no-path] [--skills-target ...] [--skills-dir DIR] [--dry-run] [--quiet] [--json]` — in-place upgrade reusing `<prefix>/.cache` (SHA-256 verified), preserving the prior profile from `<prefix>/installed.json`, cleanly replacing upgraded viewers and PDKs, and refreshing previously recorded managed targets in `<prefix>/skills/deployed.json`.
 - `python3 bootstrap.py install-skills [--skills-target ...] [--skills-dir DIR] [--local-skill NAME=PATH] [--json]` — install/verify skills and sync to coding-agent harnesses.
 - `python3 bootstrap.py doctor [--prefix DIR] [--strict] [--ignore-skills] [--json]` — verify tools, engines, skills, and PDKs (`plain-analog-doctor/1`; automatically marks skills `"skipped"` when the prefix was installed with `--no-skills`, unless `--strict` is set without `--ignore-skills`).
 - `python3 bootstrap.py env [--prefix DIR] [--remove] [--shell-profile PATH] [--json]` — apply or cleanly revert PATH / shell profile configuration.
@@ -101,6 +102,23 @@ Default prefix is `~/.plain-analog` (override via `PLAIN_ANALOG_HOME` or `--pref
 - `python3 bootstrap.py render-compat [--check]` — regenerate (or verify) `COMPATIBILITY.md` from `manifest.json`.
 - `python3 bootstrap.py bundle --platform <target> --out <dir>` — build Lite Edition and self-installing Full Offline Bundle + `SHA256SUMS`.
 - `python3 scripts/sync_upstream.py [--check | --apply | --prune-rolling] [--json]` — audit/sync pinned upstream releases into `manifest.json`, `skills/index.json`, and `COMPATIBILITY.md`, or prune old dated rolling releases.
+
+## Upgrading In Place
+
+To pick up newer pinned tool, engine, skill, or PDK releases without reinstalling from scratch, use `bootstrap.py upgrade`:
+
+```bash
+# Online rolling upgrade from a cloned tools repo
+git -C /path/to/plain-analog-tools pull --ff-only
+python3 /path/to/plain-analog-tools/bootstrap.py upgrade --json
+
+# Offline upgrade from a newer Full Offline Bundle archive or extracted folder
+python3 bootstrap.py upgrade --bundle /path/to/plainanalog-tools-<ver>-<platform>.tar.gz --json
+```
+
+- **SHA-256 Cache Reuse**: Unchanged archives already present in `<prefix>/.cache` are verified by filename + SHA-256 and reused without re-downloading.
+- **Profile & Skill Target Preservation**: Reads `<prefix>/installed.json` to preserve your prior `--profile` (`minimal` or `full`, defaulting to `minimal`) and reads `<prefix>/skills/deployed.json` to refresh only previously recorded managed skill target directories (skipping deleted or unmanaged directories without creating new targets).
+- **Clean In-Place Replacement**: Upgraded viewers (`engines/<viewer>/`) and PDKs (`pdks/<id>/`) are staged and swapped cleanly so stale versioned executables or deleted files from older releases never linger, while failed downloads/extractions leave the prior installation intact.
 
 ## Rolling Auto-Releases & Cryptographic Verification
 

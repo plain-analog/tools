@@ -33,6 +33,18 @@ If tools or skills are missing, consult `INSTALL_FOR_AGENTS.md` or run:
 python3 bootstrap.py install --profile minimal --skills-target auto --json
 ```
 
+### Upgrading In Place
+
+To refresh an existing prefix to newer rolling releases (reusing `<prefix>/.cache` via SHA-256, preserving your prior profile from `<prefix>/installed.json`, and refreshing existing managed targets in `<prefix>/skills/deployed.json`):
+
+```bash
+# Online rolling upgrade
+git -C /path/to/plain-analog-tools pull --ff-only && python3 /path/to/plain-analog-tools/bootstrap.py upgrade --json
+
+# Offline bundle upgrade
+python3 bootstrap.py upgrade --bundle /path/to/plainanalog-tools-<ver>-<platform>.tar.gz --json
+```
+
 ---
 
 ## 2. Sub-Skill Routing Matrix

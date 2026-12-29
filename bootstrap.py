@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -1025,6 +1026,60 @@ def install_local_bin_override(
         return {"source": "local-dir", "origin": str(src_path), "binaries": sorted(copied)}
 
     raise RuntimeError(f"Unsupported --local-bin path for {tool_id}: {src_path}")
+
+
+def _replace_dir_atomically(stage_dir: Path, target_dir: Path) -> None:
+    """Atomically swap `stage_dir` into `target_dir` (same parent) without wiping `target_dir` on failure."""
+    if not target_dir.exists():
+        stage_dir.rename(target_dir)
+        return
+    parent = target_dir.parent
+    suffix = f"{os.getpid()}-{int(time.time() * 1_000_000)}"
+    backup_dir = parent / f".{target_dir.name}.old-{suffix}"
+    counter = 0
+    while backup_dir.exists():
+        counter += 1
+        backup_dir = parent / f".{target_dir.name}.old-{suffix}-{counter}"
+    target_dir.rename(backup_dir)
+    try:
+        stage_dir.rename(target_dir)
+    except Exception:
+        try:
+            backup_dir.rename(target_dir)
+        except Exception:
+            pass
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        raise
+    shutil.rmtree(backup_dir, ignore_errors=True)
+
+
+def install_viewer_artifact(
+    tid: str, art: Dict[str, Any], arc_path: Path, prefix: Path, quiet: bool
+) -> Path:
+    """Stage and atomically replace `<prefix>/engines/<tid>/` so old viewer files never linger on upgrade.
+
+    If extraction or copy fails, any existing `<prefix>/engines/<tid>/` installation is preserved intact.
+    """
+    engines_dir = prefix / "engines"
+    engines_dir.mkdir(parents=True, exist_ok=True)
+    vdir = engines_dir / tid
+    stage_dir = Path(tempfile.mkdtemp(prefix=f".{tid}.stage-", dir=str(engines_dir)))
+    try:
+        arc_type = str(art.get("archive_type") or "").lower()
+        if arc_type == "zip":
+            safe_extract_zip(arc_path, stage_dir)
+        elif arc_type in ("tar.gz", "tgz"):
+            safe_extract_tar(arc_path, stage_dir)
+        else:
+            dst = stage_dir / art["filename"]
+            shutil.copy2(arc_path, dst)
+            mark_executable(dst)
+    except Exception:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        raise
+    _replace_dir_atomically(stage_dir, vdir)
+    log_info(f"  [installed] {tid} -> {vdir}", quiet)
+    return vdir
 
 
 def install_local_pdk(pdk_id: str, src_dir: Path, prefix: Path, quiet: bool) -> Dict[str, Any]:
@@ -2442,6 +2497,146 @@ def run_doctor(
     }
 
 
+def load_deployed_managed_skill_dirs(prefix: Path) -> Optional[List[Path]]:
+    """Read `<prefix>/skills/deployed.json` and return existing target dirs holding PlainAnalog-managed skills.
+
+    Returns `None` when `deployed.json` does not exist (no prior sync ledger). Returns a list
+    (possibly empty) when `deployed.json` exists, skipping any deleted or unmanaged directories
+    so `upgrade` never recreates deleted folders or pollutes unmanaged user directories.
+    """
+    deployed_file = prefix / "skills" / "deployed.json"
+    if not deployed_file.is_file():
+        return None
+    try:
+        ddata = json.loads(deployed_file.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(ddata, dict):
+        return None
+
+    candidates: List[Path] = []
+    seen: set = set()
+
+    def _add_candidate(p: Path) -> None:
+        try:
+            rp = p.expanduser().resolve()
+        except Exception:
+            rp = p
+        key = str(rp)
+        if key not in seen:
+            seen.add(key)
+            candidates.append(rp)
+
+    raw_targets = ddata.get("targets")
+    if isinstance(raw_targets, list):
+        for entry in raw_targets:
+            if isinstance(entry, str) and entry.strip():
+                _add_candidate(Path(entry))
+
+    raw_skills = ddata.get("skills")
+    if isinstance(raw_skills, dict):
+        for paths in raw_skills.values():
+            if not isinstance(paths, list):
+                continue
+            for p_str in paths:
+                if isinstance(p_str, str) and p_str.strip():
+                    # <target_dir>/<skill_dir>/SKILL.md -> parent.parent is <target_dir>
+                    _add_candidate(Path(p_str).parent.parent)
+
+    managed_dirs: List[Path] = []
+    for tdir in candidates:
+        if not tdir.is_dir():
+            continue
+        try:
+            has_managed = any(child.is_dir() and is_managed_skill_dir(child) for child in tdir.iterdir())
+        except OSError:
+            has_managed = False
+        if has_managed:
+            managed_dirs.append(tdir)
+    return managed_dirs
+
+
+def resolve_upgrade_options(
+    prefix: Path,
+    manifest: Dict[str, Any],
+    *,
+    explicit_profile: Optional[str],
+    explicit_pdk: str,
+    explicit_skills_targets: List[str],
+    explicit_skills_dirs: List[Path],
+    explicit_skip_skills: bool,
+    explicit_no_path: bool,
+    explicit_shell_profile: Optional[Path],
+    local_skills: Dict[str, Path],
+) -> Dict[str, Any]:
+    """Derive smart in-place upgrade defaults from `<prefix>/installed.json` and `skills/deployed.json`."""
+    ledger = load_installed_ledger(prefix)
+    profiles = manifest.get("profiles") or {}
+
+    prev_profile = ledger.get("profile") if ledger.get("profile") in profiles else None
+    effective_profile = explicit_profile or prev_profile or "minimal"
+
+    if explicit_pdk:
+        requested_pdks = [p.strip() for p in explicit_pdk.split(",") if p.strip()]
+    elif explicit_profile is None and isinstance(ledger.get("installed_pdks"), dict):
+        prof_pdks = list((profiles.get(effective_profile) or {}).get("pdks", []))
+        merged_pdks = list(prof_pdks)
+        for pid, pinfo in ledger["installed_pdks"].items():
+            if (
+                pid in (manifest.get("pdks") or {})
+                and pid not in merged_pdks
+                and (not isinstance(pinfo, dict) or pinfo.get("source") != "local-pdk")
+            ):
+                merged_pdks.append(pid)
+        requested_pdks = merged_pdks if merged_pdks != prof_pdks else []
+    else:
+        requested_pdks = []
+
+    refreshed_skill_dirs: List[Path] = []
+    if explicit_skip_skills:
+        skip_skills = True
+        skills_targets: List[str] = []
+        skills_dirs: List[Path] = []
+    elif explicit_skills_targets or explicit_skills_dirs:
+        skip_skills = False
+        skills_targets = list(explicit_skills_targets)
+        skills_dirs = list(explicit_skills_dirs)
+    elif ledger.get("skills_installed") is False and not local_skills:
+        skip_skills = True
+        skills_targets = []
+        skills_dirs = []
+    else:
+        skip_skills = False
+        managed_dirs = load_deployed_managed_skill_dirs(prefix)
+        if managed_dirs is not None:
+            skills_targets = ["none"]
+            skills_dirs = managed_dirs
+            refreshed_skill_dirs = list(managed_dirs)
+        else:
+            skills_targets = []
+            skills_dirs = []
+
+    if explicit_no_path:
+        configure_path = False
+    elif explicit_shell_profile is not None:
+        configure_path = True
+    elif isinstance(ledger.get("path_config"), dict) and ledger["path_config"].get("action") == "skipped":
+        configure_path = False
+    else:
+        configure_path = True
+
+    return {
+        "profile": effective_profile,
+        "requested_pdks": requested_pdks,
+        "skip_skills": skip_skills,
+        "skills_targets": skills_targets,
+        "skills_dirs": skills_dirs,
+        "configure_path": configure_path,
+        "preserved_from_ledger": bool(ledger),
+        "refreshed_skill_dirs": [str(p) for p in refreshed_skill_dirs],
+    }
+
+
 def write_installed_ledger(prefix: Path, payload: Dict[str, Any]) -> None:
     prefix.mkdir(parents=True, exist_ok=True)
     ledger = prefix / "installed.json"
@@ -2653,14 +2848,7 @@ def cmd_install_online(
                     quiet=quiet,
                     expected_size=art.get("size"),
                 )
-                vdir = prefix / "engines" / tid
-                vdir.mkdir(parents=True, exist_ok=True)
-                if art["archive_type"] == "zip":
-                    safe_extract_zip(arc, vdir)
-                else:
-                    dst = vdir / art["filename"]
-                    shutil.copy2(arc, dst)
-                    mark_executable(dst)
+                vdir = install_viewer_artifact(tid, art, arc, prefix, quiet)
                 installed_tools[tid] = {"version": spec["version"], "path": str(vdir), "sha256": art["sha256"]}
             continue
 
@@ -2857,8 +3045,8 @@ def cmd_install_offline(
             )
 
         if not dry_run:
-            # Copy bin/, lib/, share/, pdks/ (skills handled via install_skills_into_prefix so markers & sync work)
-            for sub in ("bin", "lib", "share", "pdks"):
+            # Copy bin/, lib/, share/ (skills handled via install_skills_into_prefix so markers & sync work)
+            for sub in ("bin", "lib", "share"):
                 src_sub = root / sub
                 if src_sub.is_dir():
                     dst_sub = prefix / sub
@@ -2867,6 +3055,23 @@ def cmd_install_offline(
                         for f in dst_sub.iterdir():
                             if f.is_file():
                                 mark_executable(f)
+
+            # Replace each bundled PDK subdirectory cleanly so deleted files from older PDK versions never linger
+            src_pdks = root / "pdks"
+            if src_pdks.is_dir():
+                dst_pdks = prefix / "pdks"
+                dst_pdks.mkdir(parents=True, exist_ok=True)
+                for src_pdk in sorted(src_pdks.iterdir()):
+                    if not src_pdk.is_dir():
+                        continue
+                    dst_pdk = dst_pdks / src_pdk.name
+                    stage_pdk = Path(tempfile.mkdtemp(prefix=f".{src_pdk.name}.stage-", dir=str(dst_pdks)))
+                    try:
+                        shutil.copytree(src_pdk, stage_pdk, dirs_exist_ok=True)
+                    except Exception:
+                        shutil.rmtree(stage_pdk, ignore_errors=True)
+                        raise
+                    _replace_dir_atomically(stage_pdk, dst_pdk)
 
             if not is_windows_platform(plat):
                 ng_real = prefix / "lib" / "ngspice" / "bin" / "ngspice"
@@ -3377,6 +3582,51 @@ def print_doctor_human(report: Dict[str, Any]) -> None:
             print(f"    x {e}")
 
 
+def _add_install_common_args(p_sub: argparse.ArgumentParser, *, profile_default: Optional[str]) -> None:
+    p_sub.add_argument(
+        "--mode",
+        choices=["auto", "online", "offline"],
+        default="auto",
+        help="Install mode: auto (default; self-detects extracted offline bundle), online, or offline",
+    )
+    p_sub.add_argument("--bundle", type=Path, help="Offline bundle archive or directory (implies offline mode)")
+    p_sub.add_argument(
+        "--profile",
+        choices=["minimal", "full"],
+        default=profile_default,
+        help=(
+            "Toolchain profile (default: minimal)"
+            if profile_default is not None
+            else "Profile override (default: preserve prior profile from installed.json, or 'minimal')"
+        ),
+    )
+    p_sub.add_argument("--pdk", default="", help="Comma-separated PDK IDs (overrides profile default PDKs)")
+    p_sub.add_argument("--local-bin", action="append", default=[], metavar="NAME=PATH", help="Local binary/dir/archive override")
+    p_sub.add_argument("--local-pdk", action="append", default=[], metavar="ID=PATH", help="Local PDK directory override")
+    p_sub.add_argument("--local-skill", action="append", default=[], metavar="NAME=PATH", help="Local skill dir/archive override")
+    p_sub.add_argument("--prefix", help="Install prefix (default: $PLAIN_ANALOG_HOME or ~/.plain-analog)")
+    p_sub.add_argument("--no-skills", "--skip-skills", dest="skip_skills", action="store_true", help="Skip installing skills")
+    p_sub.add_argument(
+        "--skills-target",
+        action="append",
+        default=[],
+        help="Agent harness target(s) for skill sync: auto (default unless --skills-dir is set), none, codex, claude, agents, project",
+    )
+    p_sub.add_argument(
+        "--skills-dir",
+        action="append",
+        default=[],
+        type=Path,
+        help="Custom agent skills directory (repeatable; disables implicit 'auto' sync unless --skills-target is also passed)",
+    )
+    p_sub.add_argument("--no-path", action="store_true", help="Do not modify user PATH or shell profile")
+    p_sub.add_argument("--shell-profile", type=Path, help="Explicit POSIX shell profile file to update (overrides auto-detection)")
+    p_sub.add_argument("--build-ngspice", action="store_true", help="On Linux/macOS online mode, compile minimal ngspice from verified source")
+    p_sub.add_argument("--dry-run", action="store_true", help="Resolve plan without downloading or writing files")
+    p_sub.add_argument("-q", "--quiet", action="store_true", help="Suppress progress logs")
+    p_sub.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="bootstrap.py",
@@ -3387,38 +3637,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     # install
     p_inst = sub.add_parser("install", help="Install PlainAnalog tools, engines, skills, and PDKs")
-    p_inst.add_argument(
-        "--mode",
-        choices=["auto", "online", "offline"],
-        default="auto",
-        help="Install mode: auto (default; self-detects extracted offline bundle), online, or offline",
+    _add_install_common_args(p_inst, profile_default="minimal")
+
+    # upgrade
+    p_upg = sub.add_parser(
+        "upgrade",
+        help="Upgrade an existing PlainAnalog prefix in place (preserves profile and refreshes managed skill targets)",
     )
-    p_inst.add_argument("--bundle", type=Path, help="Offline bundle archive or directory (implies offline mode)")
-    p_inst.add_argument("--profile", choices=["minimal", "full"], default="minimal")
-    p_inst.add_argument("--pdk", default="", help="Comma-separated PDK IDs (overrides profile default PDKs)")
-    p_inst.add_argument("--local-bin", action="append", default=[], metavar="NAME=PATH", help="Local binary/dir/archive override")
-    p_inst.add_argument("--local-pdk", action="append", default=[], metavar="ID=PATH", help="Local PDK directory override")
-    p_inst.add_argument("--local-skill", action="append", default=[], metavar="NAME=PATH", help="Local skill dir/archive override")
-    p_inst.add_argument("--prefix", help="Install prefix (default: $PLAIN_ANALOG_HOME or ~/.plain-analog)")
-    p_inst.add_argument("--no-skills", "--skip-skills", dest="skip_skills", action="store_true", help="Skip installing skills")
-    p_inst.add_argument(
-        "--skills-target",
-        action="append",
-        default=[],
-        help="Agent harness target(s) for skill sync: auto (default unless --skills-dir is set), none, codex, claude, agents, project",
-    )
-    p_inst.add_argument(
-        "--skills-dir",
-        action="append",
-        default=[],
-        type=Path,
-        help="Custom agent skills directory (repeatable; disables implicit 'auto' sync unless --skills-target is also passed)",
-    )
-    p_inst.add_argument("--no-path", action="store_true", help="Do not modify user PATH or shell profile")
-    p_inst.add_argument("--shell-profile", type=Path, help="Explicit POSIX shell profile file to update (overrides auto-detection)")
-    p_inst.add_argument("--build-ngspice", action="store_true", help="On Linux/macOS online mode, compile minimal ngspice from verified source")
-    p_inst.add_argument("--dry-run", action="store_true", help="Resolve plan without downloading or writing files")
-    p_inst.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+    _add_install_common_args(p_upg, profile_default=None)
 
     # install-skills
     p_sk = sub.add_parser("install-skills", help="Fetch, verify, install, and sync PlainAnalog agent skills")
@@ -3440,6 +3666,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Custom agent skills directory (repeatable; disables implicit 'auto' sync unless --skills-target is also passed)",
     )
     p_sk.add_argument("--dry-run", action="store_true", help="Preview skill plan without modifying disk")
+    p_sk.add_argument("-q", "--quiet", action="store_true", help="Suppress progress logs")
     p_sk.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
 
     # doctor
@@ -3594,7 +3821,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         prefix = resolve_prefix(args.prefix)
         local_skills = parse_kv_overrides(args.local_skill)
         eff_mode, bundle_path, _ = resolve_install_mode(args.mode, args.bundle)
-        quiet = bool(args.as_json)
+        quiet = bool(args.as_json or args.quiet)
         if eff_mode == "offline" and bundle_path is not None and bundle_path.is_file():
             with tempfile.TemporaryDirectory(prefix="pa-skills-bundle-") as td:
                 root = Path(td) / "bundle"
@@ -3649,13 +3876,43 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print(f"Synced targets: {', '.join(res['target_dirs'])}")
         return 0 if res.get("ok") else 1
 
-    if args.command == "install":
+    if args.command in ("install", "upgrade"):
         prefix = resolve_prefix(args.prefix)
         local_bins = parse_kv_overrides(args.local_bin)
         local_pdks = parse_kv_overrides(args.local_pdk)
         local_skills = parse_kv_overrides(args.local_skill)
-        quiet = bool(args.as_json)
+        quiet = bool(args.as_json or args.quiet)
         eff_mode, bundle_path, auto_detected = resolve_install_mode(args.mode, args.bundle)
+        is_upgrade = args.command == "upgrade"
+
+        if is_upgrade:
+            upg = resolve_upgrade_options(
+                prefix,
+                manifest,
+                explicit_profile=args.profile,
+                explicit_pdk=args.pdk,
+                explicit_skills_targets=args.skills_target,
+                explicit_skills_dirs=args.skills_dir,
+                explicit_skip_skills=args.skip_skills,
+                explicit_no_path=args.no_path,
+                explicit_shell_profile=args.shell_profile,
+                local_skills=local_skills,
+            )
+            eff_profile = upg["profile"]
+            req_pdks = upg["requested_pdks"]
+            eff_skip_skills = upg["skip_skills"]
+            eff_skills_targets = upg["skills_targets"]
+            eff_skills_dirs = upg["skills_dirs"]
+            eff_configure_path = upg["configure_path"]
+        else:
+            upg = None
+            eff_profile = args.profile
+            req_pdks = [p.strip() for p in args.pdk.split(",") if p.strip()]
+            eff_skip_skills = args.skip_skills
+            eff_skills_targets = args.skills_target
+            eff_skills_dirs = args.skills_dir
+            eff_configure_path = not args.no_path
+
         if eff_mode == "offline":
             assert bundle_path is not None
             res = cmd_install_offline(
@@ -3667,38 +3924,46 @@ def main(argv: Optional[List[str]] = None) -> int:
                 local_bins=local_bins,
                 local_pdks=local_pdks,
                 local_skills=local_skills,
-                skip_skills=args.skip_skills,
-                skills_targets=args.skills_target,
-                skills_dirs=args.skills_dir,
-                configure_path=not args.no_path,
+                skip_skills=eff_skip_skills,
+                skills_targets=eff_skills_targets,
+                skills_dirs=eff_skills_dirs,
+                configure_path=eff_configure_path,
                 shell_profile=args.shell_profile,
                 dry_run=args.dry_run,
                 quiet=quiet,
             )
         else:
-            req_pdks = [p.strip() for p in args.pdk.split(",") if p.strip()]
             res = cmd_install_online(
                 manifest=manifest,
                 skills_index=skills_index,
                 prefix=prefix,
-                profile_name=args.profile,
+                profile_name=eff_profile,
                 requested_pdks=req_pdks,
                 local_bins=local_bins,
                 local_pdks=local_pdks,
                 local_skills=local_skills,
-                skip_skills=args.skip_skills,
-                skills_targets=args.skills_target,
-                skills_dirs=args.skills_dir,
-                configure_path=not args.no_path,
+                skip_skills=eff_skip_skills,
+                skills_targets=eff_skills_targets,
+                skills_dirs=eff_skills_dirs,
+                configure_path=eff_configure_path,
                 shell_profile=args.shell_profile,
                 build_ngspice=args.build_ngspice,
                 dry_run=args.dry_run,
                 quiet=quiet,
             )
+        if is_upgrade and upg is not None:
+            res["upgrade"] = {
+                "profile": eff_profile,
+                "preserved_from_ledger": upg["preserved_from_ledger"],
+                "refreshed_skill_dirs": upg["refreshed_skill_dirs"],
+            }
+            if not args.dry_run:
+                write_installed_ledger(prefix, res)
         if args.as_json:
             print(json.dumps(res, indent=2))
-        else:
-            print(f"\nInstall complete ({res['mode']}, prefix={res['prefix']}).")
+        elif not args.quiet:
+            verb = "Upgrade" if is_upgrade else "Install"
+            print(f"\n{verb} complete ({res['mode']}, prefix={res['prefix']}).")
             if res.get("env_scripts"):
                 if os.name == "nt":
                     print(f'Activate in this PowerShell now : . "{res["env_scripts"]["ps1"]}"')

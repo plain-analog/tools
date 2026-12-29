@@ -141,7 +141,32 @@ Verifies manifest integrity, `COMPATIBILITY.md` sync, `doctor --json` schema, al
 
 ---
 
-## Step 7: Reversible Cleanup (If Needed)
+## Step 7: Upgrading In Place
+
+When newer pinned tools, engines, PDKs, or skills are published, upgrade an existing prefix in place without losing your chosen profile or creating unexpected skill targets:
+
+```bash
+# Online rolling upgrade (from a cloned plain-analog/tools checkout)
+git -C /path/to/plain-analog-tools pull --ff-only
+python3 /path/to/plain-analog-tools/bootstrap.py upgrade \
+  --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}" \
+  --json
+
+# Offline bundle upgrade
+python3 bootstrap.py upgrade \
+  --bundle /path/to/plainanalog-tools-<ver>-<platform>.tar.gz \
+  --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}" \
+  --json
+```
+
+- Reuses verified downloads in `<prefix>/.cache` (matched by filename and SHA-256).
+- Preserves your prior `--profile` (`minimal` or `full`) from `<prefix>/installed.json` and prior `--no-path` choice.
+- Refreshes only existing managed skill target directories recorded in `<prefix>/skills/deployed.json` (skipping deleted or unmanaged directories).
+- Stages and swaps upgraded viewers (`engines/<viewer>/`) and PDKs (`pdks/<id>/`) cleanly so stale files from previous versions never linger.
+
+---
+
+## Step 8: Reversible Cleanup (If Needed)
 
 ```bash
 # Revert only PATH / shell profile entries without deleting the prefix
