@@ -2791,6 +2791,65 @@ def write_installed_ledger(prefix: Path, payload: Dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _resolve_pdk_selection(
+    manifest: Dict[str, Any],
+    profile_name: Optional[str],
+    requested_pdks: Optional[List[str]],
+    bundled_ids: Optional[List[str]] = None,
+) -> List[str]:
+    """Resolve the ordered list of PDK IDs to install for online or offline mode.
+
+    Supports `--pdk all` (expands to all available manifest PDKs online, or all bundled PDKs offline),
+    explicit comma-separated PDK IDs, or profile defaults (`minimal` -> `mock180`, `full` -> `mock180`,
+    `sky130A`, `gf180mcuD`). In offline mode with no explicit `--pdk`, any custom non-manifest PDKs
+    staged inside the bundle (via `--include-pdk`) are also installed automatically.
+    """
+    manifest_pdks = manifest.get("pdks") or {}
+    req = [p.strip() for p in (requested_pdks or []) if p and p.strip()]
+
+    def _dedup(items: List[str]) -> List[str]:
+        out: List[str] = []
+        for item in items:
+            if item not in out:
+                out.append(item)
+        return out
+
+    if req:
+        expanded: List[str] = []
+        for item in req:
+            if item.lower() == "all":
+                if bundled_ids is not None:
+                    # Manifest order first, then any extra custom bundled PDKs sorted
+                    for pid in manifest_pdks:
+                        if pid in bundled_ids:
+                            expanded.append(pid)
+                    for pid in sorted(bundled_ids):
+                        if pid not in expanded:
+                            expanded.append(pid)
+                else:
+                    for pid, pspec in manifest_pdks.items():
+                        if isinstance(pspec, dict) and pspec.get("status") == "available":
+                            expanded.append(pid)
+            else:
+                expanded.append(item)
+        return _dedup(expanded)
+
+    if profile_name is not None:
+        prof = (manifest.get("profiles") or {}).get(profile_name)
+        if not isinstance(prof, dict):
+            raise RuntimeError(f"Unknown profile {profile_name!r}; expected one of {list(manifest.get('profiles') or {})}")
+        selected = list(prof.get("pdks") or [])
+        if bundled_ids is not None:
+            for pid in sorted(bundled_ids):
+                if pid not in manifest_pdks and pid not in selected:
+                    selected.append(pid)
+        return _dedup(selected)
+
+    if bundled_ids is not None:
+        return _dedup(list(bundled_ids))
+    return []
+
+
 def cmd_install_online(
     manifest: Dict[str, Any],
     skills_index: Dict[str, Any],
@@ -2820,7 +2879,7 @@ def cmd_install_online(
         if extra_t in manifest["tools"] and extra_t not in selected_tools:
             selected_tools.append(extra_t)
 
-    selected_pdks: List[str] = list(requested_pdks) if requested_pdks else list(profile["pdks"])
+    selected_pdks: List[str] = _resolve_pdk_selection(manifest, profile_name, requested_pdks, bundled_ids=None)
     for extra_p in local_pdks:
         if extra_p not in selected_pdks:
             selected_pdks.append(extra_p)
@@ -3149,6 +3208,8 @@ def cmd_install_offline(
     shell_profile: Optional[Path],
     dry_run: bool,
     quiet: bool,
+    profile_name: Optional[str] = None,
+    requested_pdks: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     plat = detect_platform()
     cp = python_cp_tag()
@@ -3199,13 +3260,27 @@ def cmd_install_offline(
                             if f.is_file():
                                 mark_executable(f)
 
-            # Replace each bundled PDK subdirectory cleanly while preserving user-fetched external overlays
+            # Replace selected bundled PDK subdirectories cleanly while preserving user-fetched external overlays
             src_pdks = root / "pdks"
-            if src_pdks.is_dir():
-                for src_pdk in sorted(src_pdks.iterdir()):
-                    if not src_pdk.is_dir():
-                        continue
-                    _install_staged_pdk_dir(src_pdk.name, src_pdk, prefix, quiet)
+            bundled_pdk_dirs: Dict[str, Path] = (
+                {d.name: d for d in sorted(src_pdks.iterdir()) if d.is_dir()} if src_pdks.is_dir() else {}
+            )
+            selected_pdks = _resolve_pdk_selection(
+                manifest,
+                profile_name,
+                requested_pdks,
+                bundled_ids=list(bundled_pdk_dirs.keys()),
+            )
+            for pid in selected_pdks:
+                if pid in local_pdks:
+                    continue
+                src_pdk = bundled_pdk_dirs.get(pid)
+                if src_pdk is not None:
+                    _install_staged_pdk_dir(pid, src_pdk, prefix, quiet)
+                else:
+                    msg = f"PDK '{pid}' not present inside offline bundle {bundle_path}"
+                    warnings.append(msg)
+                    log_info(f"  [warn] {msg}", quiet)
 
             if not is_windows_platform(plat):
                 ng_real = prefix / "lib" / "ngspice" / "bin" / "ngspice"
@@ -3293,7 +3368,7 @@ def cmd_install_offline(
         if not dry_run:
             log_info(f"  [path] {path_config['method']} ({path_config['action']}) -> {path_config['target']}", quiet)
 
-    result = {
+    result: Dict[str, Any] = {
         "schema": "plain-analog-install/1",
         "ok": True,
         "mode": "offline",
@@ -3314,6 +3389,8 @@ def cmd_install_offline(
         "installed_pdks": installed_pdks,
         "warnings": warnings,
     }
+    if profile_name is not None:
+        result["profile"] = profile_name
     if not dry_run:
         write_installed_ledger(prefix, result)
     return result
@@ -3618,12 +3695,11 @@ def cmd_bundle(
                     dep_f.unlink()
                 warnings.extend(sres.get("warnings", []))
 
-            # Stage default minimal-profile PDKs from live manifest.json (unless overridden by --include-pdk or disabled via --no-pdks)
+            # Stage all available open PDK packs from manifest.json (unless overridden by --include-pdk or disabled via --no-pdks)
             if include_default_pdks:
-                for pid in manifest.get("profiles", {}).get("minimal", {}).get("pdks", []):
+                for pid, pspec in (manifest.get("pdks") or {}).items():
                     if pid in include_pdks:
                         continue
-                    pspec = manifest.get("pdks", {}).get(pid, {})
                     art = pspec.get("artifact")
                     if pspec.get("status") == "available" and isinstance(art, dict) and art.get("url"):
                         arc = download_verified(
@@ -3734,7 +3810,7 @@ def _add_install_common_args(p_sub: argparse.ArgumentParser, *, profile_default:
             else "Profile override (default: preserve prior profile from installed.json, or 'minimal')"
         ),
     )
-    p_sub.add_argument("--pdk", default="", help="Comma-separated PDK IDs (overrides profile default PDKs)")
+    p_sub.add_argument("--pdk", default="", help="Comma-separated PDK IDs or 'all' (overrides profile default PDKs)")
     p_sub.add_argument("--local-bin", action="append", default=[], metavar="NAME=PATH", help="Local binary/dir/archive override")
     p_sub.add_argument("--local-pdk", action="append", default=[], metavar="ID=PATH", help="Local PDK directory override")
     p_sub.add_argument("--local-skill", action="append", default=[], metavar="NAME=PATH", help="Local skill dir/archive override")
@@ -3851,8 +3927,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bun.add_argument("--no-engines", action="store_false", dest="include_engines", help="Exclude ngspice and pa-verify runtime wheels")
     p_bun.add_argument("--include-skills", action="store_true", default=True, help="Bundle verified upstream skills (default: true)")
     p_bun.add_argument("--no-skills", action="store_false", dest="include_skills", help="Exclude upstream skill downloads from bundle")
-    p_bun.add_argument("--include-default-pdks", action="store_true", default=True, help="Bundle available minimal-profile PDKs from manifest.json (default: true)")
-    p_bun.add_argument("--no-pdks", action="store_false", dest="include_default_pdks", help="Exclude default manifest PDK downloads from bundle")
+    p_bun.add_argument("--include-default-pdks", action="store_true", default=True, help="Bundle all available open PDK packs from manifest.json (default: true)")
+    p_bun.add_argument("--no-pdks", action="store_false", dest="include_default_pdks", help="Exclude manifest PDK downloads from bundle")
     p_bun.add_argument("--include-pdk", action="append", default=[], metavar="ID=PATH", help="Bundle a local PDK directory (overrides default manifest PDK if same ID)")
     p_bun.add_argument("--local-bin", action="append", default=[], metavar="NAME=PATH", help="Bundle local binary or staged engine dir")
     p_bun.add_argument("--local-skill", action="append", default=[], metavar="NAME=PATH", help="Bundle a local skill directory/archive")
@@ -4065,6 +4141,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 shell_profile=args.shell_profile,
                 dry_run=args.dry_run,
                 quiet=quiet,
+                profile_name=eff_profile,
+                requested_pdks=req_pdks,
             )
         else:
             res = cmd_install_online(

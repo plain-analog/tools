@@ -16,6 +16,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -740,6 +741,222 @@ class EnvScriptsAndDoctorModelsOverlayTests(unittest.TestCase):
         self.assertEqual(rep_complete["pdks"]["open_adapter"]["status"], "ok")
         self.assertNotIn("models_overlay", rep_complete["pdks"]["open_adapter"]["details"])
         self.assertFalse(any("open_adapter" in w for w in rep_complete["warnings"]))
+
+
+class BundleAllPdksAndOfflineSelectionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory(prefix="pa-bundle-pdks-test-")
+        self.root = Path(self._td.name).resolve()
+
+    def tearDown(self) -> None:
+        self._td.cleanup()
+
+    def _make_pdk_tar(self, pdk_id: str, ver: str, include_models: bool = True) -> Path:
+        src = self.root / f"src_{pdk_id}" / pdk_id
+        src.mkdir(parents=True, exist_ok=True)
+        (src / "pdk.json").write_text(
+            json.dumps(
+                {
+                    "schema": "plain-analog-pdk/1",
+                    "id": pdk_id,
+                    "version": ver,
+                    "capabilities": {"models": {"status": "ready", "tool": "ngspice"}},
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        if include_models:
+            mf = src / "frontend" / "models" / "models.lib"
+            mf.parent.mkdir(parents=True, exist_ok=True)
+            mf.write_text(f"* bundled {pdk_id} {ver} models\n", encoding="utf-8")
+        tar_path = self.root / f"{pdk_id}-{ver}-complete.tar.gz"
+        with tarfile.open(tar_path, "w:gz") as tf:
+            tf.add(src, arcname=pdk_id)
+        return tar_path
+
+    def test_cmd_bundle_stages_all_available_manifest_pdks_and_honors_overrides(self) -> None:
+        tar_map: dict[str, Path] = {}
+        pdks_cfg: dict[str, dict] = {}
+        for pid in ("mock180", "mock28", "sky130A", "gf180mcuD"):
+            tp = self._make_pdk_tar(pid, "0.2.2")
+            url = f"https://example.invalid/{tp.name}"
+            tar_map[url] = tp
+            pdks_cfg[pid] = {
+                "status": "available",
+                "default": pid == "mock180",
+                "pdk_schema": "plain-analog-pdk/1",
+                "version": "0.2.2",
+                "artifact": {
+                    "url": url,
+                    "filename": tp.name,
+                    "archive_type": "tar.gz",
+                    "size": tp.stat().st_size,
+                    "sha256": _sha256_bytes(tp.read_bytes()),
+                },
+            }
+        pdks_cfg["future_pdk"] = {
+            "status": "upcoming",
+            "default": False,
+            "pdk_schema": "plain-analog-pdk/1",
+            "version": "0.0.0",
+            "artifact": None,
+        }
+        fake_manifest = {
+            "schema": "plain-analog-tools/1",
+            "distribution": {"name": "plain-analog-tools", "version": "0.1.0"},
+            "platforms": ["linux-x86_64"],
+            "profiles": {
+                "minimal": {"tools": [], "pdks": ["mock180"]},
+                "full": {"tools": [], "pdks": ["mock180", "sky130A", "gf180mcuD"]},
+            },
+            "tools": {
+                tid: {"status": "upcoming", "version": "0.0.0", "artifacts": {}}
+                for tid in ("toa", "rnl", "laylark", "seancer")
+            },
+            "pdks": pdks_cfg,
+        }
+        fake_skills = {"schema": "plain-analog-skills/1", "skills": {}}
+
+        def _fake_dl(url, sha256, cache_dir, filename, quiet=False, expected_size=None):
+            return tar_map[url]
+
+        out_dir = self.root / "dist-all"
+        with mock.patch.object(bootstrap, "download_verified", side_effect=_fake_dl):
+            res = bootstrap.cmd_bundle(
+                manifest=fake_manifest,
+                skills_index=fake_skills,
+                target_platform="linux-x86_64",
+                out_dir=out_dir,
+                version_override="0.1.0-test",
+                include_engines=False,
+                include_skills=False,
+                include_default_pdks=True,
+                include_pdks={},
+                local_bins={},
+                local_skills={},
+                python_tags=None,
+                lite_only=False,
+                quiet=True,
+            )
+        self.assertTrue(res["ok"])
+        offline_art = [a for a in res["artifacts"] if a["kind"] == "offline-bundle"][0]
+        with tarfile.open(offline_art["path"], "r:gz") as tf:
+            names = set(tf.getnames())
+        root_prefix = "plainanalog-tools-0.1.0-test-linux-x86_64"
+        for pid in ("mock180", "mock28", "sky130A", "gf180mcuD"):
+            self.assertIn(f"{root_prefix}/pdks/{pid}/pdk.json", names)
+            self.assertIn(f"{root_prefix}/pdks/{pid}/frontend/models/models.lib", names)
+        self.assertFalse(any("/pdks/future_pdk/" in n for n in names))
+
+        # --no-pdks (include_default_pdks=False) excludes all manifest PDKs
+        out_no_pdks = self.root / "dist-no-pdks"
+        with mock.patch.object(bootstrap, "download_verified", side_effect=_fake_dl):
+            res_np = bootstrap.cmd_bundle(
+                manifest=fake_manifest,
+                skills_index=fake_skills,
+                target_platform="linux-x86_64",
+                out_dir=out_no_pdks,
+                version_override="0.1.0-test",
+                include_engines=False,
+                include_skills=False,
+                include_default_pdks=False,
+                include_pdks={},
+                local_bins={},
+                local_skills={},
+                python_tags=None,
+                lite_only=False,
+                quiet=True,
+            )
+        offline_np = [a for a in res_np["artifacts"] if a["kind"] == "offline-bundle"][0]
+        with tarfile.open(offline_np["path"], "r:gz") as tf:
+            np_names = tf.getnames()
+        self.assertFalse(any("/pdks/" in n for n in np_names))
+
+    def test_offline_bundle_install_selects_profile_pdk_list_and_all(self) -> None:
+        manifest = bootstrap.load_manifest(bootstrap.DEFAULT_MANIFEST)
+        all_pdks = list(manifest["pdks"].keys())
+        self.assertEqual(len(all_pdks), 8)
+
+        # Build a self-contained offline bundle dir holding all 8 complete PDKs
+        bundle_dir = _write_bundle_dir(
+            self.root / "all-8-bundle",
+            pdk_version="0.2.2",
+            pdk_files={"frontend/models/models.lib": "* mock180\n"},
+            skill_body="---\nname: plain-analog\n---\n# ok\n",
+        )
+        for pid in all_pdks:
+            pdir = bundle_dir / "pdks" / pid
+            pdir.mkdir(parents=True, exist_ok=True)
+            (pdir / "pdk.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "plain-analog-pdk/1",
+                        "id": pid,
+                        "version": "0.2.2",
+                        "capabilities": {"models": {"status": "ready", "tool": "ngspice"}},
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            mf = pdir / "frontend" / "models" / "models.lib"
+            mf.parent.mkdir(parents=True, exist_ok=True)
+            mf.write_text(f"* {pid} bundled models\n", encoding="utf-8")
+
+        sums_lines: list[str] = []
+        for fpath in sorted(p for p in bundle_dir.rglob("*") if p.is_file() and p.name != "BUNDLE-SHA256SUMS"):
+            rel = fpath.relative_to(bundle_dir).as_posix()
+            sums_lines.append(f"{_sha256_bytes(fpath.read_bytes())}  {rel}")
+        (bundle_dir / "BUNDLE-SHA256SUMS").write_text("\n".join(sums_lines) + "\n", encoding="utf-8")
+
+        def _run_offline(name: str, extra_args: list[str]) -> tuple[Path, dict]:
+            pfx = self.root / f"pfx-{name}"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(REPO_ROOT / "bootstrap.py"),
+                    "install",
+                    "--bundle",
+                    str(bundle_dir),
+                    "--prefix",
+                    str(pfx),
+                    "--no-path",
+                    "--no-skills",
+                    "--json",
+                    *extra_args,
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return pfx, json.loads(proc.stdout)
+
+        # 1. Default --profile minimal -> installs mock180 only
+        pfx_min, rep_min = _run_offline("minimal", [])
+        self.assertTrue(rep_min["ok"])
+        self.assertEqual(sorted(d.name for d in (pfx_min / "pdks").iterdir()), ["mock180"])
+
+        # 2. --profile full -> installs mock180 + sky130A + gf180mcuD offline with bundled models
+        pfx_full, rep_full = _run_offline("full", ["--profile", "full"])
+        self.assertTrue(rep_full["ok"])
+        self.assertEqual(rep_full.get("profile"), "full")
+        self.assertEqual(sorted(d.name for d in (pfx_full / "pdks").iterdir()), ["gf180mcuD", "mock180", "sky130A"])
+        self.assertTrue((pfx_full / "pdks" / "sky130A" / "frontend" / "models" / "models.lib").is_file())
+        self.assertTrue((pfx_full / "pdks" / "gf180mcuD" / "frontend" / "models" / "models.lib").is_file())
+
+        # 3. --pdk mock28,sky130A -> installs exact subset offline
+        pfx_sub, rep_sub = _run_offline("subset", ["--pdk", "mock28,sky130A"])
+        self.assertTrue(rep_sub["ok"])
+        self.assertEqual(sorted(d.name for d in (pfx_sub / "pdks").iterdir()), ["mock28", "sky130A"])
+
+        # 4. --pdk all -> installs all 8 PDKs offline with zero network
+        pfx_all, rep_all = _run_offline("all", ["--pdk", "all"])
+        self.assertTrue(rep_all["ok"])
+        self.assertEqual(sorted(d.name for d in (pfx_all / "pdks").iterdir()), sorted(all_pdks))
 
 
 if __name__ == "__main__":

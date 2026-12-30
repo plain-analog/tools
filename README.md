@@ -47,9 +47,9 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
 3. **Version-Locked AI Agent Skills** (`skills/`)
    - Ships the master [`plain-analog`](skills/plain-analog/SKILL.md) workflow skill plus verified upstream **`toa`** (`v0.3.1`), **`rnl`** (`core-v0.7.0`), **`laylark`** (`core-v0.2.0`), and **`seancer-client`** (`client/v0.3.1`, indexed as `seancer`) skills — all 5 install online automatically with zero overrides.
    - Automatically installs skills into `<prefix>/skills/<name>/` and safely syncs into already-existing coding agent harnesses (`~/.codex/skills`, `~/.claude/skills`, `~/.agents/skills`) by default without overwriting unrelated user skills. Passing `--skills-dir <dir>` without `--skills-target` syncs only to `<dir>` (pass `--skills-target auto` as well to sync both).
-4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.1.0`)**
-   - Default synthetic reference PDK: **`mock180`** (1P4M, 180 nm, 1.8 V, MIT via `ted-team/openpdk`), installed automatically in `minimal` and included in Full Offline Bundles.
-   - Optional additional synthetic packs (`mock130`, `mock90`, `mock65`, `mock40`, `mock28`, MIT) plus optional open foundry adapter packs (`sky130A`, `gf180mcuD`, Apache-2.0) available in `full` or via `--pdk`.
+4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.2.2`)**
+   - Default synthetic reference PDK: **`mock180`** (1P4M, 180 nm, 1.8 V, MIT via `ted-team/openpdk`), installed automatically in `minimal`.
+   - All **8 complete open PDKs** (`mock180`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`, MIT; plus `sky130A` and `gf180mcuD`, Apache-2.0 with pre-bundled verified SPICE models) are pre-bundled inside every Full Offline Bundle for 100% air-gapped offline installation via `--profile minimal`, `--profile full`, `--pdk <ids>`, or `--pdk all`.
 
 ---
 
@@ -58,15 +58,18 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
 | Edition | Artifact | How to Install |
 |---|---|---|
 | **Lite Edition** | This Git repo or `plainanalog-tools-<ver>-lite.zip` | Run `./install.sh` or `.\install.ps1` — downloads pinned upstream archives and verifies SHA-256 digests. |
-| **Full Offline Bundles** | `plainanalog-tools-<ver>-<platform>.{zip,tar.gz}` (GitHub Releases) | Extract archive and run `./install.sh` or `.\install.ps1` directly inside the extracted folder — auto-detects the local bundle, verifies `BUNDLE-SHA256SUMS`, and installs 100% offline. |
+| **Full Offline Bundles** | `plainanalog-tools-<ver>-<platform>.{zip,tar.gz}` (GitHub Releases) | Extract archive and run `./install.sh` or `.\install.ps1` directly inside the extracted folder — auto-detects the local bundle, verifies `BUNDLE-SHA256SUMS`, and ships all 8 complete open PDKs (`mock180`–`mock28`, `sky130A`, `gf180mcuD` with verified SPICE models) for 100% air-gapped offline installation. |
 
 ### Selecting Extra Open PDKs or Custom Local Overrides
 
-All 4 core tools (`toa`, `rnl`, `laylark`, `seancer`), both minimal engines (`ngspice`, `pa-verify`), all 5 skills, and the default `mock180` PDK install online out of the box with zero overrides. You can optionally install extra open PDKs or mount a local checkout:
+All 4 core tools (`toa`, `rnl`, `laylark`, `seancer`), both minimal engines (`ngspice`, `pa-verify`), all 5 skills, and the default `mock180` PDK install out of the box with zero overrides. You can select extra open PDKs (online or 100% offline from a Full Offline Bundle) or mount a local checkout:
 
 ```bash
-# Install mock180 + sky130A + gf180mcuD adapter packs
+# Install mock180 + sky130A + gf180mcuD complete packs (or use --profile full)
 python3 bootstrap.py install --pdk mock180,sky130A,gf180mcuD
+
+# Install all 8 complete open PDKs (online or offline from a Full Offline Bundle)
+python3 bootstrap.py install --pdk all
 
 # Mount a custom local PDK directory during development
 python3 bootstrap.py install --local-pdk custom=/path/to/local/pdk

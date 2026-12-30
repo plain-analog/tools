@@ -215,7 +215,18 @@ jobs:
             tar -xzf "${BUNDLE_FILE}" -C "${UNPACK_DIR}"
           fi
           BUNDLE_ROOT="$(find "${UNPACK_DIR}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-          # Run inside unpacked bundle with default --mode auto (no --mode/--bundle flags!)
+          # 1. Verify all 8 available manifest PDKs are pre-bundled inside the Full Offline Bundle
+          "${PY_BIN}" - "${BUNDLE_ROOT}" <<'PY'
+          import json, pathlib, sys
+          broot = pathlib.Path(sys.argv[1])
+          m = json.loads((broot / "manifest.json").read_text(encoding="utf-8"))
+          expected = [k for k, v in m["pdks"].items() if v.get("status") == "available"]
+          present = sorted(d.name for d in (broot / "pdks").iterdir() if d.is_dir() and (d / "pdk.json").is_file())
+          missing = [p for p in expected if p not in present]
+          assert not missing, f"Bundle missing expected PDKs: {missing} (present={present})"
+          print(f"Verified all {len(expected)} bundled PDKs in {broot / 'pdks'}: {', '.join(present)}")
+          PY
+          # 2. Run inside unpacked bundle with default --mode auto (--profile minimal -> mock180)
           "${PY_BIN}" "${BUNDLE_ROOT}/bootstrap.py" install --prefix "${TEST_PREFIX}" --no-path --skills-target none --json
           ARM64_PARTIAL="false"
           if [ "${{ matrix.platform }}" = "linux-aarch64" ]; then
@@ -229,6 +240,29 @@ jobs:
             "${PY_BIN}" bootstrap.py doctor --prefix "${TEST_PREFIX}" --strict --json
             "${PY_BIN}" _tests/smoke_test.py --prefix "${TEST_PREFIX}" --check-no-skills-doctor --json
           fi
+          # 3. Verify 100% offline install of sky130A + gf180mcuD from the same bundle with bundled SPICE models and 0 doctor warnings
+          "${PY_BIN}" "${BUNDLE_ROOT}/bootstrap.py" install --prefix "${TEST_PREFIX}" --pdk mock180,sky130A,gf180mcuD --no-path --skills-target none --json
+          "${PY_BIN}" - "${TEST_PREFIX}" "${ARM64_PARTIAL}" <<'PY'
+          import json, pathlib, subprocess, sys
+          prefix = pathlib.Path(sys.argv[1])
+          arm64_partial = sys.argv[2] == "true"
+          for pid in ("sky130A", "gf180mcuD"):
+              mdir = prefix / "pdks" / pid / "frontend" / "models"
+              files = [p for p in mdir.rglob("*") if p.is_file() and p.name not in (".gitkeep", ".keep")] if mdir.is_dir() else []
+              assert files, f"Offline-installed {pid} missing populated frontend/models/ at {mdir}"
+          proc = subprocess.run(
+              [sys.executable, "bootstrap.py", "doctor", "--prefix", str(prefix), "--json"],
+              capture_output=True, text=True,
+          )
+          rep = json.loads(proc.stdout)
+          for pid in ("mock180", "sky130A", "gf180mcuD"):
+              assert rep["pdks"][pid]["status"] == "ok", f"doctor PDK {pid} not ok: {rep['pdks'][pid]}"
+          pdk_warns = [w for w in rep["warnings"] if any(k in w for k in ("sky130A", "gf180mcuD", "frontend/models"))]
+          assert not pdk_warns, f"Unexpected PDK/model warnings: {pdk_warns}"
+          if not arm64_partial:
+              assert rep["ok"] and not rep["warnings"], f"Expected ok=true and 0 warnings, got: ok={rep['ok']} warnings={rep['warnings']}"
+          print("Verified offline sky130A + gf180mcuD installation with bundled frontend/models/ and 0 PDK warnings")
+          PY
 
       - name: Upload platform bundle artifact
         uses: actions/upload-artifact@v4
