@@ -161,17 +161,24 @@ class PaVerifyDispatchAndParserTests(unittest.TestCase):
             root = Path(td)
             sch = root / "amp_rnl.sp"
             sch.write_text(
-                "* @RNL 0.4\n"
-                "* @RNL package pdk-demo 0.1\n"
                 "* Regular electrical header comment\n"
+                "* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"pdk-mock180\", version=\"0.1\"); }\n"
                 ".subckt amp in out vdd vss\n"
-                "* @RNL sheet size=A4\n"
-                "* @RNL port &in left\n"
+                "* @RNL 0.4 {\n"
+                "*   @USE-PACKAGE(name=\"pdk-mock180\", version=\"0.1\");\n"
+                "*   #M1 @PLACE(0, 0);\n"
+                "*   &in @WIRE((0, 0), (10, 0));\n"
+                "*   @TEXT(x=5, y=5, text=\"braces { } inside string \\\"ok\\\"\");\n"
+                "* }\n"
+                "* Normal prose comment inside subckt\n"
+                "// @RNL {\n"
+                "//   #M2 @PLACE(0, 14);\n"
+                "//   &out @WIRE((10, 0), (20, 0));\n"
+                "// }\n"
                 "* @RNL wire net=in \\\n"
                 "*   (0,0) (10,0)\n"
                 "* @RNL wire net=out\n"
                 "* + (20,0) (30,0)\n"
-                "// @RNL note x=5 y=5 text=\"spectre-style\"\n"
                 "M1 out in vss vss nch w=2u l=0.5u\n"
                 "M2 out in vdd vdd pch w=4u l=0.5u\n"
                 ".ends amp\n"
@@ -205,11 +212,18 @@ class PaVerifyDispatchAndParserTests(unittest.TestCase):
             self.assertIn("C_pex_gnd_in_a in vss 0.6f", spice)
             self.assertIn("C_pex_ovl_in_out in out 0.3f", spice)
 
-            # F-007: all * @RNL and // @RNL (plus continuations) stripped, electrical statements preserved
-            self.assertNotIn("@RNL", spice.replace("stripped 10 schematic @RNL comment line(s)", ""))
-            self.assertEqual(info["stripped_rnl_lines"], 10)
-            self.assertIn("* [pa-verify pex] stripped 10 schematic @RNL comment line(s) from extracted netlist", spice)
+            # F-007: zero literal @RNL, @USE-PACKAGE, @WIRE, or stray `* }` anywhere in extracted netlist
+            self.assertNotIn("@RNL", spice)
+            self.assertNotIn("@USE-PACKAGE", spice)
+            self.assertNotIn("@WIRE", spice)
+            self.assertNotIn("@PLACE", spice)
+            self.assertNotIn("* }", spice)
+            self.assertNotIn("// }", spice)
+            self.assertEqual(info["stripped_rnl_lines"], 16)
+            self.assertIn("* [pa-verify pex] stripped 16 schematic RNL comment line(s) from extracted netlist", spice)
+            # Normal non-RNL comments and electrical statements stay 100% intact
             self.assertIn("* Regular electrical header comment", spice)
+            self.assertIn("* Normal prose comment inside subckt", spice)
             self.assertIn("M1 out__pex_int in__pex_int vss vss nch w=2u l=0.5u", spice)
             self.assertIn("M2 out__pex_int in__pex_int vdd vdd pch w=4u l=0.5u", spice)
 
@@ -453,12 +467,14 @@ class PaVerifyPex25DTests(unittest.TestCase):
             top.shapes(m1).insert(db.Box(3800, 2000, 4800, 7000))
             ly.write(str(gds_path))
 
-            # Add @RNL records to schematic
+            # Add multi-line RNL 0.4 block + Spectre comment to schematic
             sch_path.write_text(
-                "* @RNL 0.4\n"
+                "* @RNL 0.4 {\n"
+                "*   @USE-PACKAGE(name=\"pdk-demo\", version=\"0.1\");\n"
+                "*   &in @WIRE((0, 0), (10, 0));\n"
+                "* }\n"
                 ".subckt inv in out vdd vss\n"
-                "* @RNL port &in left\n"
-                "// @RNL port &out right\n"
+                "// @RNL { #M1 @PLACE(0, 0); }\n"
                 "M1 out in vss vss nch w=1u l=0.2u\n"
                 "M2 out in vdd vdd pch w=2u l=0.2u\n"
                 ".ends inv\n",
@@ -482,14 +498,16 @@ class PaVerifyPex25DTests(unittest.TestCase):
             self.assertTrue(res_rc["omitted_unmatched_nets"][0].startswith("n_pex_"))
             self.assertGreater(res_rc["omitted_cap_fF"], 0.0)
             self.assertGreater(res_rc["omitted_res_ohm"], 0.0)
-            self.assertEqual(res_rc["stripped_rnl_lines"], 3)
+            self.assertEqual(res_rc["stripped_rnl_lines"], 5)
 
             spice_rc = out_rc.read_text(encoding="utf-8")
             self.assertNotIn("n_pex_", spice_rc)
-            self.assertNotIn("* @RNL", spice_rc)
-            self.assertNotIn("// @RNL", spice_rc)
+            self.assertNotIn("@RNL", spice_rc)
+            self.assertNotIn("@USE-PACKAGE", spice_rc)
+            self.assertNotIn("@WIRE", spice_rc)
+            self.assertNotIn("* }", spice_rc)
             self.assertIn("* [pa-verify pex] omitted 1 unlabeled internal metal cluster(s)", spice_rc)
-            self.assertIn("* [pa-verify pex] stripped 3 schematic @RNL comment line(s) from extracted netlist", spice_rc)
+            self.assertIn("* [pa-verify pex] stripped 5 schematic RNL comment line(s) from extracted netlist", spice_rc)
             self.assertIn("C_pex_gnd_in_a in vss", spice_rc)
             self.assertIn("R_pex_out out out__pex_int", spice_rc)
 

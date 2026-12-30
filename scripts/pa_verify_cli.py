@@ -745,34 +745,144 @@ def _format_spice_res_ohm(val_ohm: float) -> str:
     return f"{val_ohm:.6g}"
 
 
-_RNL_COMMENT_START_RE = re.compile(r"^\s*(?:\*|//)\s*@RNL(?:\b|$)", re.IGNORECASE)
-_RNL_COMMENT_CONT_RE = re.compile(r"^\s*(?:\*|//)\s*\+")
+_COMMENT_LINE_RE = re.compile(r"^\s*(\*|//)(.*)$")
+_RNL_HEADER_BODY_RE = re.compile(r"^\s*@RNL(?:\b|\(|$)", re.IGNORECASE)
+_RNL_DIRECTIVE_BODY_RE = re.compile(
+    r"^\s*@(?:RNL|VERSION|USE-PACKAGE|IMPORT|PACKAGE|SYMBOL|SET-SYMBOL|CELL|PLACE|WIRE|NET|PIN|LABEL|TEXT|ANNOTATE|GROUP|END)(?:\b|\(|$)",
+    re.IGNORECASE,
+)
+_RNL_CONT_BODY_RE = re.compile(r"^\s*(?:\+|@|&|#|\{)")
+
+
+def _scan_rnl_comment_body(
+    body: str, brace_depth: int, paren_depth: int, in_string: bool
+) -> Tuple[int, int, bool, bool, bool]:
+    """Scan an RNL comment line body outside double-quoted strings.
+
+    Returns (brace_depth, paren_depth, in_string, saw_open_brace, ended_with_semicolon).
+    """
+    saw_open_brace = False
+    last_non_ws = ""
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if in_string:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            last_non_ws = ch
+        elif ch == "{":
+            brace_depth += 1
+            saw_open_brace = True
+            last_non_ws = ch
+        elif ch == "}":
+            if brace_depth > 0:
+                brace_depth -= 1
+            last_non_ws = ch
+        elif ch == "(":
+            paren_depth += 1
+            last_non_ws = ch
+        elif ch == ")":
+            if paren_depth > 0:
+                paren_depth -= 1
+            last_non_ws = ch
+        elif not ch.isspace():
+            last_non_ws = ch
+        i += 1
+    return brace_depth, paren_depth, in_string, saw_open_brace, (last_non_ws == ";")
 
 
 def _strip_rnl_comment_lines(lines: List[str]) -> Tuple[List[str], int]:
-    """Strip `* @RNL` / `// @RNL` records (and their continuations) while keeping electrical SPICE untouched."""
+    """Strip `* @RNL` / `// @RNL` records (including multi-line `{ ... }` blocks) while keeping electrical SPICE untouched."""
     kept: List[str] = []
     stripped = 0
-    in_rnl = False
-    in_rnl_backslash = False
+    mode = "none"  # "none" | "brace" | "paren" | "backslash" | "stmt_pending"
+    brace_depth = 0
+    paren_depth = 0
+    in_string = False
+
     for ln in lines:
-        if in_rnl_backslash:
-            stripped += 1
-            in_rnl = True
-            in_rnl_backslash = ln.rstrip().endswith("\\")
+        cm = _COMMENT_LINE_RE.match(ln)
+        if not cm:
+            # Never swallow non-comment electrical SPICE/Spectre statements
+            mode = "none"
+            brace_depth = 0
+            paren_depth = 0
+            in_string = False
+            kept.append(ln)
             continue
-        if _RNL_COMMENT_START_RE.match(ln):
+
+        body = cm.group(2)
+        ends_bs = body.rstrip().endswith("\\")
+
+        if mode in ("brace", "paren", "backslash"):
             stripped += 1
-            in_rnl = True
-            in_rnl_backslash = ln.rstrip().endswith("\\")
+            brace_depth, paren_depth, in_string, saw_open, ended_semi = _scan_rnl_comment_body(
+                body, brace_depth, paren_depth, in_string
+            )
+            if brace_depth > 0:
+                mode = "brace"
+            elif paren_depth > 0:
+                mode = "paren"
+            elif ends_bs:
+                mode = "backslash"
+            elif saw_open or ended_semi:
+                mode = "none"
+            elif mode == "paren":
+                # Closing `)` without `{` or `;` yet — allow `{` on the next comment line
+                mode = "stmt_pending"
+            else:
+                mode = "none"
             continue
-        if in_rnl and _RNL_COMMENT_CONT_RE.match(ln):
+
+        if mode == "stmt_pending":
+            if _RNL_CONT_BODY_RE.match(body) or _RNL_DIRECTIVE_BODY_RE.match(body):
+                stripped += 1
+                brace_depth, paren_depth, in_string, saw_open, ended_semi = _scan_rnl_comment_body(
+                    body, brace_depth, paren_depth, in_string
+                )
+                if brace_depth > 0:
+                    mode = "brace"
+                elif paren_depth > 0:
+                    mode = "paren"
+                elif ends_bs:
+                    mode = "backslash"
+                elif saw_open or ended_semi:
+                    mode = "none"
+                else:
+                    mode = "stmt_pending"
+                continue
+            mode = "none"
+            brace_depth = 0
+            paren_depth = 0
+            in_string = False
+
+        if _RNL_HEADER_BODY_RE.match(body) or _RNL_DIRECTIVE_BODY_RE.match(body):
             stripped += 1
-            in_rnl_backslash = ln.rstrip().endswith("\\")
+            brace_depth, paren_depth, in_string, saw_open, ended_semi = _scan_rnl_comment_body(
+                body, 0, 0, False
+            )
+            if brace_depth > 0:
+                mode = "brace"
+            elif paren_depth > 0:
+                mode = "paren"
+            elif ends_bs:
+                mode = "backslash"
+            elif saw_open or ended_semi:
+                mode = "none"
+            else:
+                mode = "stmt_pending"
             continue
-        in_rnl = False
-        in_rnl_backslash = False
+
         kept.append(ln)
+
     return kept, stripped
 
 
@@ -992,7 +1102,7 @@ def _emit_pex_spice(
         pex_notes: List[str] = []
         if stripped_rnl_count > 0:
             pex_notes.append(
-                f"* [pa-verify pex] stripped {stripped_rnl_count} schematic @RNL comment line(s) from extracted netlist"
+                f"* [pa-verify pex] stripped {stripped_rnl_count} schematic RNL comment line(s) from extracted netlist"
             )
         if omitted_nets:
             pex_notes.append(
