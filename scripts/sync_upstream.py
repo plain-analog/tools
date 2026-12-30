@@ -920,17 +920,29 @@ class SyncEngine:
             return {"component": "pdks", "pinned": pinned_tag, "latest": latest_tag, "status": "deferred", "note": err}
 
         new_pdk_arts: Dict[str, Any] = {}
+        new_pdk_kinds: Dict[str, str] = {}
         for pid, pspec in pdks.items():
-            old_fname = str((pspec.get("artifact") or {}).get("filename") or "")
-            kind = "adapter" if ("-adapter." in old_fname or pid in ("sky130A", "gf180mcuD")) else "complete"
-            fname = f"{pid}-{latest_ver}-{kind}.tar.gz"
-            asset = assets.get(fname)
-            if not asset:
-                return {"component": "pdks", "pinned": pinned_tag, "latest": latest_tag, "status": "deferred", "note": f"missing PDK archive {fname}"}
+            complete_fname = f"{pid}-{latest_ver}-complete.tar.gz"
+            adapter_fname = f"{pid}-{latest_ver}-adapter.tar.gz"
+            if complete_fname in assets:
+                kind = "complete"
+                asset = assets[complete_fname]
+            elif adapter_fname in assets:
+                kind = "adapter"
+                asset = assets[adapter_fname]
+            else:
+                return {
+                    "component": "pdks",
+                    "pinned": pinned_tag,
+                    "latest": latest_tag,
+                    "status": "deferred",
+                    "note": f"missing PDK archive {complete_fname} (or {adapter_fname})",
+                }
             entry, verr = verify_asset_with_sums(f"pdks.{pid}", asset, sums)
             if verr or not entry:
                 return {"component": "pdks", "pinned": pinned_tag, "latest": latest_tag, "status": "deferred", "note": verr}
             new_pdk_arts[pid] = entry
+            new_pdk_kinds[pid] = kind
 
         if apply_changes:
             for pid, pspec in pdks.items():
@@ -938,6 +950,16 @@ class SyncEngine:
                 pspec["version"] = latest_ver
                 pspec["release_tag"] = latest_tag
                 pspec["artifact"] = new_pdk_arts[pid]
+                if new_pdk_kinds.get(pid) == "complete":
+                    if isinstance(pspec.get("name"), str) and "Adapter Pack" in pspec["name"]:
+                        pspec["name"] = pspec["name"].replace("Adapter Pack", "Complete Pack")
+                    if isinstance(pspec.get("notes"), str):
+                        notes = pspec["notes"].replace("adapter pack", "complete pack")
+                        notes = notes.replace(
+                            "Upstream SPICE models declared in upstream.json.",
+                            "Pre-bundled with SHA-256-verified Apache-2.0 SPICE models for offline ngspice simulation.",
+                        )
+                        pspec["notes"] = notes
 
         return {
             "component": "pdks",

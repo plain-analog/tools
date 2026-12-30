@@ -580,6 +580,85 @@ class SyncUpstreamTests(unittest.TestCase):
         self.assertEqual(res["delete_rolling"], ["v0.1.0-20261225", "v0.1.0-20261220"])
         self.assertEqual(res["deleted"], [])
 
+    def test_pdks_prefers_complete_archive_and_falls_back_to_adapter(self) -> None:
+        pdk_ver = _bump_patch(self.manifest["pdks"]["mock180"]["version"])
+        pdk_tag = f"v{pdk_ver}"
+
+        # Case 1: Release publishes -complete.tar.gz for ALL 8 PDKs (including sky130A & gf180mcuD)
+        jmap1, tmap1, smap1 = _baseline_fixtures(self.manifest)
+        sums1: List[str] = []
+        assets1: List[Dict[str, Any]] = []
+        for idx, pid in enumerate(self.manifest["pdks"].keys()):
+            fn = f"{pid}-{pdk_ver}-complete.tar.gz"
+            sha = _hex64(f"pdk-complete:{fn}")
+            sums1.append(f"{sha}  {fn}")
+            assets1.append(_make_asset("plain-analog/pdks", pdk_tag, fn, 500000 + idx, sha))
+        # Also include an adapter tarball for sky130A to confirm -complete is strictly preferred
+        adapt_fn = f"sky130A-{pdk_ver}-adapter.tar.gz"
+        adapt_sha = _hex64(f"pdk-adapter:{adapt_fn}")
+        sums1.append(f"{adapt_sha}  {adapt_fn}")
+        assets1.append(_make_asset("plain-analog/pdks", pdk_tag, adapt_fn, 220000, adapt_sha))
+
+        cs_url1 = f"https://github.com/plain-analog/pdks/releases/download/{pdk_tag}/SHA256SUMS"
+        assets1.append({"name": "SHA256SUMS", "size": 900, "browser_download_url": cs_url1})
+        tmap1[cs_url1] = "\n".join(sums1) + "\n"
+        jmap1["https://api.github.com/repos/plain-analog/pdks/releases?per_page=30"].insert(
+            0, {"tag_name": pdk_tag, "draft": False, "prerelease": False, "assets": assets1}
+        )
+
+        engine1 = sync_upstream.SyncEngine(MockHttpClient(jmap1, tmap1, smap1))
+        rep1, m1, s1 = engine1.run(
+            manifest=self.manifest,
+            skills_index=self.skills,
+            existing_tags=["v0.1.0"],
+            apply_changes=True,
+            today="2026-12-30",
+        )
+        self.assertTrue(rep1["has_updates"])
+        self.assertEqual([u["component"] for u in rep1["updates"]], ["pdks"])
+        for open_pid in ("sky130A", "gf180mcuD"):
+            pspec = m1["pdks"][open_pid]
+            self.assertEqual(pspec["artifact"]["filename"], f"{open_pid}-{pdk_ver}-complete.tar.gz")
+            self.assertIn("Complete Pack", pspec["name"])
+            self.assertNotIn("Adapter Pack", pspec["name"])
+            self.assertIn("Pre-bundled with SHA-256-verified Apache-2.0 SPICE models", pspec["notes"])
+            self.assertNotIn("Upstream SPICE models declared in upstream.json.", pspec["notes"])
+        v1 = bootstrap.verify_manifest_data(m1, skills_index=s1, check_urls=False)
+        self.assertTrue(v1["ok"], f"manifest verify errors: {v1['errors']}")
+        self.assertEqual(v1["warnings"], [])
+
+        # Case 2: Release publishes ONLY -adapter.tar.gz for sky130A & gf180mcuD -> graceful fallback
+        jmap2, tmap2, smap2 = _baseline_fixtures(self.manifest)
+        sums2: List[str] = []
+        assets2: List[Dict[str, Any]] = []
+        for idx, pid in enumerate(self.manifest["pdks"].keys()):
+            kind = "adapter" if pid in ("sky130A", "gf180mcuD") else "complete"
+            fn = f"{pid}-{pdk_ver}-{kind}.tar.gz"
+            sha = _hex64(f"pdk-fallback:{fn}")
+            sums2.append(f"{sha}  {fn}")
+            assets2.append(_make_asset("plain-analog/pdks", pdk_tag, fn, 210000 + idx, sha))
+        cs_url2 = f"https://github.com/plain-analog/pdks/releases/download/{pdk_tag}/SHA256SUMS"
+        assets2.append({"name": "SHA256SUMS", "size": 800, "browser_download_url": cs_url2})
+        tmap2[cs_url2] = "\n".join(sums2) + "\n"
+        jmap2["https://api.github.com/repos/plain-analog/pdks/releases?per_page=30"].insert(
+            0, {"tag_name": pdk_tag, "draft": False, "prerelease": False, "assets": assets2}
+        )
+
+        engine2 = sync_upstream.SyncEngine(MockHttpClient(jmap2, tmap2, smap2))
+        rep2, m2, _ = engine2.run(
+            manifest=self.manifest,
+            skills_index=self.skills,
+            existing_tags=["v0.1.0"],
+            apply_changes=True,
+            today="2026-12-30",
+        )
+        self.assertTrue(rep2["has_updates"])
+        for open_pid in ("sky130A", "gf180mcuD"):
+            pspec = m2["pdks"][open_pid]
+            self.assertEqual(pspec["artifact"]["filename"], f"{open_pid}-{pdk_ver}-adapter.tar.gz")
+            self.assertEqual(pspec["name"], self.manifest["pdks"][open_pid]["name"])
+            self.assertEqual(pspec["notes"], self.manifest["pdks"][open_pid]["notes"])
+
 
 if __name__ == "__main__":
     unittest.main()

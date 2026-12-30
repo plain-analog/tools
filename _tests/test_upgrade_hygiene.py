@@ -706,6 +706,41 @@ class EnvScriptsAndDoctorModelsOverlayTests(unittest.TestCase):
         self.assertEqual(rep["pdks"]["open_adapter"]["details"]["models_overlay"], "present")
         self.assertFalse(any("open_adapter" in w for w in rep["warnings"]))
 
+        # 4. Upgrade from external-model adapter (v0.3.0) -> self-contained complete pack (v0.4.0,
+        # capabilities.models.status == "ready" with newly bundled frontend/models/): must switch cleanly
+        # to the newly bundled models (NOT overwrite with stale overlay) and pass doctor with 0 warnings!
+        stage_v04 = self.root / "src_open_adapter_v04" / "open_adapter"
+        stage_v04.mkdir(parents=True, exist_ok=True)
+        (stage_v04 / "pdk.json").write_text(
+            json.dumps(
+                {
+                    "schema": "plain-analog-pdk/1",
+                    "id": "open_adapter",
+                    "version": "0.4.0",
+                    "capabilities": {"models": {"status": "ready", "tool": "ngspice"}},
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        bundled_model = stage_v04 / "frontend" / "models" / "libs.tech" / "ngspice" / "bundled_v04.lib"
+        bundled_model.parent.mkdir(parents=True, exist_ok=True)
+        bundled_model.write_text("* bundled v0.4.0 Apache-2.0 models\n", encoding="utf-8")
+        tar_v04 = self.root / "open_adapter-0.4.0-complete.tar.gz"
+        with tarfile.open(tar_v04, "w:gz") as tf:
+            tf.add(stage_v04, arcname="open_adapter")
+
+        res_complete = bootstrap.extract_pdk_archive(tar_v04, "tar.gz", "open_adapter", self.prefix, quiet=True)
+        self.assertEqual(res_complete["version"], "0.4.0")
+        self.assertNotIn("preserved_overlays", res_complete)
+        self.assertTrue((pdk_dir / "frontend" / "models" / "libs.tech" / "ngspice" / "bundled_v04.lib").is_file())
+        self.assertFalse(user_model.exists())
+        rep_complete = bootstrap.run_doctor(manifest, self.prefix, strict=False, skills_index=skills_idx, ignore_skills=True)
+        self.assertEqual(rep_complete["pdks"]["open_adapter"]["status"], "ok")
+        self.assertNotIn("models_overlay", rep_complete["pdks"]["open_adapter"]["details"])
+        self.assertFalse(any("open_adapter" in w for w in rep_complete["warnings"]))
+
 
 if __name__ == "__main__":
     unittest.main()
