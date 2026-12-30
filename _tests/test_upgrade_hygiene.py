@@ -11,6 +11,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -574,6 +575,136 @@ class EnvScriptsAndDoctorModelsOverlayTests(unittest.TestCase):
             jsonschema.validate(instance=rep_present, schema=schema)
         except ImportError:
             pass
+
+    def test_upgrade_preserves_external_models_overlay_across_online_and_offline_paths(self) -> None:
+        manifest = bootstrap.load_manifest(bootstrap.DEFAULT_MANIFEST)
+        skills_idx = bootstrap.load_skills_index()
+
+        # 1. Pre-seed installed external-model adapter PDK (v0.1.0) with user-fetched frontend/models/ + stale file
+        pdk_dir = self.prefix / "pdks" / "open_adapter"
+        pdk_dir.mkdir(parents=True, exist_ok=True)
+        (pdk_dir / "pdk.json").write_text(
+            json.dumps(
+                {
+                    "schema": "plain-analog-pdk/1",
+                    "id": "open_adapter",
+                    "version": "0.1.0",
+                    "upstream": "upstream.json",
+                    "capabilities": {"models": {"status": "external", "tool": "ngspice"}},
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (pdk_dir / "upstream.json").write_text(
+            json.dumps(
+                {
+                    "schema": "plain-analog-pdk-upstream/1",
+                    "id": "open_adapter",
+                    "overlays": [{"target_path": "frontend/models"}],
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (pdk_dir / "stale_v01.drc").write_text("# old v0.1.0 rule\n", encoding="utf-8")
+        user_model = pdk_dir / "frontend" / "models" / "libs.tech" / "ngspice" / "user_models.lib"
+        user_model.parent.mkdir(parents=True, exist_ok=True)
+        user_model.write_text("* user-fetched open device models\n", encoding="utf-8")
+
+        # 2. Online release archive upgrade (v0.2.0, no frontend/models/ in archive)
+        stage_v02 = self.root / "src_open_adapter_v02" / "open_adapter"
+        stage_v02.mkdir(parents=True, exist_ok=True)
+        (stage_v02 / "pdk.json").write_text(
+            json.dumps(
+                {
+                    "schema": "plain-analog-pdk/1",
+                    "id": "open_adapter",
+                    "version": "0.2.0",
+                    "upstream": "upstream.json",
+                    "capabilities": {"models": {"status": "external", "tool": "ngspice"}},
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (stage_v02 / "upstream.json").write_text((pdk_dir / "upstream.json").read_text(encoding="utf-8"), encoding="utf-8")
+        (stage_v02 / "fresh_v02.drc").write_text("# new v0.2.0 rule\n", encoding="utf-8")
+        tar_path = self.root / "open_adapter-0.2.0-adapter.tar.gz"
+        with tarfile.open(tar_path, "w:gz") as tf:
+            tf.add(stage_v02, arcname="open_adapter")
+
+        res_online = bootstrap.extract_pdk_archive(tar_path, "tar.gz", "open_adapter", self.prefix, quiet=True)
+        self.assertEqual(res_online["version"], "0.2.0")
+        self.assertEqual(res_online.get("preserved_overlays"), ["frontend/models"])
+        self.assertTrue((pdk_dir / "fresh_v02.drc").is_file())
+        self.assertFalse((pdk_dir / "stale_v01.drc").exists())
+        self.assertEqual(user_model.read_text(encoding="utf-8"), "* user-fetched open device models\n")
+
+        # 3. Offline bundle upgrade via `bootstrap.py upgrade --bundle ... --no-path --no-skills --json` (v0.3.0)
+        bundle_dir = _write_bundle_dir(
+            self.root / "bundle-adapter-v03",
+            pdk_version="0.3.0",
+            pdk_files={"mock_v03.txt": "ok\n"},
+            skill_body="---\nname: plain-analog\n---\n# v0.3.0\n",
+        )
+        b_adapter = bundle_dir / "pdks" / "open_adapter"
+        b_adapter.mkdir(parents=True, exist_ok=True)
+        (b_adapter / "pdk.json").write_text(
+            json.dumps(
+                {
+                    "schema": "plain-analog-pdk/1",
+                    "id": "open_adapter",
+                    "version": "0.3.0",
+                    "upstream": "upstream.json",
+                    "capabilities": {"models": {"status": "external", "tool": "ngspice"}},
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (b_adapter / "upstream.json").write_text((pdk_dir / "upstream.json").read_text(encoding="utf-8"), encoding="utf-8")
+        (b_adapter / "fresh_v03.drc").write_text("# new v0.3.0 rule\n", encoding="utf-8")
+        # Rebuild BUNDLE-SHA256SUMS after adding open_adapter to the test bundle
+        sums_lines: list[str] = []
+        for fpath in sorted(p for p in bundle_dir.rglob("*") if p.is_file() and p.name != "BUNDLE-SHA256SUMS"):
+            rel = fpath.relative_to(bundle_dir).as_posix()
+            sums_lines.append(f"{_sha256_bytes(fpath.read_bytes())}  {rel}")
+        (bundle_dir / "BUNDLE-SHA256SUMS").write_text("\n".join(sums_lines) + "\n", encoding="utf-8")
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(REPO_ROOT / "bootstrap.py"),
+                "upgrade",
+                "--prefix",
+                str(self.prefix),
+                "--bundle",
+                str(bundle_dir),
+                "--no-path",
+                "--no-skills",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(json.loads((pdk_dir / "pdk.json").read_text(encoding="utf-8"))["version"], "0.3.0")
+        self.assertTrue((pdk_dir / "fresh_v03.drc").is_file())
+        self.assertFalse((pdk_dir / "fresh_v02.drc").exists())
+        self.assertEqual(user_model.read_text(encoding="utf-8"), "* user-fetched open device models\n")
+
+        # doctor confirms overlay is still present with zero model warnings
+        rep = bootstrap.run_doctor(manifest, self.prefix, strict=False, skills_index=skills_idx, ignore_skills=True)
+        self.assertEqual(rep["pdks"]["open_adapter"]["details"]["models_overlay"], "present")
+        self.assertFalse(any("open_adapter" in w for w in rep["warnings"]))
 
 
 if __name__ == "__main__":

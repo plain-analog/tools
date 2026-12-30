@@ -508,6 +508,141 @@ class PaVerifyPex25DTests(unittest.TestCase):
             self.assertEqual(res_sa["omitted_unmatched_nets"], [])
             self.assertIn("n_pex_", out_sa.read_text(encoding="utf-8"))
 
+    def test_pex_rc_parallel_local_interconnect_shunting_vs_pure_local_series(self) -> None:
+        import klayout.db as db  # type: ignore
+
+        with tempfile.TemporaryDirectory(prefix="pa-test-pex-f012-") as td:
+            root = Path(td)
+            pdk_dir = root / "openpdk"
+            (pdk_dir / "verification" / "pex").mkdir(parents=True)
+            stack = {
+                "schema": "plain-analog-pex-stack/1",
+                "pdk": "openpdk",
+                "substrate_net": "VSS",
+                "dbu_um": 0.001,
+                "layers": [
+                    {
+                        "name": "li1",
+                        "gds": [67, 20],
+                        "label_gds": [67, 5],
+                        "r_sheet_ohm_sq": 12.8,
+                        "c_area_fF_um2": 0.037,
+                        "c_fringe_fF_um": 0.035,
+                        "c_lateral_fF_um_at_min_s": 0.0,
+                        "min_space_um": 0.17,
+                        "max_coupling_dist_um": 0.0,
+                    },
+                    {
+                        "name": "met1",
+                        "gds": [68, 20],
+                        "label_gds": [68, 5],
+                        "r_sheet_ohm_sq": 0.125,
+                        "c_area_fF_um2": 0.026,
+                        "c_fringe_fF_um": 0.036,
+                        "c_lateral_fF_um_at_min_s": 0.0,
+                        "min_space_um": 0.14,
+                        "max_coupling_dist_um": 0.0,
+                    },
+                ],
+                "vias": [
+                    {"name": "mcon", "gds": [67, 44], "lower": "li1", "upper": "met1", "r_via_ohm": 9.3},
+                ],
+                "overlaps": [],
+                "exclude_device_regions": [],
+            }
+            (pdk_dir / "verification" / "pex" / "stack.json").write_text(json.dumps(stack, indent=2), encoding="utf-8")
+            pdk_meta = {"schema": "plain-analog-pdk/1", "id": "openpdk"}
+            (pdk_dir / "pdk.json").write_text(json.dumps(pdk_meta, indent=2), encoding="utf-8")
+
+            ly = db.Layout()
+            ly.dbu = 0.001
+            top = ly.create_cell("BUS")
+            li1 = ly.layer(67, 20)
+            li1_lbl = ly.layer(67, 5)
+            mcon = ly.layer(67, 44)
+            met1 = ly.layer(68, 20)
+            met1_lbl = ly.layer(68, 5)
+
+            # Net VDD_STRAPPED: 16 parallel li1 straps (0.2um x 4.0um, ~256 ohm each) connected by
+            # one low-r_sheet met1 bus (1.0um x 20.0um, ~2.5 ohm) via 16 mcon cuts.
+            top.shapes(met1).insert(db.Box(0, 0, 20000, 1000))
+            top.shapes(met1_lbl).insert(db.Text("VDD_STRAPPED", db.Trans(10000, 500)))
+            for k in range(16):
+                x0 = 500 + k * 1200
+                top.shapes(li1).insert(db.Box(x0, 0, x0 + 200, 4000))
+                top.shapes(mcon).insert(db.Box(x0 + 15, 400, x0 + 185, 570))
+
+            # Net PURE_LI: pure li1 routing (0.2um x 4.0um, ~256 ohm) with NO upper met1 bus.
+            top.shapes(li1).insert(db.Box(0, 10000, 200, 14000))
+            top.shapes(li1_lbl).insert(db.Text("PURE_LI", db.Trans(100, 12000)))
+
+            gds_path = root / "bus.gds"
+            ly.write(str(gds_path))
+            out_rc = root / "bus_rc.sp"
+            res = pa_verify_cli.run_pex_extraction(
+                pdk_dir=pdk_dir,
+                pdk_meta=pdk_meta,
+                gds_path=gds_path,
+                out_path=out_rc,
+                schematic_path=None,
+                top_cell="BUS",
+                mode="rc",
+                coupling=False,
+            )
+            r_strapped = res["per_net_res_ohm"]["VDD_STRAPPED"]
+            r_pure = res["per_net_res_ohm"]["PURE_LI"]
+            # Parallel combination + met1 shunting keeps strapped net in realistic ~10-25 ohm (NOT >4000 ohm!)
+            self.assertGreater(r_strapped, 1.0)
+            self.assertLess(r_strapped, 30.0)
+            # Pure local-interconnect net without upper metal retains full series resistance (~256 ohm)
+            self.assertGreater(r_pure, 180.0)
+
+    def test_pex_via_clipping_inside_excluded_mom_region_produces_zero_orphan_islands(self) -> None:
+        import klayout.db as db  # type: ignore
+
+        with tempfile.TemporaryDirectory(prefix="pa-test-pex-viaclip-") as td:
+            root = Path(td)
+            pdk_dir, pdk_meta, gds_path, sch_path = self._build_fixture(root)
+
+            # Add MOM exclusion marker [23, 1] applied to M1 & M2
+            stack_path = pdk_dir / "verification" / "pex" / "stack.json"
+            stack = json.loads(stack_path.read_text(encoding="utf-8"))
+            stack["exclude_device_regions"].append({"gds": [23, 1], "apply_to": ["M1", "M2"]})
+            stack_path.write_text(json.dumps(stack, indent=2), encoding="utf-8")
+
+            # Add an excluded MOM capacitor block containing M1, M2, and 4 V1 vias completely inside marker [23, 1]
+            ly = db.Layout()
+            ly.read(str(gds_path))
+            top = ly.cell("INV")
+            m1 = ly.find_layer(10, 0)
+            v1 = ly.find_layer(11, 0)
+            m2 = ly.find_layer(12, 0)
+            mom_mk = ly.layer(23, 1)
+            top.shapes(mom_mk).insert(db.Box(10000, 10000, 15000, 15000))
+            top.shapes(m1).insert(db.Box(10500, 10500, 14500, 14500))
+            top.shapes(m2).insert(db.Box(10500, 10500, 14500, 14500))
+            for k in range(4):
+                x0 = 11000 + k * 800
+                top.shapes(v1).insert(db.Box(x0, 12000, x0 + 200, 12200))
+            ly.write(str(gds_path))
+
+            out_rc = root / "inv_mom_rc.sp"
+            res = pa_verify_cli.run_pex_extraction(
+                pdk_dir=pdk_dir,
+                pdk_meta=pdk_meta,
+                gds_path=gds_path,
+                out_path=out_rc,
+                schematic_path=sch_path,
+                top_cell="INV",
+                mode="rc",
+                coupling=True,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["nets_extracted"], 2)
+            self.assertEqual(res["omitted_unmatched_nets"], [])
+            self.assertEqual(res["omitted_res_ohm"], 0.0)
+            self.assertEqual(res["omitted_cap_fF"], 0.0)
+
     def test_parse_real_klayout_lvsdb_match_and_mismatch(self) -> None:
         import klayout.db as db  # type: ignore
 

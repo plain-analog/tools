@@ -1096,6 +1096,102 @@ def install_viewer_artifact(
     return vdir
 
 
+def _dir_has_real_files(path: Path) -> bool:
+    if not path.is_dir():
+        return False
+    return any(p.is_file() and p.name not in (".gitkeep", ".keep") for p in path.rglob("*"))
+
+
+def _external_pdk_overlay_relpaths(pdk_dir: Path, pmeta: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Return overlay target relative paths (e.g. ['frontend/models']) when a PDK declares external models."""
+    meta = pmeta
+    if meta is None:
+        pjson = pdk_dir / "pdk.json"
+        if not pjson.is_file():
+            return []
+        try:
+            meta = json.loads(pjson.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+    if not isinstance(meta, dict):
+        return []
+    caps = meta.get("capabilities")
+    models_cap = caps.get("models") if isinstance(caps, dict) else None
+    if not isinstance(models_cap, dict) or str(models_cap.get("status") or "").lower() != "external":
+        return []
+
+    upstream_rel = str(meta.get("upstream") or "upstream.json")
+    upstream_path = pdk_dir / upstream_rel
+    target_rels: List[str] = []
+    if upstream_path.is_file():
+        try:
+            up_meta = json.loads(upstream_path.read_text(encoding="utf-8"))
+            for ov in up_meta.get("overlays") or []:
+                if isinstance(ov, dict) and isinstance(ov.get("target_path"), str) and ov["target_path"].strip():
+                    rel = ov["target_path"].strip()
+                    if rel not in target_rels:
+                        target_rels.append(rel)
+        except Exception:
+            pass
+    return target_rels or ["frontend/models"]
+
+
+def _preserve_external_pdk_overlays(
+    pdk_id: str, existing_dir: Path, staged_dir: Path, quiet: bool
+) -> List[str]:
+    """Copy populated user-fetched external overlays from existing_dir into staged_dir when absent/empty in staged_dir."""
+    if not existing_dir.is_dir():
+        return []
+    relpaths: List[str] = []
+    for cand_dir in (staged_dir, existing_dir):
+        for rel in _external_pdk_overlay_relpaths(cand_dir):
+            if rel not in relpaths:
+                relpaths.append(rel)
+    if not relpaths:
+        return []
+
+    preserved: List[str] = []
+    existing_root = existing_dir.resolve()
+    staged_root = staged_dir.resolve()
+    for rel in relpaths:
+        src = (existing_dir / rel).resolve()
+        dst = (staged_dir / rel).resolve()
+        if existing_root not in src.parents or staged_root not in dst.parents:
+            continue
+        if not _dir_has_real_files(src) or _dir_has_real_files(dst):
+            continue
+        if dst.exists():
+            shutil.rmtree(dst)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, dst)
+        preserved.append(rel)
+        log_info(f"  [preserve] pdk {pdk_id}: kept existing external overlay '{rel}'", quiet)
+    return preserved
+
+
+def _install_staged_pdk_dir(
+    pdk_id: str, src_root: Path, prefix: Path, quiet: bool
+) -> Tuple[Path, List[str]]:
+    """Stage a PDK directory under <prefix>/pdks/, preserve external model overlays, and swap atomically."""
+    dst_pdks = prefix / "pdks"
+    dst_pdks.mkdir(parents=True, exist_ok=True)
+    dst_dir = dst_pdks / pdk_id
+    stage_dir = Path(tempfile.mkdtemp(prefix=f".{pdk_id}.stage-", dir=str(dst_pdks)))
+    try:
+        shutil.copytree(
+            src_root,
+            stage_dir,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        preserved = _preserve_external_pdk_overlays(pdk_id, dst_dir, stage_dir, quiet)
+    except Exception:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        raise
+    _replace_dir_atomically(stage_dir, dst_dir)
+    return dst_dir, preserved
+
+
 def install_local_pdk(pdk_id: str, src_dir: Path, prefix: Path, quiet: bool) -> Dict[str, Any]:
     if not src_dir.is_dir():
         raise RuntimeError(f"--local-pdk {pdk_id}={src_dir} is not a directory")
@@ -1107,19 +1203,18 @@ def install_local_pdk(pdk_id: str, src_dir: Path, prefix: Path, quiet: bool) -> 
         raise RuntimeError(
             f"PDK {pdk_id} has invalid schema {meta.get('schema')!r}; expected {PDK_SCHEMA!r}"
         )
-    dst_dir = prefix / "pdks" / pdk_id
-    if dst_dir.exists():
-        shutil.rmtree(dst_dir)
-    dst_dir.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    dst_dir, preserved = _install_staged_pdk_dir(pdk_id, src_dir, prefix, quiet)
     log_info(f"  [local-pdk] {pdk_id} -> {dst_dir}", quiet)
-    return {
+    out: Dict[str, Any] = {
         "source": "local-pdk",
         "origin": str(src_dir),
         "path": str(dst_dir),
         "version": meta.get("version"),
         "schema": meta.get("schema"),
     }
+    if preserved:
+        out["preserved_overlays"] = preserved
+    return out
 
 
 def extract_pdk_archive(
@@ -1151,20 +1246,19 @@ def extract_pdk_archive(
             raise RuntimeError(
                 f"PDK {pdk_id} archive has invalid schema {meta.get('schema')!r}; expected {PDK_SCHEMA!r}"
             )
-        dst_dir = prefix / "pdks" / pdk_id
-        if dst_dir.exists():
-            shutil.rmtree(dst_dir)
-        dst_dir.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(src_root, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        dst_dir, preserved = _install_staged_pdk_dir(pdk_id, src_root, prefix, quiet)
 
     log_info(f"  [installed] pdk {pdk_id} {meta.get('version')} -> {dst_dir}", quiet)
-    return {
+    out: Dict[str, Any] = {
         "source": "github-release",
         "version": meta.get("version"),
         "schema": meta.get("schema"),
         "sha256": sha256,
         "path": str(dst_dir),
     }
+    if preserved:
+        out["preserved_overlays"] = preserved
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -2245,38 +2339,13 @@ def _probe_pdk_models_overlay(
     pid: str, pdir: Path, pmeta: Dict[str, Any]
 ) -> Tuple[Optional[str], Dict[str, Any], Optional[str]]:
     """Inspect whether an adapter PDK declaring external device models has its models overlay populated."""
-    caps = pmeta.get("capabilities")
-    models_cap = caps.get("models") if isinstance(caps, dict) else None
-    if not isinstance(models_cap, dict) or str(models_cap.get("status") or "").lower() != "external":
+    target_rels = _external_pdk_overlay_relpaths(pdir, pmeta)
+    if not target_rels:
         return None, {}, None
 
     upstream_rel = str(pmeta.get("upstream") or "upstream.json")
     upstream_path = pdir / upstream_rel
-    target_rels: List[str] = []
-    if upstream_path.is_file():
-        try:
-            up_meta = json.loads(upstream_path.read_text(encoding="utf-8"))
-            for ov in up_meta.get("overlays") or []:
-                if isinstance(ov, dict) and isinstance(ov.get("target_path"), str) and ov["target_path"].strip():
-                    target_rels.append(ov["target_path"].strip())
-        except Exception:
-            pass
-    if not target_rels:
-        target_rels = ["frontend/models"]
-
-    populated = True
-    for rel in target_rels:
-        tdir = pdir / rel
-        if not tdir.is_dir():
-            populated = False
-            break
-        has_real_file = any(
-            p.is_file() and p.name not in (".gitkeep", ".keep")
-            for p in tdir.rglob("*")
-        )
-        if not has_real_file:
-            populated = False
-            break
+    populated = all(_dir_has_real_files(pdir / rel) for rel in target_rels)
 
     extra: Dict[str, Any] = {
         "models_overlay": "present" if populated else "missing",
@@ -3130,22 +3199,13 @@ def cmd_install_offline(
                             if f.is_file():
                                 mark_executable(f)
 
-            # Replace each bundled PDK subdirectory cleanly so deleted files from older PDK versions never linger
+            # Replace each bundled PDK subdirectory cleanly while preserving user-fetched external overlays
             src_pdks = root / "pdks"
             if src_pdks.is_dir():
-                dst_pdks = prefix / "pdks"
-                dst_pdks.mkdir(parents=True, exist_ok=True)
                 for src_pdk in sorted(src_pdks.iterdir()):
                     if not src_pdk.is_dir():
                         continue
-                    dst_pdk = dst_pdks / src_pdk.name
-                    stage_pdk = Path(tempfile.mkdtemp(prefix=f".{src_pdk.name}.stage-", dir=str(dst_pdks)))
-                    try:
-                        shutil.copytree(src_pdk, stage_pdk, dirs_exist_ok=True)
-                    except Exception:
-                        shutil.rmtree(stage_pdk, ignore_errors=True)
-                        raise
-                    _replace_dir_atomically(stage_pdk, dst_pdk)
+                    _install_staged_pdk_dir(src_pdk.name, src_pdk, prefix, quiet)
 
             if not is_windows_platform(plat):
                 ng_real = prefix / "lib" / "ngspice" / "bin" / "ngspice"

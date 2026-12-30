@@ -1152,6 +1152,7 @@ def run_pex_extraction(
 
     used_work_layers: List[int] = []
     cond_work_li: Dict[str, int] = {}
+    cond_regions: Dict[str, Any] = {}
     text_work_li: Dict[str, int] = {}
     via_work_li: Dict[str, int] = {}
     via_regions: Dict[str, Any] = {}
@@ -1162,6 +1163,7 @@ def run_pex_extraction(
         reg = raw_layer_regions[lname]
         if lname in exclusions:
             reg = (reg - exclusions[lname]).merged()
+        cond_regions[lname] = reg
         wli = work_ly.layer(next_lid, 0)
         next_lid += 1
         if not reg.is_empty():
@@ -1197,6 +1199,25 @@ def run_pex_extraction(
         vgds = vdef["gds"]
         src_li = ly.find_layer(int(vgds[0]), int(vgds[1]))
         vreg = db.Region(cell.shapes(src_li)).merged() if (src_li is not None and src_li >= 0) else db.Region()
+        # Clip vias against post-exclusion lower & upper conductor regions so vias inside excluded
+        # MOM/MIM device bodies cannot create conductor-less orphan n_pex_* islands.
+        if not vreg.is_empty():
+            lowers = [str(x) for x in (vdef["lower"] if isinstance(vdef["lower"], list) else [vdef["lower"]])]
+            uppers = [str(x) for x in (vdef["upper"] if isinstance(vdef["upper"], list) else [vdef["upper"]])]
+            lo_keys = [lo for lo in lowers if lo in cond_regions]
+            up_keys = [up for up in uppers if up in cond_regions]
+            if lo_keys:
+                lo_reg = db.Region()
+                for lo in lo_keys:
+                    lo_reg = lo_reg | cond_regions[lo]
+                vreg = vreg & lo_reg
+            if up_keys and not vreg.is_empty():
+                up_reg = db.Region()
+                for up in up_keys:
+                    up_reg = up_reg | cond_regions[up]
+                vreg = vreg & up_reg
+            if not vreg.is_empty():
+                vreg = vreg.merged()
         via_regions[vname] = vreg
         vli = work_ly.layer(next_lid, 0)
         next_lid += 1
@@ -1358,7 +1379,7 @@ def run_pex_extraction(
         for nname in net_names:
             if nname.lower() == sub_lo:
                 continue
-            r_total = 0.0
+            present_layers: List[Tuple[str, float, Any]] = []
             for ldef in layer_defs:
                 lname = str(ldef["name"])
                 reg = net_layer_regions.get((nname, lname))
@@ -1367,10 +1388,41 @@ def run_pex_extraction(
                 r_sheet = float(ldef.get("r_sheet_ohm_sq") or 0.0)
                 if r_sheet <= 0.0:
                     continue
-                for poly in reg.each():
+                present_layers.append((lname, r_sheet, reg))
+
+            min_r_sheet = min((rs for _, rs, _ in present_layers), default=0.0)
+            r_total = 0.0
+            for lname, r_sheet, reg in present_layers:
+                # 4a. Same-net better-metal shunting: subtract overlapping strictly lower-r_sheet layers
+                # on the same net before estimating resistance (full unmodified reg is kept for capacitance).
+                better_reg = db.Region()
+                for _, other_rs, other_reg in present_layers:
+                    if other_rs < r_sheet:
+                        better_reg = better_reg | other_reg
+                reg_eff = (reg - better_reg).merged() if not better_reg.is_empty() else reg
+                if reg_eff.is_empty():
+                    continue
+
+                poly_res: List[float] = []
+                for poly in reg_eff.each():
                     a_um2 = float(poly.area()) * (dbu * dbu)
                     p_um = float(poly.perimeter()) * dbu
-                    r_total += r_sheet * _estimate_polygon_squares(a_um2, p_um)
+                    r_p = r_sheet * _estimate_polygon_squares(a_um2, p_um)
+                    if r_p > 0.0:
+                        poly_res.append(r_p)
+                if not poly_res:
+                    continue
+
+                # 4b. High-r_sheet local layers strapped by a much lower-r_sheet metal bus on the same net
+                # conduct in parallel across fingers/straps rather than in series; routing metals (and pure
+                # local/poly nets with no upper metal) retain series summation.
+                if min_r_sheet > 0.0 and r_sheet > 4.0 * min_r_sheet:
+                    inv_sum = sum(1.0 / max(r_p, 1e-6) for r_p in poly_res)
+                    r_layer = (1.0 / inv_sum) if inv_sum > 0.0 else 0.0
+                else:
+                    r_layer = sum(poly_res)
+                r_total += r_layer
+
             # Add parallel via cut resistance for vias landing on this net
             for vdef in via_defs:
                 vname = str(vdef["name"])
