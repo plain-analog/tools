@@ -2,7 +2,7 @@
   "schema": "plain-analog-skills/1",
   "aligned_manifest_schema": "plain-analog-tools/1",
   "distribution_version": "0.1.0",
-  "updated_at": "2026-12-28",
+  "updated_at": "2026-12-30",
   "skills": {
     "plain-analog": {
       "tool": null,
@@ -13,7 +13,7 @@
       "source_type": "bundled_local",
       "local_path": "skills/plain-analog",
       "upstream_repo": "plain-analog/tools",
-      "release_tag": "v0.1.0-20261228.2",
+      "release_tag": "v0.1.0-20261230",
       "repo_skill_path": "skills/plain-analog/SKILL.md",
       "description": "Master PlainAnalog workflow skill covering environment checks, sub-skill routing, ngspice simulation, pa-verify DRC/LVS execution, and PDK mounting.",
       "source_archive": null,
@@ -21,48 +21,48 @@
     },
     "toa": {
       "tool": "toa",
-      "tool_version": "0.3.1",
+      "tool_version": "0.3.3",
       "format_version": "0.3",
       "status": "available",
       "required": true,
       "source_type": "upstream_archive",
       "upstream_repo": "true-openaccess/toa",
-      "release_tag": "v0.3.1",
+      "release_tag": "v0.3.3",
       "repo_skill_path": "skills/toa/SKILL.md",
       "description": "TOA (True-OpenAccess) 0.3 circuit design object model, netlist assembly, and evidence ledger skill.",
       "source_archive": {
-        "url": "https://github.com/true-openaccess/toa/archive/refs/tags/v0.3.1.tar.gz",
-        "filename": "toa-v0.3.1-src.tar.gz",
+        "url": "https://github.com/true-openaccess/toa/archive/refs/tags/v0.3.3.tar.gz",
+        "filename": "toa-v0.3.3-src.tar.gz",
         "archive_type": "tar.gz",
-        "size": 2599871,
-        "sha256": "c5dd0b15053127d831f243fcff9b1a41603c4e925b18317745c8e99ed84fd958",
-        "extract_subdir": "toa-0.3.1/skills/toa"
+        "size": 2612163,
+        "sha256": "996b6a22e4847f71eb43d4dafdf342d47baa9795c0e51bcb2ae50615e194eab8",
+        "extract_subdir": "toa-0.3.3/skills/toa"
       },
       "release_archives": {
         "windows-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-skill-x86_64-pc-windows-msvc.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-x86_64-pc-windows-msvc.zip",
           "filename": "toa-skill-x86_64-pc-windows-msvc.zip",
-          "sha256": "008911e622962deca461590c31c3f141979867308203058f189450d278b66bf2"
+          "sha256": "62388146cef915bbe2aaf5a67a20e6bec851bec6b8da2cbb2193664733a59b24"
         },
         "linux-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-skill-x86_64-unknown-linux-musl.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-x86_64-unknown-linux-musl.zip",
           "filename": "toa-skill-x86_64-unknown-linux-musl.zip",
-          "sha256": "815522a1b5da244a973024d82d9e40853e1a64d1d488b3738660722335d4de84"
+          "sha256": "6f0e5f8d864d1c34242bb97ab6e2445e2723fc65de26ff9917a8f7d609682fa4"
         },
         "linux-aarch64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-skill-aarch64-unknown-linux-musl.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-aarch64-unknown-linux-musl.zip",
           "filename": "toa-skill-aarch64-unknown-linux-musl.zip",
-          "sha256": "0d1385624836eba24262c7a9ff9e1f655dc454e2257fdf26f3b45fdef108aea5"
+          "sha256": "294cd1c5a988a4b5bd7d912f8c20cb4cef0d9c4fcd9a9a9ada0ebf5344bebc79"
         },
         "macos-arm64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-skill-aarch64-apple-darwin.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-aarch64-apple-darwin.zip",
           "filename": "toa-skill-aarch64-apple-darwin.zip",
-          "sha256": "2e44cba60d5b19c0939160f38c8608ad28d7d57026133db2a2d542617df42e82"
+          "sha256": "213fdbceb8888b19c3a410a1b0bfc69209ab5cc322e0e0c7452dbca92c056d63"
         },
         "macos-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.1/toa-skill-x86_64-apple-darwin.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-x86_64-apple-darwin.zip",
           "filename": "toa-skill-x86_64-apple-darwin.zip",
-          "sha256": "b4229fad46dda5c44a6c7e2d1176f4bbd5aae6a51653df12f010061cfbda18ce"
+          "sha256": "04fe4ced46dfb6de626e8b5c00590abdac6434ca9ee50bc745dee73d334f8307"
         }
       }
     },
@@ -89,30 +89,30 @@
     },
     "laylark": {
       "tool": "laylark",
-      "tool_version": "0.2.1",
+      "tool_version": "0.2.2",
       "format_version": "0.2",
       "status": "available",
       "required": true,
       "local_override_supported": true,
       "source_type": "upstream_archive",
       "upstream_repo": "layout-lark/laylark",
-      "release_tag": "core-v0.2.1",
+      "release_tag": "core-v0.2.2",
       "repo_skill_path": "skills/laylark/SKILL.md",
       "description": "Laylark 0.2 procedural AMS layout (.lyk), assertions, and GDSII generation skill.",
       "source_archive": {
-        "url": "https://github.com/layout-lark/laylark/archive/refs/tags/core-v0.2.1.tar.gz",
-        "filename": "laylark-core-v0.2.1-src.tar.gz",
+        "url": "https://github.com/layout-lark/laylark/archive/refs/tags/core-v0.2.2.tar.gz",
+        "filename": "laylark-core-v0.2.2-src.tar.gz",
         "archive_type": "tar.gz",
-        "size": 5682047,
-        "sha256": "37880067520779e2410b2d98b7c2e796c39095e9fa149efb949d4b69423818cc",
-        "extract_subdir": "laylark-core-v0.2.1/skills/laylark"
+        "size": 5894823,
+        "sha256": "b955bc2dffe074f10f2b57a4d0d968923b6f92370cd00d19bbfd5750a7b1b7a4",
+        "extract_subdir": "laylark-core-v0.2.2/skills/laylark"
       },
       "release_archives": {}
     },
     "seancer": {
       "tool": "seancer",
       "install_name": "seancer-client",
-      "tool_version": "0.3.1",
+      "tool_version": "0.4.1",
       "format_version": null,
       "status": "available",
       "required": false,
@@ -120,16 +120,16 @@
       "local_override_supported": true,
       "source_type": "upstream_archive",
       "upstream_repo": "many-question/seancer",
-      "release_tag": "client/v0.3.1",
+      "release_tag": "client/v0.4.1",
       "repo_skill_path": "seancer-client/SKILL.md",
       "description": "Seancer remote EDA job scheduler client skill (optional for local open-only flows).",
       "source_archive": {
-        "url": "https://github.com/many-question/seancer/releases/download/client/v0.3.1/seancer-client-skill-v0.3.1.tar.gz",
-        "filename": "seancer-client-skill-v0.3.1.tar.gz",
+        "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.1/seancer-client-skill-v0.4.1.tar.gz",
+        "filename": "seancer-client-skill-v0.4.1.tar.gz",
         "archive_type": "tar.gz",
-        "size": 24332,
-        "sha256": "6225878cca05c17afa4ef0bfd129973cff78b123bf75df06d520406349bce261",
-        "extract_subdir": "seancer-client-skill-v0.3.1/seancer-client"
+        "size": 24902,
+        "sha256": "d31b6fbc75daf8bc205d9911c6839456ca484ce435d07e80ccbf45639ad8c266",
+        "extract_subdir": "seancer-client-skill-v0.4.1/seancer-client"
       },
       "release_archives": {}
     }
