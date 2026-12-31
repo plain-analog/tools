@@ -63,10 +63,10 @@
       "license": "MIT",
       "upstream_repo": "true-openaccess/toa",
       "homepage": "https://github.com/true-openaccess/toa",
-      "version": "0.3.3",
-      "release_tag": "v0.3.3",
+      "version": "0.3.4",
+      "release_tag": "v0.3.4",
       "format_version": "0.3",
-      "checksums_url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/SHA256SUMS",
+      "checksums_url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/SHA256SUMS",
       "binaries": [
         "toa",
         "toa-adp",
@@ -90,76 +90,76 @@
       },
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-v0.3.3-x86_64-pc-windows-msvc.zip",
-          "filename": "toa-v0.3.3-x86_64-pc-windows-msvc.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-v0.3.4-x86_64-pc-windows-msvc.zip",
+          "filename": "toa-v0.3.4-x86_64-pc-windows-msvc.zip",
           "archive_type": "zip",
-          "size": 15031339,
-          "sha256": "8b18e1d4a7fb68e0c7296c0a3263790ed40351bf2eeee516866898d808fe09f6"
+          "size": 15058728,
+          "sha256": "1c8a0a550830b03d624eaf31c5d534bd19eab8db17464a21d483c9a8124db5cd"
         },
         "linux-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-v0.3.3-x86_64-unknown-linux-musl.tar.gz",
-          "filename": "toa-v0.3.3-x86_64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-v0.3.4-x86_64-unknown-linux-musl.tar.gz",
+          "filename": "toa-v0.3.4-x86_64-unknown-linux-musl.tar.gz",
           "archive_type": "tar.gz",
-          "size": 17120118,
-          "sha256": "64dbf5ac7a41f0a53db8dceec0dd858307b8010e89e88e11a0a610a26ba1c4de"
+          "size": 17126117,
+          "sha256": "424b8955b54dcb816a6fa3c6ddb29389318f167aa8c6c54b07ceb360889f60d3"
         },
         "linux-aarch64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-v0.3.3-aarch64-unknown-linux-musl.tar.gz",
-          "filename": "toa-v0.3.3-aarch64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-v0.3.4-aarch64-unknown-linux-musl.tar.gz",
+          "filename": "toa-v0.3.4-aarch64-unknown-linux-musl.tar.gz",
           "archive_type": "tar.gz",
-          "size": 15641910,
-          "sha256": "f3c0d25dae742c9d740aece489fadea482dba309bdcea0642613d0334492f698"
+          "size": 15647127,
+          "sha256": "1d8aaae357d6347194b74f1002c323680d47dacee0a0647d401d02331e48ed11"
         },
         "macos-arm64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-v0.3.3-aarch64-apple-darwin.tar.gz",
-          "filename": "toa-v0.3.3-aarch64-apple-darwin.tar.gz",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-v0.3.4-aarch64-apple-darwin.tar.gz",
+          "filename": "toa-v0.3.4-aarch64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 14416975,
-          "sha256": "7bb62fffc360dc40872d0bb287ce030fc755ea6736c95c378eeef2789377f35d"
+          "size": 14432096,
+          "sha256": "6e946f2185fbfd124849ad38e0c9f5e3a6a4c9f9f2431a04808c19bacd99b500"
         },
         "macos-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-v0.3.3-x86_64-apple-darwin.tar.gz",
-          "filename": "toa-v0.3.3-x86_64-apple-darwin.tar.gz",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-v0.3.4-x86_64-apple-darwin.tar.gz",
+          "filename": "toa-v0.3.4-x86_64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 15794599,
-          "sha256": "1c172223c7bcc9ca076fddda585411b6e0ee5c326f4238ffef1dcf0c6bd497e8"
+          "size": 15787651,
+          "sha256": "00ed02ee06a9261aec58265d72214aa7341a7ac9d97bdf8b2a1c77330f635868"
         }
       },
       "skill_artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-x86_64-pc-windows-msvc.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-skill-x86_64-pc-windows-msvc.zip",
           "filename": "toa-skill-x86_64-pc-windows-msvc.zip",
           "archive_type": "zip",
-          "size": 15591056,
-          "sha256": "62388146cef915bbe2aaf5a67a20e6bec851bec6b8da2cbb2193664733a59b24"
+          "size": 15628962,
+          "sha256": "856cd43bfd8908e7569889ba2f39b110fb2ce4b0bdc27cb32e6d522387182b20"
         },
         "linux-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-x86_64-unknown-linux-musl.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-skill-x86_64-unknown-linux-musl.zip",
           "filename": "toa-skill-x86_64-unknown-linux-musl.zip",
           "archive_type": "zip",
-          "size": 17165297,
-          "sha256": "6f0e5f8d864d1c34242bb97ab6e2445e2723fc65de26ff9917a8f7d609682fa4"
+          "size": 17182014,
+          "sha256": "baaa5ada78402cddd6a2d02ba7ef13723b3a64ca4b7b708472359d3979970fd3"
         },
         "linux-aarch64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-aarch64-unknown-linux-musl.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-skill-aarch64-unknown-linux-musl.zip",
           "filename": "toa-skill-aarch64-unknown-linux-musl.zip",
           "archive_type": "zip",
-          "size": 15689962,
-          "sha256": "294cd1c5a988a4b5bd7d912f8c20cb4cef0d9c4fcd9a9a9ada0ebf5344bebc79"
+          "size": 15704251,
+          "sha256": "633619b59f1030705aab2348b8b0fb382348cbef445315168350b33bfe10c5cc"
         },
         "macos-arm64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-aarch64-apple-darwin.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-skill-aarch64-apple-darwin.zip",
           "filename": "toa-skill-aarch64-apple-darwin.zip",
           "archive_type": "zip",
-          "size": 14471531,
-          "sha256": "213fdbceb8888b19c3a410a1b0bfc69209ab5cc322e0e0c7452dbca92c056d63"
+          "size": 14497273,
+          "sha256": "33c1737f3d017eeefe5515f82180ee5229b590c9c0115269b9966f6519878732"
         },
         "macos-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-x86_64-apple-darwin.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-skill-x86_64-apple-darwin.zip",
           "filename": "toa-skill-x86_64-apple-darwin.zip",
           "archive_type": "zip",
-          "size": 15848925,
-          "sha256": "04fe4ced46dfb6de626e8b5c00590abdac6434ca9ee50bc745dee73d334f8307"
+          "size": 15852523,
+          "sha256": "dc4cccefda39c05b89d8c1471e07b8dfa50de8a3159854ebb6eeda9597f86faf"
         }
       }
     },
@@ -173,39 +173,39 @@
       "license": "MIT",
       "upstream_repo": "true-openaccess/toa",
       "homepage": "https://github.com/true-openaccess/toa",
-      "version": "0.1.2",
-      "release_tag": "viewer-v0.1.2",
-      "checksums_url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.2/SHA256SUMS.txt",
+      "version": "0.1.3",
+      "release_tag": "viewer-v0.1.3",
+      "checksums_url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.3/SHA256SUMS.txt",
       "binaries": [],
       "notes": "Optional desktop GUI artifact included only in the 'full' profile; headless flows do not require it.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.2/TOA-Viewer-0.1.2-windows-x64.exe",
-          "filename": "TOA-Viewer-0.1.2-windows-x64.exe",
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.3/TOA-Viewer-0.1.3-windows-x64.exe",
+          "filename": "TOA-Viewer-0.1.3-windows-x64.exe",
           "archive_type": "raw",
-          "size": 6832640,
-          "sha256": "3df694d7614bfd82a8fedd12e8fb3a64f1a9e52b7aa4d04b3f0942a79d122338"
+          "size": 6884352,
+          "sha256": "f34a65f75f21bb469ee732d985aa51195edadba4ea41523f8a186302b03e9d27"
         },
         "linux-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.2/TOA-Viewer-0.1.2-linux-x86_64.AppImage",
-          "filename": "TOA-Viewer-0.1.2-linux-x86_64.AppImage",
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.3/TOA-Viewer-0.1.3-linux-x86_64.AppImage",
+          "filename": "TOA-Viewer-0.1.3-linux-x86_64.AppImage",
           "archive_type": "raw",
-          "size": 82074104,
-          "sha256": "a821488bc02dfd9e9e743eab0ed179582a2c43dd5e1edb1a6f5398a0d1402487"
+          "size": 82090488,
+          "sha256": "dc8413bd4df8b7c8a07330b48e6463755d3958eb0c102353a99a2baa3bc71b4e"
         },
         "macos-arm64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.2/TOA-Viewer-0.1.2-macos-arm64.dmg",
-          "filename": "TOA-Viewer-0.1.2-macos-arm64.dmg",
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.3/TOA-Viewer-0.1.3-macos-arm64.dmg",
+          "filename": "TOA-Viewer-0.1.3-macos-arm64.dmg",
           "archive_type": "raw",
-          "size": 2873208,
-          "sha256": "df330c5f538175ee6ebb19b4a2cffa0f74fc043215fb97c522019fc1f552b67e"
+          "size": 2897276,
+          "sha256": "0b8d1efd1614c8d24074ad8b08d221949ab561f69ac2667e5eca514c284a9960"
         },
         "macos-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.2/TOA-Viewer-0.1.2-macos-x86_64.dmg",
-          "filename": "TOA-Viewer-0.1.2-macos-x86_64.dmg",
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.3/TOA-Viewer-0.1.3-macos-x86_64.dmg",
+          "filename": "TOA-Viewer-0.1.3-macos-x86_64.dmg",
           "archive_type": "raw",
-          "size": 3180198,
-          "sha256": "15c957a800a88b7306eefd08114c346b8b6e2558c5ab1842850a06aa0fa08257"
+          "size": 3202912,
+          "sha256": "13862d1fc097b64e43c512c0c8c302319f1c54652c3d53d127fb73cfd485ad77"
         }
       }
     },
@@ -424,9 +424,9 @@
       "license": "MIT",
       "upstream_repo": "many-question/seancer",
       "homepage": "https://many-question.github.io/seancer/",
-      "version": "0.4.1",
-      "release_tag": "client/v0.4.1",
-      "checksums_url": "https://github.com/many-question/seancer/releases/download/client/v0.4.1/SHA256SUMS.txt",
+      "version": "0.4.2",
+      "release_tag": "client/v0.4.2",
+      "checksums_url": "https://github.com/many-question/seancer/releases/download/client/v0.4.2/SHA256SUMS.txt",
       "binaries": [
         "seancer"
       ],
@@ -442,39 +442,39 @@
       "notes": "Lightweight (~5.7 MB) remote EDA job scheduler CLI installed by default across all 5 platforms. Connecting to a remote server is optional and never required for local open-only simulation or verification flows.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.1/seancer-v0.4.1-windows-amd64.zip",
-          "filename": "seancer-v0.4.1-windows-amd64.zip",
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.2/seancer-v0.4.2-windows-amd64.zip",
+          "filename": "seancer-v0.4.2-windows-amd64.zip",
           "archive_type": "zip",
-          "size": 5870133,
-          "sha256": "063ff08aa8dcbc0f0decf65b5c006cd2df1f1ce62d5e2d7217a5f0eba5525fc6"
+          "size": 5873452,
+          "sha256": "8691e246db9080400738c20f89b7370f5ccb5a774386118c0ea83d07eb1b8e75"
         },
         "linux-x86_64": {
-          "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.1/seancer-v0.4.1-linux-amd64.tar.gz",
-          "filename": "seancer-v0.4.1-linux-amd64.tar.gz",
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.2/seancer-v0.4.2-linux-amd64.tar.gz",
+          "filename": "seancer-v0.4.2-linux-amd64.tar.gz",
           "archive_type": "tar.gz",
-          "size": 5844906,
-          "sha256": "e253e7133a6d92cc52c383270564b06ce359087de1ee5161796138fa42b5d8e7"
+          "size": 5847345,
+          "sha256": "8bddb963b48ba368e46132ed9e1460326922c2c5e8c5404ee7afa8ff31202577"
         },
         "linux-aarch64": {
-          "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.1/seancer-v0.4.1-linux-arm64.tar.gz",
-          "filename": "seancer-v0.4.1-linux-arm64.tar.gz",
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.2/seancer-v0.4.2-linux-arm64.tar.gz",
+          "filename": "seancer-v0.4.2-linux-arm64.tar.gz",
           "archive_type": "tar.gz",
-          "size": 5302853,
-          "sha256": "65724c320ebdbabb803887fc06f8e0adb5d62e87fd4ad675bc0613d2ffd5b40c"
+          "size": 5305129,
+          "sha256": "ee9600988d4d8c51631e096fd6f2ee39158ad790810fad99a3949ba3b46bedf2"
         },
         "macos-arm64": {
-          "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.1/seancer-v0.4.1-darwin-arm64.tar.gz",
-          "filename": "seancer-v0.4.1-darwin-arm64.tar.gz",
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.2/seancer-v0.4.2-darwin-arm64.tar.gz",
+          "filename": "seancer-v0.4.2-darwin-arm64.tar.gz",
           "archive_type": "tar.gz",
-          "size": 5406000,
-          "sha256": "cb93edac1512f3a15505f27582d50e33d8f8b1eab3058dfc1975ad50d179876b"
+          "size": 5406662,
+          "sha256": "cf5283f62320860cecf5f4858337804e2c263badabc18e98f335b804126515c4"
         },
         "macos-x86_64": {
-          "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.1/seancer-v0.4.1-darwin-amd64.tar.gz",
-          "filename": "seancer-v0.4.1-darwin-amd64.tar.gz",
+          "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.2/seancer-v0.4.2-darwin-amd64.tar.gz",
+          "filename": "seancer-v0.4.2-darwin-amd64.tar.gz",
           "archive_type": "tar.gz",
-          "size": 5833701,
-          "sha256": "216210861c947d0ccc9bef8ea555b083de69086408272df647918801d733604d"
+          "size": 5837671,
+          "sha256": "353ee21a334a4f044aa56f956c1ccaed85ebf550de659958ffe3d7077e1aa6f1"
         }
       }
     },
@@ -839,16 +839,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.2.2",
-      "release_tag": "v0.2.2",
+      "version": "0.3.0",
+      "release_tag": "v0.3.0",
       "local_override_supported": true,
       "notes": "Default reference synthetic PDK (ted-team/openpdk, MIT) included in the minimal profile and Full Offline Bundles. Override with a local checkout via --local-pdk mock180=/path/to/pdks/mock180.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.2/mock180-0.2.2-complete.tar.gz",
-        "filename": "mock180-0.2.2-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.3.0/mock180-0.3.0-complete.tar.gz",
+        "filename": "mock180-0.3.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 80899,
-        "sha256": "0d87d5f858c4e0b679d8134a38fc8a5fb05fcb456e75f6f522be653419af02d8"
+        "size": 85347,
+        "sha256": "9e90b02275027a192c0071f697185a3f6d9df7d6c247f905a2d3e8ea9059642a"
       }
     },
     "mock130": {
@@ -860,16 +860,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.2.2",
-      "release_tag": "v0.2.2",
+      "version": "0.3.0",
+      "release_tag": "v0.3.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 130 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock130 or override with --local-pdk mock130=/path/to/pdks/mock130.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.2/mock130-0.2.2-complete.tar.gz",
-        "filename": "mock130-0.2.2-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.3.0/mock130-0.3.0-complete.tar.gz",
+        "filename": "mock130-0.3.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 79992,
-        "sha256": "5b390759e41aab38fa6349acff2e8384cdc0194e66e70ce3cb5810c58ade6a5b"
+        "size": 84371,
+        "sha256": "6161a99dbac24f71609225593186576a34c10a4e5f30fb5b469f75de9d4fea4e"
       }
     },
     "mock90": {
@@ -881,16 +881,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.2.2",
-      "release_tag": "v0.2.2",
+      "version": "0.3.0",
+      "release_tag": "v0.3.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 90 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock90 or override with --local-pdk mock90=/path/to/pdks/mock90.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.2/mock90-0.2.2-complete.tar.gz",
-        "filename": "mock90-0.2.2-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.3.0/mock90-0.3.0-complete.tar.gz",
+        "filename": "mock90-0.3.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 82479,
-        "sha256": "cf20322635ff6e6715ae107213c00ff6c38ba217880db6606885a37fdc16322f"
+        "size": 86903,
+        "sha256": "bd99f9974cf4da12f0cbf2e631f458cadd82480e92047284bbd725928aa01071"
       }
     },
     "mock65": {
@@ -902,16 +902,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.2.2",
-      "release_tag": "v0.2.2",
+      "version": "0.3.0",
+      "release_tag": "v0.3.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 65 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock65 or override with --local-pdk mock65=/path/to/pdks/mock65.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.2/mock65-0.2.2-complete.tar.gz",
-        "filename": "mock65-0.2.2-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.3.0/mock65-0.3.0-complete.tar.gz",
+        "filename": "mock65-0.3.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 83495,
-        "sha256": "25d2185670d3f821adb9286eb8eac616833e96403c863add7df53dadb11b39bf"
+        "size": 87860,
+        "sha256": "ae94f950fb946eb0bb61ae2533c890d4102a477d5c859fc362bf6c3cb493bb87"
       }
     },
     "mock40": {
@@ -923,16 +923,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.2.2",
-      "release_tag": "v0.2.2",
+      "version": "0.3.0",
+      "release_tag": "v0.3.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 40 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock40 or override with --local-pdk mock40=/path/to/pdks/mock40.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.2/mock40-0.2.2-complete.tar.gz",
-        "filename": "mock40-0.2.2-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.3.0/mock40-0.3.0-complete.tar.gz",
+        "filename": "mock40-0.3.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 83604,
-        "sha256": "36284303fcdefa04770b92f5630506cc030ff4218daf2192d0251d79dac44c7a"
+        "size": 88005,
+        "sha256": "6ac908595a8591f1cf6ddbd31e9ad4c6f97eae661f704b6dac165031a70b64ca"
       }
     },
     "mock28": {
@@ -944,16 +944,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.2.2",
-      "release_tag": "v0.2.2",
+      "version": "0.3.0",
+      "release_tag": "v0.3.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 28 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock28 or override with --local-pdk mock28=/path/to/pdks/mock28.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.2/mock28-0.2.2-complete.tar.gz",
-        "filename": "mock28-0.2.2-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.3.0/mock28-0.3.0-complete.tar.gz",
+        "filename": "mock28-0.3.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 84353,
-        "sha256": "5ee5030fae9709e062a83ce6e6da9a4e44c69394008a88faf9b18223e7dbd5a4"
+        "size": 88694,
+        "sha256": "cc2557045570dba65bec378edfa970dc7939ffa06fcfeb95927aa7eb2c00494d"
       }
     },
     "sky130A": {
@@ -965,16 +965,16 @@
       "license": "Apache-2.0",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.2.2",
-      "release_tag": "v0.2.2",
+      "version": "0.3.0",
+      "release_tag": "v0.3.0",
       "local_override_supported": true,
       "notes": "Optional SkyWater SKY130A complete pack (included in full profile or via --pdk sky130A). Pre-bundled with SHA-256-verified Apache-2.0 SPICE models for offline ngspice simulation.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.2/sky130A-0.2.2-complete.tar.gz",
-        "filename": "sky130A-0.2.2-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.3.0/sky130A-0.3.0-complete.tar.gz",
+        "filename": "sky130A-0.3.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 6790332,
-        "sha256": "0375738d254678ae7a72479710d6cc788a38e837ff303f85b051bbc98895a2a4"
+        "size": 6818281,
+        "sha256": "cb1730220b7ccd7e3f56723c7415c2b756a575e00c68b6401038dfda787b5663"
       }
     },
     "gf180mcuD": {
@@ -986,16 +986,16 @@
       "license": "Apache-2.0",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.2.2",
-      "release_tag": "v0.2.2",
+      "version": "0.3.0",
+      "release_tag": "v0.3.0",
       "local_override_supported": true,
       "notes": "Optional GlobalFoundries GF180MCUD complete pack (included in full profile or via --pdk gf180mcuD). Pre-bundled with SHA-256-verified Apache-2.0 SPICE models for offline ngspice simulation.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.2.2/gf180mcuD-0.2.2-complete.tar.gz",
-        "filename": "gf180mcuD-0.2.2-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.3.0/gf180mcuD-0.3.0-complete.tar.gz",
+        "filename": "gf180mcuD-0.3.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 489105,
-        "sha256": "2d3bce55780969e2abc776b0773460682456ea9a0987c193bc5e33d0fc7998bb"
+        "size": 509233,
+        "sha256": "c439da59320720ec105759075ac0423884028947856d36a6f0f1fe599ec845d8"
       }
     }
   }

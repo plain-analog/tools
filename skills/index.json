@@ -21,48 +21,48 @@
     },
     "toa": {
       "tool": "toa",
-      "tool_version": "0.3.3",
+      "tool_version": "0.3.4",
       "format_version": "0.3",
       "status": "available",
       "required": true,
       "source_type": "upstream_archive",
       "upstream_repo": "true-openaccess/toa",
-      "release_tag": "v0.3.3",
+      "release_tag": "v0.3.4",
       "repo_skill_path": "skills/toa/SKILL.md",
       "description": "TOA (True-OpenAccess) 0.3 circuit design object model, netlist assembly, and evidence ledger skill.",
       "source_archive": {
-        "url": "https://github.com/true-openaccess/toa/archive/refs/tags/v0.3.3.tar.gz",
-        "filename": "toa-v0.3.3-src.tar.gz",
+        "url": "https://github.com/true-openaccess/toa/archive/refs/tags/v0.3.4.tar.gz",
+        "filename": "toa-v0.3.4-src.tar.gz",
         "archive_type": "tar.gz",
-        "size": 2612163,
-        "sha256": "996b6a22e4847f71eb43d4dafdf342d47baa9795c0e51bcb2ae50615e194eab8",
-        "extract_subdir": "toa-0.3.3/skills/toa"
+        "size": 2817571,
+        "sha256": "e035eb323440e5745771d0814828d5f0deece5287a5a7400f46c040f63af4fbd",
+        "extract_subdir": "toa-0.3.4/skills/toa"
       },
       "release_archives": {
         "windows-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-x86_64-pc-windows-msvc.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-skill-x86_64-pc-windows-msvc.zip",
           "filename": "toa-skill-x86_64-pc-windows-msvc.zip",
-          "sha256": "62388146cef915bbe2aaf5a67a20e6bec851bec6b8da2cbb2193664733a59b24"
+          "sha256": "856cd43bfd8908e7569889ba2f39b110fb2ce4b0bdc27cb32e6d522387182b20"
         },
         "linux-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-x86_64-unknown-linux-musl.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-skill-x86_64-unknown-linux-musl.zip",
           "filename": "toa-skill-x86_64-unknown-linux-musl.zip",
-          "sha256": "6f0e5f8d864d1c34242bb97ab6e2445e2723fc65de26ff9917a8f7d609682fa4"
+          "sha256": "baaa5ada78402cddd6a2d02ba7ef13723b3a64ca4b7b708472359d3979970fd3"
         },
         "linux-aarch64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-aarch64-unknown-linux-musl.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-skill-aarch64-unknown-linux-musl.zip",
           "filename": "toa-skill-aarch64-unknown-linux-musl.zip",
-          "sha256": "294cd1c5a988a4b5bd7d912f8c20cb4cef0d9c4fcd9a9a9ada0ebf5344bebc79"
+          "sha256": "633619b59f1030705aab2348b8b0fb382348cbef445315168350b33bfe10c5cc"
         },
         "macos-arm64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-aarch64-apple-darwin.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-skill-aarch64-apple-darwin.zip",
           "filename": "toa-skill-aarch64-apple-darwin.zip",
-          "sha256": "213fdbceb8888b19c3a410a1b0bfc69209ab5cc322e0e0c7452dbca92c056d63"
+          "sha256": "33c1737f3d017eeefe5515f82180ee5229b590c9c0115269b9966f6519878732"
         },
         "macos-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.3/toa-skill-x86_64-apple-darwin.zip",
+          "url": "https://github.com/true-openaccess/toa/releases/download/v0.3.4/toa-skill-x86_64-apple-darwin.zip",
           "filename": "toa-skill-x86_64-apple-darwin.zip",
-          "sha256": "04fe4ced46dfb6de626e8b5c00590abdac6434ca9ee50bc745dee73d334f8307"
+          "sha256": "dc4cccefda39c05b89d8c1471e07b8dfa50de8a3159854ebb6eeda9597f86faf"
         }
       }
     },
@@ -112,7 +112,7 @@
     "seancer": {
       "tool": "seancer",
       "install_name": "seancer-client",
-      "tool_version": "0.4.1",
+      "tool_version": "0.4.2",
       "format_version": null,
       "status": "available",
       "required": false,
@@ -120,16 +120,16 @@
       "local_override_supported": true,
       "source_type": "upstream_archive",
       "upstream_repo": "many-question/seancer",
-      "release_tag": "client/v0.4.1",
+      "release_tag": "client/v0.4.2",
       "repo_skill_path": "seancer-client/SKILL.md",
       "description": "Seancer remote EDA job scheduler client skill (optional for local open-only flows).",
       "source_archive": {
-        "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.1/seancer-client-skill-v0.4.1.tar.gz",
-        "filename": "seancer-client-skill-v0.4.1.tar.gz",
+        "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.2/seancer-client-skill-v0.4.2.tar.gz",
+        "filename": "seancer-client-skill-v0.4.2.tar.gz",
         "archive_type": "tar.gz",
-        "size": 24902,
-        "sha256": "d31b6fbc75daf8bc205d9911c6839456ca484ce435d07e80ccbf45639ad8c266",
-        "extract_subdir": "seancer-client-skill-v0.4.1/seancer-client"
+        "size": 26075,
+        "sha256": "147ba220abd7b950d1db39cf95904d5f58d989effc0fd6e730868bad5feda00b",
+        "extract_subdir": "seancer-client-skill-v0.4.2/seancer-client"
       },
       "release_archives": {}
     }

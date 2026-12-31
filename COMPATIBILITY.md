@@ -13,13 +13,13 @@
 
 | Tool | Category | Version | Format | Status | License | Upstream |
 |---|---|---|---|---|---|---|
-| `toa` | plain-text-core | `0.3.3` | `0.3` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
-| `toa-viewer` | viewer | `0.1.2` | `—` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
+| `toa` | plain-text-core | `0.3.4` | `0.3` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
+| `toa-viewer` | viewer | `0.1.3` | `—` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
 | `rnl` | plain-text-core | `0.7.1` | `0.4` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
 | `rnl-viewer` | viewer | `0.7.2` | `—` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
 | `laylark` | plain-text-core | `0.2.3` | `0.2` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
 | `laylark-viewer` | viewer | `0.2.3` | `—` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
-| `seancer` | remote-scheduler | `0.4.1` | `—` | **available** | `MIT` | [`many-question/seancer`](https://github.com/many-question/seancer) |
+| `seancer` | remote-scheduler | `0.4.2` | `—` | **available** | `MIT` | [`many-question/seancer`](https://github.com/many-question/seancer) |
 | `ngspice` | open-engine | `47` | `—` | **available** | `BSD-3-Clause` | [`ngspice/ngspice`](https://github.com/ngspice/ngspice) |
 | `pa-verify` | open-engine | `0.30.14` | `—` | **available** | `GPL-3.0-or-later` | [`KLayout/klayout`](https://github.com/KLayout/klayout) |
 
@@ -41,14 +41,14 @@
 
 | PDK ID | Default Profile | Version | Status | License | Upstream |
 |---|---|---|---|---|---|
-| `mock180` | Yes (`minimal`) | `0.2.2` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock130` | Optional (`--pdk`) | `0.2.2` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock90` | Optional (`--pdk`) | `0.2.2` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock65` | Optional (`--pdk`) | `0.2.2` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock40` | Optional (`--pdk`) | `0.2.2` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock28` | Optional (`--pdk`) | `0.2.2` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `sky130A` | Optional (`full`) | `0.2.2` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `gf180mcuD` | Optional (`full`) | `0.2.2` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock180` | Yes (`minimal`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock130` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock90` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock65` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock40` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock28` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `sky130A` | Optional (`full`) | `0.3.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `gf180mcuD` | Optional (`full`) | `0.3.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
 
 ## Profiles
 
