@@ -1176,38 +1176,55 @@ class PdkToaSourceListAggregationTests(unittest.TestCase):
         toa_lay_hash: str | None = None,
         license_name: str = "MIT",
         extra_label: str | None = None,
-        use_backslash_local: bool = False,
+        mode: str = "v030",
+        include_object_path: bool = True,
+        create_target_dir: bool = True,
+        use_backslash_path: bool = False,
     ) -> Path:
+        """Create a synthetic PDK pack:
+        - mode='v030': single-root pdks v0.3.0+ (pdk.json -> toa only; NO nested toa/library.source.jsonl)
+        - mode='legacy_nested': transitional pack with nested toa/library.source.jsonl fallback only
+        - toa_lay_hash=None: legacy v0.2.2 pack without toa metadata or toa/ directory
+        """
         pdir = parent / pdk_id
         pdir.mkdir(parents=True, exist_ok=True)
         meta: dict = {
             "schema": "plain-analog-pdk/1",
             "id": pdk_id,
             "version": version,
+            "license": license_name,
             "capabilities": {"models": {"status": "ready", "tool": "ngspice"}},
         }
         if toa_lay_hash:
-            meta["toa"] = {
-                "laylark_tech": toa_lay_hash,
-                "library_root": "toa",
-                "source_list": "toa/library.source.jsonl",
-            }
             toa_dir = pdir / "toa"
-            (toa_dir / toa_lay_hash).mkdir(parents=True, exist_ok=True)
-            (toa_dir / toa_lay_hash / "toa.yaml").write_text("toa: 0.3\n", encoding="utf-8")
-            loc_val = f".\\{toa_lay_hash}" if use_backslash_local else toa_lay_hash
-            entry = {
-                "object": toa_lay_hash,
-                "sources": [{"local": loc_val}],
-                "label": extra_label or f"{pdk_id}-tech",
-                "latest": True,
-                "license": license_name,
-            }
-            (toa_dir / "library.source.jsonl").write_text(
-                '{"toa":"source/2"}\n' + json.dumps(entry) + "\n",
-                encoding="utf-8",
-                newline="\n",
-            )
+            if create_target_dir:
+                (toa_dir / toa_lay_hash).mkdir(parents=True, exist_ok=True)
+                (toa_dir / toa_lay_hash / "toa.yaml").write_text("toa: 0.3\n", encoding="utf-8")
+            if mode == "v030":
+                toa_cfg: dict = {
+                    "laylark_tech": toa_lay_hash,
+                    "library_root": "toa",
+                    "label": extra_label or f"{pdk_id}-tech",
+                }
+                if include_object_path:
+                    toa_cfg["object_path"] = f"toa\\{toa_lay_hash}" if use_backslash_path else f"toa/{toa_lay_hash}"
+                meta["toa"] = toa_cfg
+            elif mode == "legacy_nested":
+                toa_dir.mkdir(parents=True, exist_ok=True)
+                meta["toa"] = {"library_root": "toa", "source_list": "toa/library.source.jsonl"}
+                loc_val = f".\\{toa_lay_hash}" if use_backslash_path else toa_lay_hash
+                entry = {
+                    "object": toa_lay_hash,
+                    "sources": [{"local": loc_val}],
+                    "label": extra_label or f"{pdk_id}-tech",
+                    "latest": True,
+                    "license": license_name,
+                }
+                (toa_dir / "library.source.jsonl").write_text(
+                    '{"toa":"source/2"}\n' + json.dumps(entry) + "\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
         (pdir / "pdk.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
         return pdir
 
@@ -1215,6 +1232,8 @@ class PdkToaSourceListAggregationTests(unittest.TestCase):
         h_sky = "lay_" + "1" * 40
         h_mock_v1 = "lay_" + "a" * 40
         h_mock_v2 = "lay_" + "2" * 40
+        h_gf_legacy = "lay_" + "5" * 40
+        h_dangling = "lay_" + "9" * 40
 
         # 1. Legacy-only prefix (pdks v0.2.2 without toa/) stays 100% compatible and writes no file
         legacy_prefix = self.root / "prefix-legacy"
@@ -1223,11 +1242,32 @@ class PdkToaSourceListAggregationTests(unittest.TestCase):
         self.assertIsNone(res_none)
         self.assertFalse((legacy_prefix / "pdks" / "library.source.jsonl").exists())
 
-        # 2. Offline bundle containing 2 TOA-enabled PDKs + 1 legacy PDK (v0.2.2 without toa/)
+        # 2. Offline bundle mixing:
+        #    - sky130A: v0.3.0 pdk.json -> toa with explicit object_path (NO nested toa/library.source.jsonl)
+        #    - mock180: v0.3.0 pdk.json -> toa omitting object_path (defaults to toa/<laylark_tech>)
+        #    - gf180mcuD: transitional legacy nested toa/library.source.jsonl fallback (with backslashes)
+        #    - broken_pdk: v0.3.0 pdk.json -> toa whose target object dir does not exist (must be skipped)
+        #    - mock28: v0.2.2 legacy PDK without toa
         bundle_v1 = self.root / "bundle-v1"
-        self._make_pdk_dir(bundle_v1 / "pdks", "mock180", "0.3.0", toa_lay_hash=h_mock_v1, license_name="MIT", use_backslash_local=True)
-        self._make_pdk_dir(bundle_v1 / "pdks", "sky130A", "0.3.0", toa_lay_hash=h_sky, license_name="Apache-2.0")
+        self._make_pdk_dir(
+            bundle_v1 / "pdks", "sky130A", "0.3.0", toa_lay_hash=h_sky,
+            license_name="Apache-2.0", mode="v030", include_object_path=True, use_backslash_path=True,
+        )
+        self._make_pdk_dir(
+            bundle_v1 / "pdks", "mock180", "0.3.0", toa_lay_hash=h_mock_v1,
+            license_name="MIT", mode="v030", include_object_path=False,
+        )
+        self._make_pdk_dir(
+            bundle_v1 / "pdks", "gf180mcuD", "0.3.0-rc", toa_lay_hash=h_gf_legacy,
+            license_name="Apache-2.0", mode="legacy_nested", use_backslash_path=True,
+        )
+        self._make_pdk_dir(
+            bundle_v1 / "pdks", "broken_pdk", "0.3.0", toa_lay_hash=h_dangling,
+            license_name="MIT", mode="v030", create_target_dir=False,
+        )
         self._make_pdk_dir(bundle_v1 / "pdks", "mock28", "0.2.2", toa_lay_hash=None)
+        self.assertFalse((bundle_v1 / "pdks" / "sky130A" / "toa" / "library.source.jsonl").exists())
+        self.assertFalse((bundle_v1 / "pdks" / "mock180" / "toa" / "library.source.jsonl").exists())
         (bundle_v1 / "bundle-meta.json").write_text(
             json.dumps({"schema": "plain-analog-bundle/1", "version": "0.1.0", "platform": bootstrap.detect_platform()}),
             encoding="utf-8",
@@ -1254,12 +1294,12 @@ class PdkToaSourceListAggregationTests(unittest.TestCase):
             dry_run=False,
             quiet=True,
             profile_name="minimal",
-            requested_pdks=["mock180", "sky130A", "mock28"],
+            requested_pdks=["mock180", "sky130A", "gf180mcuD", "broken_pdk", "mock28"],
         )
         self.assertTrue(res_v1["ok"])
         agg_path = prefix / "pdks" / "library.source.jsonl"
         self.assertTrue(agg_path.is_file())
-        self.assertEqual(res_v1["pdk_toa_source_list"]["object_count"], 2)
+        self.assertEqual(res_v1["pdk_toa_source_list"]["object_count"], 3)
 
         raw_bytes = agg_path.read_bytes()
         self.assertNotIn(b"\r\n", raw_bytes, "library.source.jsonl must be LF-only")
@@ -1268,19 +1308,24 @@ class PdkToaSourceListAggregationTests(unittest.TestCase):
         lines = raw_text.splitlines()
         self.assertEqual(lines[0], '{"toa":"source/2"}')
         recs = [json.loads(ln) for ln in lines[1:]]
-        # Sorted deterministically by object ID (h_sky 'lay_111...' < h_mock_v1 'lay_aaa...')
-        self.assertEqual([r["object"] for r in recs], [h_sky, h_mock_v1])
+        # Sorted deterministically by object ID (h_sky 'lay_1...' < h_gf_legacy 'lay_5...' < h_mock_v1 'lay_a...'); dangling skipped
+        self.assertEqual([r["object"] for r in recs], [h_sky, h_gf_legacy, h_mock_v1])
         self.assertEqual(recs[0]["sources"], [{"local": f"sky130A/toa/{h_sky}"}])
         self.assertEqual(recs[0]["label"], "sky130A-tech")
         self.assertEqual(recs[0]["license"], "Apache-2.0")
         self.assertTrue(recs[0]["latest"])
-        self.assertEqual(recs[1]["sources"], [{"local": f"mock180/toa/{h_mock_v1}"}])
-        self.assertEqual(recs[1]["label"], "mock180-tech")
-        self.assertEqual(recs[1]["license"], "MIT")
+        self.assertEqual(recs[1]["sources"], [{"local": f"gf180mcuD/toa/{h_gf_legacy}"}])
+        self.assertEqual(recs[1]["label"], "gf180mcuD-tech")
+        self.assertEqual(recs[1]["license"], "Apache-2.0")
+        self.assertEqual(recs[2]["sources"], [{"local": f"mock180/toa/{h_mock_v1}"}])
+        self.assertEqual(recs[2]["label"], "mock180-tech")
+        self.assertEqual(recs[2]["license"], "MIT")
+        self.assertTrue(recs[2]["latest"])
 
-        # 3. Cross-version upgrade of mock180 (new lay hash) via local_pdk rebuilds index cleanly
+        # 3. Cross-version upgrade of mock180 (new v0.3.1 lay hash, no nested jsonl) rebuilds index cleanly
         local_mock_v2 = self._make_pdk_dir(
-            self.root / "local-override", "mock180", "0.3.1", toa_lay_hash=h_mock_v2, license_name="MIT"
+            self.root / "local-override", "mock180", "0.3.1", toa_lay_hash=h_mock_v2,
+            license_name="MIT", mode="v030", include_object_path=True,
         )
         res_v2 = bootstrap.cmd_install_offline(
             manifest=manifest,
@@ -1305,11 +1350,11 @@ class PdkToaSourceListAggregationTests(unittest.TestCase):
         lines2 = agg_path.read_text(encoding="utf-8").splitlines()
         self.assertEqual(lines2[0], '{"toa":"source/2"}')
         recs2 = [json.loads(ln) for ln in lines2[1:]]
-        # Old h_mock_v1 is replaced by h_mock_v2; existing sky130A entry is preserved
-        self.assertEqual([r["object"] for r in recs2], [h_sky, h_mock_v2])
+        # Old h_mock_v1 is replaced by h_mock_v2; existing sky130A & gf180mcuD entries are preserved
+        self.assertEqual([r["object"] for r in recs2], [h_sky, h_mock_v2, h_gf_legacy])
         self.assertEqual(recs2[1]["sources"], [{"local": f"mock180/toa/{h_mock_v2}"}])
 
-        # 4. Online install path (via local_pdk override + empty profile tools) also builds aggregate index
+        # 4. Online install path (via local_pdk override + empty profile tools) builds aggregate index from pdk.json -> toa
         online_prefix = self.root / "prefix-online"
         fake_online_manifest = {
             "schema": "plain-analog-tools/1",

@@ -1299,21 +1299,73 @@ def extract_pdk_archive(
     return out
 
 
-def _resolve_pdk_toa_source_list_path(pdk_dir: Path) -> Optional[Path]:
-    """Return a PDK's TOA source/2 list file if present, honoring pdk.json -> toa.source_list."""
-    pdk_root = pdk_dir.resolve()
+def _load_pdk_json_dict(pdk_dir: Path) -> Optional[Dict[str, Any]]:
     pjson = pdk_dir / "pdk.json"
-    if pjson.is_file():
-        try:
-            pmeta = json.loads(pjson.read_text(encoding="utf-8"))
-            toa_meta = pmeta.get("toa") if isinstance(pmeta, dict) else None
-            rel = toa_meta.get("source_list") if isinstance(toa_meta, dict) else None
-            if isinstance(rel, str) and rel.strip():
-                cand = (pdk_dir / rel.strip()).resolve()
-                if pdk_root in cand.parents and cand.is_file():
-                    return cand
-        except Exception:
-            pass
+    if not pjson.is_file():
+        return None
+    try:
+        data = json.loads(pjson.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _entry_from_pdk_json_toa(
+    pdk_dir: Path, pmeta: Optional[Dict[str, Any]], pdks_root_resolved: Path
+) -> Optional[Dict[str, Any]]:
+    """Build a TOA source/2 object entry directly from pdk.json -> toa (pdks v0.3.0+ single-root format)."""
+    if not isinstance(pmeta, dict):
+        return None
+    toa_meta = pmeta.get("toa")
+    if not isinstance(toa_meta, dict):
+        return None
+    obj_id = str(toa_meta.get("laylark_tech") or "").strip()
+    if not obj_id:
+        return None
+
+    raw_obj_path = str(toa_meta.get("object_path") or "").strip().replace("\\", "/")
+    if raw_obj_path:
+        obj_rel = raw_obj_path
+    else:
+        lib_root = str(toa_meta.get("library_root") or "toa").strip().replace("\\", "/").strip("/")
+        obj_rel = f"{lib_root}/{obj_id}" if lib_root else obj_id
+
+    if obj_rel.startswith("/") or re.match(r"^[A-Za-z]:/", obj_rel):
+        return None
+    norm_rel = posixpath.normpath(obj_rel)
+    if norm_rel in (".", "..") or norm_rel.startswith("../"):
+        return None
+
+    pdk_root = pdk_dir.resolve()
+    target_dir = (pdk_root / norm_rel).resolve()
+    if pdk_root not in target_dir.parents or not target_dir.is_dir():
+        return None
+
+    local_posix = target_dir.relative_to(pdks_root_resolved).as_posix()
+    label = str(toa_meta.get("label") or f"{pdk_dir.name}-tech").strip() or f"{pdk_dir.name}-tech"
+    entry: Dict[str, Any] = {
+        "object": obj_id,
+        "sources": [{"local": local_posix}],
+        "label": label,
+        "latest": True,
+    }
+    lic = pmeta.get("license")
+    if isinstance(lic, str) and lic.strip():
+        entry["license"] = lic.strip()
+    return entry
+
+
+def _resolve_pdk_toa_source_list_path(pdk_dir: Path, pmeta: Optional[Dict[str, Any]] = None) -> Optional[Path]:
+    """Return a legacy PDK's nested TOA source/2 list file if present, honoring pdk.json -> toa.source_list."""
+    pdk_root = pdk_dir.resolve()
+    meta = pmeta if pmeta is not None else _load_pdk_json_dict(pdk_dir)
+    if isinstance(meta, dict):
+        toa_meta = meta.get("toa")
+        rel = toa_meta.get("source_list") if isinstance(toa_meta, dict) else None
+        if isinstance(rel, str) and rel.strip():
+            cand = (pdk_dir / rel.strip()).resolve()
+            if pdk_root in cand.parents and cand.is_file():
+                return cand
     default_list = pdk_dir / "toa" / "library.source.jsonl"
     return default_list if default_list.is_file() else None
 
@@ -1342,11 +1394,25 @@ def _rewrite_toa_source_entry(entry: Dict[str, Any], base_rel_posix: str) -> Dic
     return rewritten
 
 
-def rebuild_pdks_toa_source_list(prefix: Path, quiet: bool = False) -> Optional[Dict[str, Any]]:
-    """Aggregate installed PDK toa/library.source.jsonl entries into <prefix>/pdks/library.source.jsonl (source/2).
+def _merge_toa_source_entry(entries_by_obj: Dict[str, Dict[str, Any]], rec: Dict[str, Any]) -> None:
+    obj_id = rec["object"]
+    existing = entries_by_obj.get(obj_id)
+    if existing is None:
+        entries_by_obj[obj_id] = rec
+        return
+    merged_sources = list(existing.get("sources") or [])
+    for s in rec.get("sources") or []:
+        if s not in merged_sources:
+            merged_sources.append(s)
+    existing["sources"] = merged_sources
 
-    Backward-compatible with legacy PDKs lacking a toa/ directory: when no installed PDK provides
-    a TOA source list, removes any stale aggregate file and returns None without error.
+
+def rebuild_pdks_toa_source_list(prefix: Path, quiet: bool = False) -> Optional[Dict[str, Any]]:
+    """Aggregate installed PDK TOA objects into <prefix>/pdks/library.source.jsonl (source/2).
+
+    Prefers pdk.json -> toa metadata (pdks v0.3.0+ single-root format, verifying the target object
+    directory exists), with backward-compatible fallback to legacy nested <pdk_id>/toa/library.source.jsonl
+    files and zero-error no-op behavior for older PDKs (v0.2.2) without TOA metadata.
     """
     pdks_root = prefix / "pdks"
     if not pdks_root.is_dir():
@@ -1359,7 +1425,16 @@ def rebuild_pdks_toa_source_list(prefix: Path, quiet: bool = False) -> Optional[
     for pdk_dir in sorted(pdks_root.iterdir(), key=lambda p: p.name):
         if not pdk_dir.is_dir() or pdk_dir.name.startswith("."):
             continue
-        src_list = _resolve_pdk_toa_source_list_path(pdk_dir)
+        pmeta = _load_pdk_json_dict(pdk_dir)
+
+        # 1. Primary (pdks v0.3.0+): derive directly from pdk.json -> toa
+        primary_rec = _entry_from_pdk_json_toa(pdk_dir, pmeta, pdks_root_resolved)
+        if primary_rec is not None:
+            _merge_toa_source_entry(entries_by_obj, primary_rec)
+            continue
+
+        # 2. Fallback: legacy nested <pdk_id>/toa/library.source.jsonl
+        src_list = _resolve_pdk_toa_source_list_path(pdk_dir, pmeta)
         if src_list is None:
             continue
         base_rel_posix = src_list.resolve().parent.relative_to(pdks_root_resolved).as_posix()
@@ -1381,15 +1456,7 @@ def rebuild_pdks_toa_source_list(prefix: Path, quiet: bool = False) -> Optional[
             if not isinstance(rec.get("sources"), list):
                 continue
             rewritten = _rewrite_toa_source_entry(rec, base_rel_posix)
-            existing = entries_by_obj.get(obj_id)
-            if existing is None:
-                entries_by_obj[obj_id] = rewritten
-            else:
-                merged_sources = list(existing.get("sources") or [])
-                for s in rewritten.get("sources") or []:
-                    if s not in merged_sources:
-                        merged_sources.append(s)
-                existing["sources"] = merged_sources
+            _merge_toa_source_entry(entries_by_obj, rewritten)
 
     if not entries_by_obj:
         if out_path.is_file():
