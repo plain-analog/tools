@@ -1160,5 +1160,190 @@ class BundleAllPdksAndOfflineSelectionTests(unittest.TestCase):
         self.assertFalse(any("/engines/viewers/" in n for n in nv_names))
 
 
+class PdkToaSourceListAggregationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory(prefix="pa-pdk-toa-index-")
+        self.root = Path(self._td.name).resolve()
+
+    def tearDown(self) -> None:
+        self._td.cleanup()
+
+    def _make_pdk_dir(
+        self,
+        parent: Path,
+        pdk_id: str,
+        version: str,
+        toa_lay_hash: str | None = None,
+        license_name: str = "MIT",
+        extra_label: str | None = None,
+        use_backslash_local: bool = False,
+    ) -> Path:
+        pdir = parent / pdk_id
+        pdir.mkdir(parents=True, exist_ok=True)
+        meta: dict = {
+            "schema": "plain-analog-pdk/1",
+            "id": pdk_id,
+            "version": version,
+            "capabilities": {"models": {"status": "ready", "tool": "ngspice"}},
+        }
+        if toa_lay_hash:
+            meta["toa"] = {
+                "laylark_tech": toa_lay_hash,
+                "library_root": "toa",
+                "source_list": "toa/library.source.jsonl",
+            }
+            toa_dir = pdir / "toa"
+            (toa_dir / toa_lay_hash).mkdir(parents=True, exist_ok=True)
+            (toa_dir / toa_lay_hash / "toa.yaml").write_text("toa: 0.3\n", encoding="utf-8")
+            loc_val = f".\\{toa_lay_hash}" if use_backslash_local else toa_lay_hash
+            entry = {
+                "object": toa_lay_hash,
+                "sources": [{"local": loc_val}],
+                "label": extra_label or f"{pdk_id}-tech",
+                "latest": True,
+                "license": license_name,
+            }
+            (toa_dir / "library.source.jsonl").write_text(
+                '{"toa":"source/2"}\n' + json.dumps(entry) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+        (pdir / "pdk.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        return pdir
+
+    def test_aggregates_toa_enabled_and_legacy_pdks_with_posix_paths_and_upgrade_rebuild(self) -> None:
+        h_sky = "lay_" + "1" * 40
+        h_mock_v1 = "lay_" + "a" * 40
+        h_mock_v2 = "lay_" + "2" * 40
+
+        # 1. Legacy-only prefix (pdks v0.2.2 without toa/) stays 100% compatible and writes no file
+        legacy_prefix = self.root / "prefix-legacy"
+        self._make_pdk_dir(legacy_prefix / "pdks", "mock180", "0.2.2", toa_lay_hash=None)
+        res_none = bootstrap.rebuild_pdks_toa_source_list(legacy_prefix, quiet=True)
+        self.assertIsNone(res_none)
+        self.assertFalse((legacy_prefix / "pdks" / "library.source.jsonl").exists())
+
+        # 2. Offline bundle containing 2 TOA-enabled PDKs + 1 legacy PDK (v0.2.2 without toa/)
+        bundle_v1 = self.root / "bundle-v1"
+        self._make_pdk_dir(bundle_v1 / "pdks", "mock180", "0.3.0", toa_lay_hash=h_mock_v1, license_name="MIT", use_backslash_local=True)
+        self._make_pdk_dir(bundle_v1 / "pdks", "sky130A", "0.3.0", toa_lay_hash=h_sky, license_name="Apache-2.0")
+        self._make_pdk_dir(bundle_v1 / "pdks", "mock28", "0.2.2", toa_lay_hash=None)
+        (bundle_v1 / "bundle-meta.json").write_text(
+            json.dumps({"schema": "plain-analog-bundle/1", "version": "0.1.0", "platform": bootstrap.detect_platform()}),
+            encoding="utf-8",
+        )
+        bootstrap.write_bundle_internal_sums(bundle_v1)
+
+        manifest = bootstrap.load_manifest(bootstrap.DEFAULT_MANIFEST)
+        skills_idx = bootstrap.load_skills_index()
+        prefix = self.root / "prefix-mixed"
+        res_v1 = bootstrap.cmd_install_offline(
+            manifest=manifest,
+            skills_index=skills_idx,
+            bundle_path=bundle_v1,
+            auto_detected=False,
+            prefix=prefix,
+            local_bins={},
+            local_pdks={},
+            local_skills={},
+            skip_skills=True,
+            skills_targets=["none"],
+            skills_dirs=[],
+            configure_path=False,
+            shell_profile=None,
+            dry_run=False,
+            quiet=True,
+            profile_name="minimal",
+            requested_pdks=["mock180", "sky130A", "mock28"],
+        )
+        self.assertTrue(res_v1["ok"])
+        agg_path = prefix / "pdks" / "library.source.jsonl"
+        self.assertTrue(agg_path.is_file())
+        self.assertEqual(res_v1["pdk_toa_source_list"]["object_count"], 2)
+
+        raw_bytes = agg_path.read_bytes()
+        self.assertNotIn(b"\r\n", raw_bytes, "library.source.jsonl must be LF-only")
+        raw_text = raw_bytes.decode("utf-8")
+        self.assertNotIn("\\", raw_text, "library.source.jsonl must use forward slashes only")
+        lines = raw_text.splitlines()
+        self.assertEqual(lines[0], '{"toa":"source/2"}')
+        recs = [json.loads(ln) for ln in lines[1:]]
+        # Sorted deterministically by object ID (h_sky 'lay_111...' < h_mock_v1 'lay_aaa...')
+        self.assertEqual([r["object"] for r in recs], [h_sky, h_mock_v1])
+        self.assertEqual(recs[0]["sources"], [{"local": f"sky130A/toa/{h_sky}"}])
+        self.assertEqual(recs[0]["label"], "sky130A-tech")
+        self.assertEqual(recs[0]["license"], "Apache-2.0")
+        self.assertTrue(recs[0]["latest"])
+        self.assertEqual(recs[1]["sources"], [{"local": f"mock180/toa/{h_mock_v1}"}])
+        self.assertEqual(recs[1]["label"], "mock180-tech")
+        self.assertEqual(recs[1]["license"], "MIT")
+
+        # 3. Cross-version upgrade of mock180 (new lay hash) via local_pdk rebuilds index cleanly
+        local_mock_v2 = self._make_pdk_dir(
+            self.root / "local-override", "mock180", "0.3.1", toa_lay_hash=h_mock_v2, license_name="MIT"
+        )
+        res_v2 = bootstrap.cmd_install_offline(
+            manifest=manifest,
+            skills_index=skills_idx,
+            bundle_path=bundle_v1,
+            auto_detected=False,
+            prefix=prefix,
+            local_bins={},
+            local_pdks={"mock180": local_mock_v2},
+            local_skills={},
+            skip_skills=True,
+            skills_targets=["none"],
+            skills_dirs=[],
+            configure_path=False,
+            shell_profile=None,
+            dry_run=False,
+            quiet=True,
+            profile_name="minimal",
+            requested_pdks=["mock180"],
+        )
+        self.assertTrue(res_v2["ok"])
+        lines2 = agg_path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines2[0], '{"toa":"source/2"}')
+        recs2 = [json.loads(ln) for ln in lines2[1:]]
+        # Old h_mock_v1 is replaced by h_mock_v2; existing sky130A entry is preserved
+        self.assertEqual([r["object"] for r in recs2], [h_sky, h_mock_v2])
+        self.assertEqual(recs2[1]["sources"], [{"local": f"mock180/toa/{h_mock_v2}"}])
+
+        # 4. Online install path (via local_pdk override + empty profile tools) also builds aggregate index
+        online_prefix = self.root / "prefix-online"
+        fake_online_manifest = {
+            "schema": "plain-analog-tools/1",
+            "distribution": {"name": "plain-analog-tools", "version": "0.1.0"},
+            "platforms": [bootstrap.detect_platform()],
+            "profiles": {"minimal": {"tools": [], "pdks": ["mock180"]}},
+            "tools": {},
+            "pdks": {"mock180": manifest["pdks"]["mock180"]},
+        }
+        res_on = bootstrap.cmd_install_online(
+            manifest=fake_online_manifest,
+            skills_index=skills_idx,
+            prefix=online_prefix,
+            profile_name="minimal",
+            requested_pdks=["mock180"],
+            local_bins={},
+            local_pdks={"mock180": local_mock_v2},
+            local_skills={},
+            skip_skills=True,
+            skills_targets=["none"],
+            skills_dirs=[],
+            configure_path=False,
+            shell_profile=None,
+            build_ngspice=False,
+            dry_run=False,
+            quiet=True,
+        )
+        self.assertTrue(res_on["ok"])
+        online_agg = online_prefix / "pdks" / "library.source.jsonl"
+        self.assertTrue(online_agg.is_file())
+        on_lines = online_agg.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(on_lines[0], '{"toa":"source/2"}')
+        self.assertEqual(json.loads(on_lines[1])["sources"], [{"local": f"mock180/toa/{h_mock_v2}"}])
+
+
 if __name__ == "__main__":
     unittest.main()

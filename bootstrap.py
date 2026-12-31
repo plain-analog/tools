@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import platform as py_platform
+import posixpath
 import re
 import shutil
 import stat
@@ -1296,6 +1297,129 @@ def extract_pdk_archive(
     if preserved:
         out["preserved_overlays"] = preserved
     return out
+
+
+def _resolve_pdk_toa_source_list_path(pdk_dir: Path) -> Optional[Path]:
+    """Return a PDK's TOA source/2 list file if present, honoring pdk.json -> toa.source_list."""
+    pdk_root = pdk_dir.resolve()
+    pjson = pdk_dir / "pdk.json"
+    if pjson.is_file():
+        try:
+            pmeta = json.loads(pjson.read_text(encoding="utf-8"))
+            toa_meta = pmeta.get("toa") if isinstance(pmeta, dict) else None
+            rel = toa_meta.get("source_list") if isinstance(toa_meta, dict) else None
+            if isinstance(rel, str) and rel.strip():
+                cand = (pdk_dir / rel.strip()).resolve()
+                if pdk_root in cand.parents and cand.is_file():
+                    return cand
+        except Exception:
+            pass
+    default_list = pdk_dir / "toa" / "library.source.jsonl"
+    return default_list if default_list.is_file() else None
+
+
+def _rewrite_toa_source_entry(entry: Dict[str, Any], base_rel_posix: str) -> Dict[str, Any]:
+    """Return a copy of a TOA source/2 object entry with relative local paths rewritten to <prefix>/pdks/."""
+    rewritten = dict(entry)
+    new_sources: List[Any] = []
+    for src in entry.get("sources") or []:
+        if not isinstance(src, dict):
+            new_sources.append(src)
+            continue
+        item = dict(src)
+        local_val = item.get("local")
+        if isinstance(local_val, str) and local_val.strip():
+            raw_loc = local_val.strip().replace("\\", "/")
+            if raw_loc.startswith("/") or re.match(r"^[A-Za-z]:/", raw_loc):
+                item["local"] = raw_loc
+            else:
+                norm = posixpath.normpath(f"{base_rel_posix}/{raw_loc}")
+                if norm == ".." or norm.startswith("../"):
+                    raise ValueError(f"Unsafe relative TOA local path {local_val!r} under {base_rel_posix!r}")
+                item["local"] = norm
+        new_sources.append(item)
+    rewritten["sources"] = new_sources
+    return rewritten
+
+
+def rebuild_pdks_toa_source_list(prefix: Path, quiet: bool = False) -> Optional[Dict[str, Any]]:
+    """Aggregate installed PDK toa/library.source.jsonl entries into <prefix>/pdks/library.source.jsonl (source/2).
+
+    Backward-compatible with legacy PDKs lacking a toa/ directory: when no installed PDK provides
+    a TOA source list, removes any stale aggregate file and returns None without error.
+    """
+    pdks_root = prefix / "pdks"
+    if not pdks_root.is_dir():
+        return None
+
+    out_path = pdks_root / "library.source.jsonl"
+    entries_by_obj: Dict[str, Dict[str, Any]] = {}
+    pdks_root_resolved = pdks_root.resolve()
+
+    for pdk_dir in sorted(pdks_root.iterdir(), key=lambda p: p.name):
+        if not pdk_dir.is_dir() or pdk_dir.name.startswith("."):
+            continue
+        src_list = _resolve_pdk_toa_source_list_path(pdk_dir)
+        if src_list is None:
+            continue
+        base_rel_posix = src_list.resolve().parent.relative_to(pdks_root_resolved).as_posix()
+        for raw_line in src_list.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            if "toa" in rec and "object" not in rec:
+                continue
+            obj_id = rec.get("object")
+            if not isinstance(obj_id, str) or not obj_id.strip():
+                continue
+            if not isinstance(rec.get("sources"), list):
+                continue
+            rewritten = _rewrite_toa_source_entry(rec, base_rel_posix)
+            existing = entries_by_obj.get(obj_id)
+            if existing is None:
+                entries_by_obj[obj_id] = rewritten
+            else:
+                merged_sources = list(existing.get("sources") or [])
+                for s in rewritten.get("sources") or []:
+                    if s not in merged_sources:
+                        merged_sources.append(s)
+                existing["sources"] = merged_sources
+
+    if not entries_by_obj:
+        if out_path.is_file():
+            out_path.unlink()
+        return None
+
+    sorted_ids = sorted(entries_by_obj.keys())
+    lines = ['{"toa":"source/2"}']
+    for obj_id in sorted_ids:
+        lines.append(json.dumps(entries_by_obj[obj_id], ensure_ascii=False))
+    content = "\n".join(lines) + "\n"
+
+    fd, tmp_name = tempfile.mkstemp(prefix=".library.source.jsonl.", suffix=".tmp", dir=str(pdks_root))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+        os.replace(str(tmp_path), str(out_path))
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        raise
+
+    log_info(f"  [toa-index] {out_path} ({len(sorted_ids)} object(s))", quiet)
+    return {
+        "path": str(out_path),
+        "schema": "source/2",
+        "object_count": len(sorted_ids),
+        "objects": sorted_ids,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -3170,16 +3294,18 @@ def cmd_install_online(
                 arc, art["archive_type"], pid, prefix, quiet, sha256=art["sha256"]
             )
 
+    pdk_toa_index: Optional[Dict[str, Any]] = None
     env_scripts: Dict[str, str] = {}
     path_config: Dict[str, Any] = {"action": "skipped"}
     if not dry_run:
+        pdk_toa_index = rebuild_pdks_toa_source_list(prefix, quiet=quiet)
         env_scripts = write_env_scripts(prefix)
     if configure_path:
         path_config = configure_environment_path(prefix, shell_profile=shell_profile, dry_run=dry_run)
         if not dry_run:
             log_info(f"  [path] {path_config['method']} ({path_config['action']}) -> {path_config['target']}", quiet)
 
-    result = {
+    result: Dict[str, Any] = {
         "schema": "plain-analog-install/1",
         "ok": True,
         "mode": "online",
@@ -3200,6 +3326,8 @@ def cmd_install_online(
         "installed_pdks": installed_pdks,
         "warnings": warnings,
     }
+    if pdk_toa_index is not None:
+        result["pdk_toa_source_list"] = pdk_toa_index
     if not dry_run:
         write_installed_ledger(prefix, result)
     return result
@@ -3428,9 +3556,11 @@ def cmd_install_offline(
             )
             warnings.extend(skills_res.get("warnings", []))
 
+    pdk_toa_index: Optional[Dict[str, Any]] = None
     env_scripts: Dict[str, str] = {}
     path_config: Dict[str, Any] = {"action": "skipped"}
     if not dry_run:
+        pdk_toa_index = rebuild_pdks_toa_source_list(prefix, quiet=quiet)
         env_scripts = write_env_scripts(prefix)
     if configure_path:
         path_config = configure_environment_path(prefix, shell_profile=shell_profile, dry_run=dry_run)
@@ -3458,6 +3588,8 @@ def cmd_install_offline(
         "installed_pdks": installed_pdks,
         "warnings": warnings,
     }
+    if pdk_toa_index is not None:
+        result["pdk_toa_source_list"] = pdk_toa_index
     if profile_name is not None:
         result["profile"] = profile_name
     if not dry_run:
