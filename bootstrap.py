@@ -344,47 +344,168 @@ def download_verified(
 # ---------------------------------------------------------------------------
 
 
+VIEWER_ENV_SPECS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
+    ("toa-viewer", "TOA_VIEWER", ("toa-viewer", "toa_viewer", "toa")),
+    ("rnl-viewer", "RNL_VIEWER", ("rnl-viewer", "rnl_viewer", "rnl")),
+    ("laylark-viewer", "LAYLARK_VIEWER", ("laylark-viewer", "laylark_viewer", "laylark")),
+)
+_VIEWER_EXE_EXCLUDE_TOKENS = (
+    "unins",
+    "uninstall",
+    "setup",
+    "installer",
+    "updater",
+    "crashpad",
+    "crashreporter",
+    "squirrel",
+    "vc_redist",
+    "webview2",
+    "elevat",
+)
+_VIEWER_MACOS_SKIP_EXTS = {".dylib", ".so", ".json", ".plist", ".txt", ".md", ".icns", ".png"}
+
+
+def _find_viewer_executable(viewer_dir: Path, name_hints: Tuple[str, ...]) -> Optional[Path]:
+    """Locate a directly runnable portable viewer executable under <prefix>/engines/<viewer_id>/.
+
+    Never returns disk images (.dmg) or installers/uninstallers.
+    """
+    if not viewer_dir.is_dir():
+        return None
+
+    app_bins: List[Tuple[int, int, str, Path]] = []
+    appimages: List[Tuple[int, int, str, Path]] = []
+    win_exes: List[Tuple[int, int, str, Path]] = []
+    posix_bins: List[Tuple[int, int, str, Path]] = []
+
+    for f in sorted(viewer_dir.rglob("*")):
+        if not f.is_file():
+            continue
+        rel = f.relative_to(viewer_dir)
+        parts = rel.parts
+        if any(p.startswith(".") or p.lower() in ("__pycache__", "node_modules") for p in parts):
+            continue
+        fname_lower = f.name.lower()
+        stem_lower = f.stem.lower()
+        depth = len(parts)
+        hint_rank = 0 if any(h in stem_lower or h in fname_lower for h in name_hints) else 1
+
+        # 1. macOS .app bundle executable (<App>.app/Contents/MacOS/<bin>), excluding Frameworks/Helper apps
+        parts_lower = [p.lower() for p in parts]
+        if (
+            depth >= 4
+            and parts_lower[-3] == "contents"
+            and parts_lower[-2] == "macos"
+            and parts_lower[-4].endswith(".app")
+            and "frameworks" not in parts_lower[:-3]
+            and "helper" not in parts_lower[-4]
+            and f.suffix.lower() not in _VIEWER_MACOS_SKIP_EXTS
+        ):
+            app_bins.append((hint_rank, depth, fname_lower, f))
+            continue
+
+        # 2. Linux AppImage
+        if fname_lower.endswith(".appimage"):
+            appimages.append((hint_rank, depth, fname_lower, f))
+            continue
+
+        # 3. Windows portable .exe (skip uninstallers, setups, and helper binaries)
+        if fname_lower.endswith(".exe"):
+            if any(tok in fname_lower for tok in _VIEWER_EXE_EXCLUDE_TOKENS):
+                continue
+            if depth <= 4:
+                win_exes.append((hint_rank, depth, fname_lower, f))
+            continue
+
+        # 4. Bare POSIX executable (only on non-Windows hosts; excludes .dmg and non-binary files)
+        if os.name != "nt" and f.suffix == "" and depth <= 2:
+            if any(tok in fname_lower for tok in _VIEWER_EXE_EXCLUDE_TOKENS):
+                continue
+            if any(p in ("resources", "packages", "locales") for p in parts_lower[:-1]):
+                continue
+            try:
+                if (f.stat().st_mode & 0o111) != 0:
+                    posix_bins.append((hint_rank, depth, fname_lower, f))
+            except OSError:
+                pass
+
+    for bucket in (app_bins, appimages, win_exes, posix_bins):
+        if bucket:
+            bucket.sort(key=lambda item: (item[0], item[1], item[2]))
+            return bucket[0][3]
+    return None
+
+
+def discover_installed_viewer_envs(prefix: Path) -> List[Tuple[str, Path]]:
+    """Return ordered [(ENV_VAR, relative_path_from_prefix), ...] for runnable portable viewers under prefix/engines/."""
+    engines_dir = prefix / "engines"
+    if not engines_dir.is_dir():
+        return []
+    found: List[Tuple[str, Path]] = []
+    for viewer_id, env_var, name_hints in VIEWER_ENV_SPECS:
+        exe = _find_viewer_executable(engines_dir / viewer_id, name_hints)
+        if exe is not None:
+            found.append((env_var, exe.relative_to(prefix)))
+    return found
+
+
 def write_env_scripts(prefix: Path) -> Dict[str, str]:
     """Write <prefix>/env.sh, <prefix>/env.ps1, and <prefix>/env.cmd for immediate shell activation."""
     prefix.mkdir(parents=True, exist_ok=True)
     posix_prefix = prefix.as_posix()
+    viewer_envs = discover_installed_viewer_envs(prefix)
+
+    sh_lines = [
+        f'# PlainAnalog environment activation (run: . "{posix_prefix}/env.sh")',
+        f'export PLAIN_ANALOG_HOME="{posix_prefix}"',
+        'export SPICE_SCRIPTS="${SPICE_SCRIPTS:-${PLAIN_ANALOG_HOME}/share/ngspice/scripts}"',
+    ]
+    for env_var, rel in viewer_envs:
+        sh_lines.append(f'export {env_var}="${{PLAIN_ANALOG_HOME}}/{rel.as_posix()}"')
+    sh_lines.extend([
+        'case ":${PATH}:" in',
+        '  *":${PLAIN_ANALOG_HOME}/bin:"*) ;;',
+        '  *) export PATH="${PLAIN_ANALOG_HOME}/bin:${PATH}" ;;',
+        'esac',
+    ])
     sh_path = prefix / "env.sh"
-    sh_content = (
-        f'# PlainAnalog environment activation (run: . "{posix_prefix}/env.sh")\n'
-        f'export PLAIN_ANALOG_HOME="{posix_prefix}"\n'
-        'export SPICE_SCRIPTS="${SPICE_SCRIPTS:-${PLAIN_ANALOG_HOME}/share/ngspice/scripts}"\n'
-        'case ":${PATH}:" in\n'
-        '  *":${PLAIN_ANALOG_HOME}/bin:"*) ;;\n'
-        '  *) export PATH="${PLAIN_ANALOG_HOME}/bin:${PATH}" ;;\n'
-        'esac\n'
-    )
-    sh_path.write_text(sh_content, encoding="utf-8", newline="\n")
+    sh_path.write_text("\n".join(sh_lines) + "\n", encoding="utf-8", newline="\n")
     mark_executable(sh_path)
 
-    ps_path = prefix / "env.ps1"
     win_prefix = str(prefix)
-    ps_content = (
-        f'# PlainAnalog environment activation (dot-source: . "{win_prefix}\\env.ps1")\r\n'
-        f'$env:PLAIN_ANALOG_HOME = "{win_prefix}"\r\n'
-        'if (-not $env:SPICE_SCRIPTS) {\r\n'
-        '    $env:SPICE_SCRIPTS = Join-Path $env:PLAIN_ANALOG_HOME "share\\ngspice\\scripts"\r\n'
-        '}\r\n'
-        '$paBin = Join-Path $env:PLAIN_ANALOG_HOME "bin"\r\n'
-        'if (($env:Path -split ";") -notcontains $paBin) {\r\n'
-        '    $env:Path = "$paBin;$env:Path"\r\n'
-        '}\r\n'
-    )
-    ps_path.write_text(ps_content, encoding="utf-8", newline="")
+    ps_lines = [
+        f'# PlainAnalog environment activation (dot-source: . "{win_prefix}\\env.ps1")',
+        f'$env:PLAIN_ANALOG_HOME = "{win_prefix}"',
+        'if (-not $env:SPICE_SCRIPTS) {',
+        '    $env:SPICE_SCRIPTS = Join-Path $env:PLAIN_ANALOG_HOME "share\\ngspice\\scripts"',
+        '}',
+    ]
+    for env_var, rel in viewer_envs:
+        win_rel = "\\".join(rel.parts)
+        ps_lines.append(f'$env:{env_var} = Join-Path $env:PLAIN_ANALOG_HOME "{win_rel}"')
+    ps_lines.extend([
+        '$paBin = Join-Path $env:PLAIN_ANALOG_HOME "bin"',
+        'if (($env:Path -split ";") -notcontains $paBin) {',
+        '    $env:Path = "$paBin;$env:Path"',
+        '}',
+    ])
+    ps_path = prefix / "env.ps1"
+    ps_path.write_text("\r\n".join(ps_lines) + "\r\n", encoding="utf-8", newline="")
 
-    cmd_path = prefix / "env.cmd"
-    cmd_content = (
-        "@echo off\r\n"
-        f'REM PlainAnalog environment activation (run: call "{win_prefix}\\env.cmd")\r\n'
-        f'set "PLAIN_ANALOG_HOME={win_prefix}"\r\n'
-        'if not defined SPICE_SCRIPTS set "SPICE_SCRIPTS=%PLAIN_ANALOG_HOME%\\share\\ngspice\\scripts"\r\n'
-        'echo ;%PATH%; | findstr /I /C:";%PLAIN_ANALOG_HOME%\\bin;" >nul || set "PATH=%PLAIN_ANALOG_HOME%\\bin;%PATH%"\r\n'
+    cmd_lines = [
+        "@echo off",
+        f'REM PlainAnalog environment activation (run: call "{win_prefix}\\env.cmd")',
+        f'set "PLAIN_ANALOG_HOME={win_prefix}"',
+        'if not defined SPICE_SCRIPTS set "SPICE_SCRIPTS=%PLAIN_ANALOG_HOME%\\share\\ngspice\\scripts"',
+    ]
+    for env_var, rel in viewer_envs:
+        win_rel = "\\".join(rel.parts)
+        cmd_lines.append(f'set "{env_var}=%PLAIN_ANALOG_HOME%\\{win_rel}"')
+    cmd_lines.append(
+        'echo ;%PATH%; | findstr /I /C:";%PLAIN_ANALOG_HOME%\\bin;" >nul || set "PATH=%PLAIN_ANALOG_HOME%\\bin;%PATH%"'
     )
-    cmd_path.write_text(cmd_content, encoding="utf-8", newline="")
+    cmd_path = prefix / "env.cmd"
+    cmd_path.write_text("\r\n".join(cmd_lines) + "\r\n", encoding="utf-8", newline="")
     return {"sh": str(sh_path), "ps1": str(ps_path), "cmd": str(cmd_path)}
 
 

@@ -494,6 +494,124 @@ class EnvScriptsAndDoctorModelsOverlayTests(unittest.TestCase):
         self.assertEqual(rep["env_scripts"]["ps1"], scripts["ps1"])
         self.assertEqual(rep["env_scripts"]["cmd"], scripts["cmd"])
 
+    def test_write_env_scripts_exports_runnable_viewers_refreshes_on_upgrade_and_skips_dmg(self) -> None:
+        # 1. Minimal profile (no viewers installed) -> zero *_VIEWER env vars emitted
+        p_min = self.root / "prefix-min"
+        s_min = bootstrap.write_env_scripts(p_min)
+        for key in ("sh", "ps1", "cmd"):
+            txt = Path(s_min[key]).read_text(encoding="utf-8")
+            for var in ("TOA_VIEWER", "RNL_VIEWER", "LAYLARK_VIEWER"):
+                self.assertNotIn(var, txt)
+
+        # 2. Full Windows layout (including nested RNL-Viewer zip dir + uninstaller distraction) -> exact paths exported
+        p_win = self.root / "prefix-full-win"
+        dl = self.root / "dl-viewers"
+        dl.mkdir(parents=True, exist_ok=True)
+        toa_v1 = dl / "TOA-Viewer-0.1.2-windows-x64.exe"
+        toa_v1.write_bytes(b"toa-012")
+        ll_v1 = dl / "Laylark-Viewer-0.2.3-windows-x64.exe"
+        ll_v1.write_bytes(b"ll-023")
+        rnl_zip = _make_zip(
+            dl / "RNL-Viewer-0.7.2-with-packages-windows-x64.zip",
+            {
+                "RNL-Viewer-0.7.2-with-packages-windows-x64/RNL-Viewer-0.7.2-windows-x64.exe": "rnl-072",
+                "RNL-Viewer-0.7.2-with-packages-windows-x64/unins000.exe": "uninstaller",
+                "RNL-Viewer-0.7.2-with-packages-windows-x64/packages/std/pkg.rnl": "* pkg",
+            },
+        )
+        bootstrap.install_viewer_artifact("toa-viewer", {"filename": toa_v1.name, "archive_type": "raw"}, toa_v1, p_win, quiet=True)
+        bootstrap.install_viewer_artifact("rnl-viewer", {"filename": rnl_zip.name, "archive_type": "zip"}, rnl_zip, p_win, quiet=True)
+        bootstrap.install_viewer_artifact("laylark-viewer", {"filename": ll_v1.name, "archive_type": "raw"}, ll_v1, p_win, quiet=True)
+
+        s_win = bootstrap.write_env_scripts(p_win)
+        sh_w = Path(s_win["sh"]).read_text(encoding="utf-8")
+        ps_w = Path(s_win["ps1"]).read_text(encoding="utf-8")
+        cmd_w = Path(s_win["cmd"]).read_text(encoding="utf-8")
+
+        self.assertIn('export TOA_VIEWER="${PLAIN_ANALOG_HOME}/engines/toa-viewer/TOA-Viewer-0.1.2-windows-x64.exe"', sh_w)
+        self.assertIn(
+            'export RNL_VIEWER="${PLAIN_ANALOG_HOME}/engines/rnl-viewer/RNL-Viewer-0.7.2-with-packages-windows-x64/RNL-Viewer-0.7.2-windows-x64.exe"',
+            sh_w,
+        )
+        self.assertIn('export LAYLARK_VIEWER="${PLAIN_ANALOG_HOME}/engines/laylark-viewer/Laylark-Viewer-0.2.3-windows-x64.exe"', sh_w)
+        self.assertIn(
+            '$env:TOA_VIEWER = Join-Path $env:PLAIN_ANALOG_HOME "engines\\toa-viewer\\TOA-Viewer-0.1.2-windows-x64.exe"',
+            ps_w,
+        )
+        self.assertIn(
+            '$env:RNL_VIEWER = Join-Path $env:PLAIN_ANALOG_HOME "engines\\rnl-viewer\\RNL-Viewer-0.7.2-with-packages-windows-x64\\RNL-Viewer-0.7.2-windows-x64.exe"',
+            ps_w,
+        )
+        self.assertIn(
+            '$env:LAYLARK_VIEWER = Join-Path $env:PLAIN_ANALOG_HOME "engines\\laylark-viewer\\Laylark-Viewer-0.2.3-windows-x64.exe"',
+            ps_w,
+        )
+        self.assertIn(
+            'set "TOA_VIEWER=%PLAIN_ANALOG_HOME%\\engines\\toa-viewer\\TOA-Viewer-0.1.2-windows-x64.exe"',
+            cmd_w,
+        )
+        self.assertNotIn("unins000.exe", ps_w)
+
+        # 3. Cross-version upgrade refreshes env scripts to new versioned executable names
+        toa_v2 = dl / "TOA-Viewer-0.1.3-windows-x64.exe"
+        toa_v2.write_bytes(b"toa-013")
+        ll_v2 = dl / "Laylark-Viewer-0.2.4-windows-x64.exe"
+        ll_v2.write_bytes(b"ll-024")
+        bootstrap.install_viewer_artifact("toa-viewer", {"filename": toa_v2.name, "archive_type": "raw"}, toa_v2, p_win, quiet=True)
+        bootstrap.install_viewer_artifact("laylark-viewer", {"filename": ll_v2.name, "archive_type": "raw"}, ll_v2, p_win, quiet=True)
+        s_win2 = bootstrap.write_env_scripts(p_win)
+        ps_w2 = Path(s_win2["ps1"]).read_text(encoding="utf-8")
+        sh_w2 = Path(s_win2["sh"]).read_text(encoding="utf-8")
+        cmd_w2 = Path(s_win2["cmd"]).read_text(encoding="utf-8")
+        self.assertIn("TOA-Viewer-0.1.3-windows-x64.exe", ps_w2)
+        self.assertNotIn("TOA-Viewer-0.1.2-windows-x64.exe", ps_w2)
+        self.assertIn("Laylark-Viewer-0.2.4-windows-x64.exe", sh_w2)
+        self.assertNotIn("Laylark-Viewer-0.2.3-windows-x64.exe", sh_w2)
+        self.assertIn("TOA-Viewer-0.1.3-windows-x64.exe", cmd_w2)
+
+        # 4. Linux AppImage layout exports all three AppImage paths
+        p_lin = self.root / "prefix-full-linux"
+        for vid, fname in (
+            ("toa-viewer", "TOA-Viewer-0.1.3-linux-x86_64.AppImage"),
+            ("rnl-viewer", "RNL-Viewer-0.7.2-with-packages-linux-x86_64.AppImage"),
+            ("laylark-viewer", "Laylark-Viewer-0.2.4-linux-x86_64.AppImage"),
+        ):
+            f = dl / fname
+            f.write_bytes(b"appimage")
+            bootstrap.install_viewer_artifact(vid, {"filename": fname, "archive_type": "raw"}, f, p_lin, quiet=True)
+        sh_lin = Path(bootstrap.write_env_scripts(p_lin)["sh"]).read_text(encoding="utf-8")
+        self.assertIn('export TOA_VIEWER="${PLAIN_ANALOG_HOME}/engines/toa-viewer/TOA-Viewer-0.1.3-linux-x86_64.AppImage"', sh_lin)
+        self.assertIn('export RNL_VIEWER="${PLAIN_ANALOG_HOME}/engines/rnl-viewer/RNL-Viewer-0.7.2-with-packages-linux-x86_64.AppImage"', sh_lin)
+        self.assertIn('export LAYLARK_VIEWER="${PLAIN_ANALOG_HOME}/engines/laylark-viewer/Laylark-Viewer-0.2.4-linux-x86_64.AppImage"', sh_lin)
+
+        # 5. macOS .dmg disk images MUST NOT be exported; runnable .app/Contents/MacOS/<bin> IS exported
+        p_mac = self.root / "prefix-full-macos"
+        for vid, fname in (
+            ("toa-viewer", "TOA-Viewer-0.1.3-macos-arm64.dmg"),
+            ("rnl-viewer", "RNL-Viewer-0.7.2-with-packages-macos-arm64.dmg"),
+        ):
+            f = dl / fname
+            f.write_bytes(b"dmg-image")
+            bootstrap.install_viewer_artifact(vid, {"filename": fname, "archive_type": "raw"}, f, p_mac, quiet=True)
+        # Simulate a future extracted Laylark Viewer .app bundle (plus an Electron Helper app that must be ignored)
+        ll_app_bin = p_mac / "engines" / "laylark-viewer" / "Laylark Viewer.app" / "Contents" / "MacOS" / "Laylark Viewer"
+        ll_helper_bin = (
+            p_mac / "engines" / "laylark-viewer" / "Laylark Viewer.app" / "Contents"
+            / "Frameworks" / "Laylark Viewer Helper.app" / "Contents" / "MacOS" / "Laylark Viewer Helper"
+        )
+        ll_app_bin.parent.mkdir(parents=True, exist_ok=True)
+        ll_helper_bin.parent.mkdir(parents=True, exist_ok=True)
+        ll_app_bin.write_bytes(b"macho")
+        ll_helper_bin.write_bytes(b"helper")
+        sh_mac = Path(bootstrap.write_env_scripts(p_mac)["sh"]).read_text(encoding="utf-8")
+        self.assertNotIn("TOA_VIEWER", sh_mac)
+        self.assertNotIn("RNL_VIEWER", sh_mac)
+        self.assertNotIn(".dmg", sh_mac)
+        self.assertIn(
+            'export LAYLARK_VIEWER="${PLAIN_ANALOG_HOME}/engines/laylark-viewer/Laylark Viewer.app/Contents/MacOS/Laylark Viewer"',
+            sh_mac,
+        )
+
     def test_doctor_warns_missing_external_models_overlay_and_clears_when_present(self) -> None:
         manifest = bootstrap.load_manifest(bootstrap.DEFAULT_MANIFEST)
         skills_idx = bootstrap.load_skills_index()
