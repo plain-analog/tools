@@ -175,9 +175,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add manifest.json skills/index.json COMPATIBILITY.md
-          git commit -m "chore(release): sync upstream tools (${NEXT_TAG})"
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): sync upstream tools (${NEXT_TAG})"
+            git push origin main
+          fi
           git tag -a "${NEXT_TAG}" -m "PlainAnalog Tools ${NEXT_TAG}"
-          git push origin main
           git push origin "${NEXT_TAG}"
 
       - name: Generate unified SHA256SUMS

@@ -320,10 +320,10 @@
       "license": "MIT",
       "upstream_repo": "layout-lark/laylark",
       "homepage": "https://layout-lark.github.io/laylark",
-      "version": "0.2.3",
-      "release_tag": "core-v0.2.3",
+      "version": "0.2.4",
+      "release_tag": "core-v0.2.4",
       "format_version": "0.2",
-      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.3/SHA256SUMS.txt",
+      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.4/SHA256SUMS.txt",
       "binaries": [
         "laylark"
       ],
@@ -336,35 +336,35 @@
         "parse": "regex",
         "pattern": "laylark\\s+([0-9]+\\.[0-9]+\\.[0-9]+)"
       },
-      "notes": "Upstream core-v0.2.3 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin laylark=/path/to/laylark.",
+      "notes": "Upstream core-v0.2.4 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin laylark=/path/to/laylark.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.3/laylark-x86_64-pc-windows-msvc.zip",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.4/laylark-x86_64-pc-windows-msvc.zip",
           "filename": "laylark-x86_64-pc-windows-msvc.zip",
           "archive_type": "zip",
-          "size": 7755751,
-          "sha256": "8dbd63afd9db75cf494bef5a139766f6d4ea2246e48c1be3491e72dcc983a482"
+          "size": 7803291,
+          "sha256": "f8bd4471bdc56c3b6a8323e909157335edb3123ed1e33b00edd06edba3a0674d"
         },
         "linux-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.3/laylark-x86_64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.4/laylark-x86_64-unknown-linux-musl.tar.gz",
           "filename": "laylark-x86_64-unknown-linux-musl.tar.gz",
           "archive_type": "tar.gz",
-          "size": 8683233,
-          "sha256": "f83a158532c866038a322dcc78f8f2c589a5f775ae6b11f49f9834120ada1900"
+          "size": 8735334,
+          "sha256": "067c28caa735ab64317e7ba1932708d58e563f6ce5ca31dcd82102ca366539aa"
         },
         "macos-arm64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.3/laylark-aarch64-apple-darwin.tar.gz",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.4/laylark-aarch64-apple-darwin.tar.gz",
           "filename": "laylark-aarch64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 7469256,
-          "sha256": "915b35d2289de3b2a5c37e979392b0c62b665e9e3d19351ee95c5e164ade5d14"
+          "size": 7527764,
+          "sha256": "b12fa83e0a0f7355238f68e8187a0d6a3e5522bc67561d9053b96cd9e5252660"
         },
         "macos-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.3/laylark-x86_64-apple-darwin.tar.gz",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.4/laylark-x86_64-apple-darwin.tar.gz",
           "filename": "laylark-x86_64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 8235679,
-          "sha256": "9859ace96898bbb26babbba0a9fdb36c697bc73dd11e260831cbafe9f9a29d56"
+          "size": 8288115,
+          "sha256": "43161e7251ea92f0fe75ea5a090e0837007938646437878e702f2562115c01f6"
         }
       }
     },
@@ -378,39 +378,39 @@
       "license": "MIT",
       "upstream_repo": "layout-lark/laylark",
       "homepage": "https://layout-lark.github.io/laylark",
-      "version": "0.2.3",
-      "release_tag": "viewer-v0.2.3",
-      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.3/SHA256SUMS.txt",
+      "version": "0.2.4",
+      "release_tag": "viewer-v0.2.4",
+      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.4/SHA256SUMS.txt",
       "binaries": [],
       "notes": "Optional desktop GUI artifact included only in the 'full' profile; headless flows do not require it.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.3/Laylark-Viewer-0.2.3-windows-x64.exe",
-          "filename": "Laylark-Viewer-0.2.3-windows-x64.exe",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.4/Laylark-Viewer-0.2.4-windows-x64.exe",
+          "filename": "Laylark-Viewer-0.2.4-windows-x64.exe",
           "archive_type": "raw",
-          "size": 29453824,
-          "sha256": "64a2c56b61e1bf9ddd077d2737e8525b7057366adba7d32a87319323d987a59f"
+          "size": 30728192,
+          "sha256": "b91d92bab95d69f66bcb736da196993702fb0b2a7d14ee84bf512194ea8742c2"
         },
         "linux-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.3/Laylark-Viewer-0.2.3-linux-x86_64.AppImage",
-          "filename": "Laylark-Viewer-0.2.3-linux-x86_64.AppImage",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.4/Laylark-Viewer-0.2.4-linux-x86_64.AppImage",
+          "filename": "Laylark-Viewer-0.2.4-linux-x86_64.AppImage",
           "archive_type": "raw",
-          "size": 91539960,
-          "sha256": "deb3fe4b13f3ae184a7e5db86f79d39c0ea908cde4ee2f672b4039877b1a4d47"
+          "size": 91888120,
+          "sha256": "dc79d547b8782df2ce20c31da82cf15e5e594fd623b43490e2bb328de213d5a4"
         },
         "macos-arm64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.3/Laylark-Viewer-0.2.3-macos-arm64.dmg",
-          "filename": "Laylark-Viewer-0.2.3-macos-arm64.dmg",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.4/Laylark-Viewer-0.2.4-macos-arm64.dmg",
+          "filename": "Laylark-Viewer-0.2.4-macos-arm64.dmg",
           "archive_type": "raw",
-          "size": 11857324,
-          "sha256": "d7f740900466afaf50bc341c09cdef7820b42f1756c97503c9ec60bcca347d40"
+          "size": 12208010,
+          "sha256": "a3fa5dde0231253530f16f856133adc3b59e979bb7ca4f379daba10b240ac113"
         },
         "macos-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.3/Laylark-Viewer-0.2.3-macos-x86_64.dmg",
-          "filename": "Laylark-Viewer-0.2.3-macos-x86_64.dmg",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.4/Laylark-Viewer-0.2.4-macos-x86_64.dmg",
+          "filename": "Laylark-Viewer-0.2.4-macos-x86_64.dmg",
           "archive_type": "raw",
-          "size": 12802541,
-          "sha256": "829ec769dbc8def6945692935032070eb357ff032120f0ab7564d7f81c157cf2"
+          "size": 13180547,
+          "sha256": "7af3447ae7849435bbd247878ac8af334b2f41a398904d9acd14588525cad988"
         }
       }
     },
