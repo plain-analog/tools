@@ -993,6 +993,32 @@ def install_local_bin_override(
     if not src_path.exists():
         raise RuntimeError(f"--local-bin {tool_id}={src_path} does not exist")
 
+    if tool_spec.get("category") == "viewer":
+        if src_path.is_file():
+            art_meta = {"filename": src_path.name, "archive_type": _viewer_archive_type(src_path.name)}
+            vdir = install_viewer_artifact(tool_id, art_meta, src_path, prefix, quiet)
+            return {
+                "source": "local-bin",
+                "origin": str(src_path),
+                "path": str(vdir),
+                "filename": src_path.name,
+                "sha256": sha256_file(src_path),
+            }
+        if src_path.is_dir():
+            engines_dir = prefix / "engines"
+            engines_dir.mkdir(parents=True, exist_ok=True)
+            vdir = engines_dir / tool_id
+            stage_dir = Path(tempfile.mkdtemp(prefix=f".{tool_id}.stage-", dir=str(engines_dir)))
+            try:
+                shutil.copytree(src_path, stage_dir, dirs_exist_ok=True)
+            except Exception:
+                shutil.rmtree(stage_dir, ignore_errors=True)
+                raise
+            _replace_dir_atomically(stage_dir, vdir)
+            log_info(f"  [local-bin] {tool_id} copied dir -> {vdir}", quiet)
+            return {"source": "local-dir", "origin": str(src_path), "path": str(vdir)}
+        raise RuntimeError(f"Unsupported --local-bin viewer path for {tool_id}: {src_path}")
+
     bin_dir = prefix / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     expected_bins = tool_spec.get("binaries") or [tool_id]
@@ -1065,6 +1091,17 @@ def _replace_dir_atomically(stage_dir: Path, target_dir: Path) -> None:
         shutil.rmtree(stage_dir, ignore_errors=True)
         raise
     shutil.rmtree(backup_dir, ignore_errors=True)
+
+
+def _viewer_archive_type(filename: str) -> str:
+    lower = filename.lower()
+    if lower.endswith(".zip"):
+        return "zip"
+    if lower.endswith(".tar.gz"):
+        return "tar.gz"
+    if lower.endswith(".tgz"):
+        return "tgz"
+    return "raw"
 
 
 def install_viewer_artifact(
@@ -3316,6 +3353,38 @@ def cmd_install_offline(
                     else:
                         installed_tools["pa-verify"] = {"pv_engine": eng_info}
 
+            # Optional desktop viewers (installed only when requested by the active profile, e.g. --profile full)
+            selected_viewers: List[str] = []
+            if profile_name and profile_name in manifest.get("profiles", {}):
+                for tid in manifest["profiles"][profile_name].get("tools", []):
+                    if manifest.get("tools", {}).get(tid, {}).get("category") == "viewer":
+                        selected_viewers.append(tid)
+            for tid in selected_viewers:
+                if tid in local_bins:
+                    continue
+                vspec = manifest["tools"][tid]
+                v_src_dir = root / "engines" / "viewers" / tid
+                staged_files = sorted(p for p in v_src_dir.iterdir() if p.is_file()) if v_src_dir.is_dir() else []
+                if staged_files:
+                    plat_art = (vspec.get("artifacts") or {}).get(plat) or {}
+                    expected_fname = plat_art.get("filename")
+                    chosen = next((p for p in staged_files if p.name == expected_fname), staged_files[0])
+                    art_meta = {
+                        "filename": chosen.name,
+                        "archive_type": plat_art.get("archive_type") or _viewer_archive_type(chosen.name),
+                    }
+                    vdir = install_viewer_artifact(tid, art_meta, chosen, prefix, quiet)
+                    installed_tools[tid] = {
+                        "version": vspec["version"],
+                        "source": "bundle",
+                        "path": str(vdir),
+                        "filename": chosen.name,
+                    }
+                else:
+                    msg = f"Optional viewer '{tid}' not present inside offline bundle {bundle_path}"
+                    warnings.append(msg)
+                    log_info(f"  [warn] {msg}", quiet)
+
             for tid, src in local_bins.items():
                 if tid in manifest["tools"]:
                     installed_tools[tid] = install_local_bin_override(
@@ -3478,7 +3547,7 @@ def write_directory_zip(src_dir: Path, out_zip: Path, arc_root: str) -> None:
 
 def write_directory_targz(src_dir: Path, out_tgz: Path, arc_root: str) -> None:
     out_tgz.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(out_tgz, "w:gz") as tf:
+    with tarfile.open(out_tgz, "w:gz", compresslevel=6) as tf:
         for f in sorted(src_dir.rglob("*")):
             if not f.is_file():
                 continue
@@ -3546,6 +3615,7 @@ def cmd_bundle(
     python_tags: Optional[List[str]],
     lite_only: bool,
     quiet: bool,
+    include_viewers: bool = True,
 ) -> Dict[str, Any]:
     if target_platform not in manifest["platforms"]:
         raise RuntimeError(f"Unsupported platform {target_platform!r}; expected one of {manifest['platforms']}")
@@ -3674,6 +3744,49 @@ def cmd_bundle(
                     pv_bundle_info["pv_engine"] = eng_arc.name
                 bundled_tools["pa-verify"] = pv_bundle_info
 
+            # Stage optional desktop viewers (toa-viewer, rnl-viewer, laylark-viewer) for offline --profile full installs
+            if include_viewers:
+                for tid, spec in manifest["tools"].items():
+                    if spec.get("category") != "viewer":
+                        continue
+                    if tid in local_bins:
+                        src_v = local_bins[tid]
+                        if not src_v.is_file():
+                            raise RuntimeError(f"--local-bin {tid}={src_v} must be a file when bundling a viewer")
+                        v_out = full_stage / "engines" / "viewers" / tid
+                        v_out.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src_v, v_out / src_v.name)
+                        bundled_tools[tid] = {
+                            "version": spec["version"],
+                            "source": "local-bin",
+                            "filename": src_v.name,
+                            "archive_type": _viewer_archive_type(src_v.name),
+                            "sha256": sha256_file(src_v),
+                        }
+                        continue
+                    if spec.get("status") != "available":
+                        continue
+                    art = (spec.get("artifacts") or {}).get(target_platform)
+                    if not isinstance(art, dict) or not art.get("url"):
+                        continue
+                    arc = download_verified(
+                        art["url"],
+                        art["sha256"],
+                        cache_dir,
+                        art["filename"],
+                        quiet=quiet,
+                        expected_size=art.get("size"),
+                    )
+                    v_out = full_stage / "engines" / "viewers" / tid
+                    v_out.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(arc, v_out / art["filename"])
+                    bundled_tools[tid] = {
+                        "version": spec["version"],
+                        "sha256": art["sha256"],
+                        "filename": art["filename"],
+                        "archive_type": art.get("archive_type", _viewer_archive_type(art["filename"])),
+                    }
+
             # Stage verified skills inside the offline bundle
             if include_skills:
                 sres = install_skills_into_prefix(
@@ -3718,6 +3831,7 @@ def cmd_bundle(
                 "platform": target_platform,
                 "created_at": utc_now_iso(),
                 "include_engines": include_engines,
+                "include_viewers": include_viewers,
                 "include_skills": include_skills,
                 "tools": bundled_tools,
                 "skills": bundled_skills,
@@ -3772,7 +3886,7 @@ def print_doctor_human(report: Dict[str, Any]) -> None:
     for tid, info in report["tools"].items():
         ver = info.get("version") or "-"
         src = info.get("source") or "none"
-        print(f"    - {tid:12s} : {info['status']:17s} version={ver:12s} source={src}")
+        print(f"    - {tid:14s} : {info['status']:17s} version={ver:12s} source={src}")
     print("  Skills:")
     for sid, info in report.get("skills", {}).items():
         ver = info.get("version") or "-"
@@ -3925,6 +4039,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bun.add_argument("--version", dest="bundle_version", help="Override distribution version string")
     p_bun.add_argument("--include-engines", action="store_true", default=True, help="Include minimal ngspice and pa-verify runtime wheels (default: true)")
     p_bun.add_argument("--no-engines", action="store_false", dest="include_engines", help="Exclude ngspice and pa-verify runtime wheels")
+    p_bun.add_argument("--include-viewers", action="store_true", default=True, help="Bundle optional desktop viewers (toa-viewer, rnl-viewer, laylark-viewer) for offline --profile full installs (default: true)")
+    p_bun.add_argument("--no-viewers", action="store_false", dest="include_viewers", help="Exclude optional desktop viewers from bundle")
     p_bun.add_argument("--include-skills", action="store_true", default=True, help="Bundle verified upstream skills (default: true)")
     p_bun.add_argument("--no-skills", action="store_false", dest="include_skills", help="Exclude upstream skill downloads from bundle")
     p_bun.add_argument("--include-default-pdks", action="store_true", default=True, help="Bundle all available open PDK packs from manifest.json (default: true)")
@@ -4198,6 +4314,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             out_dir=args.out.resolve(),
             version_override=args.bundle_version,
             include_engines=args.include_engines,
+            include_viewers=args.include_viewers,
             include_skills=args.include_skills,
             include_default_pdks=args.include_default_pdks,
             include_pdks=include_pdks,

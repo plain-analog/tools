@@ -408,6 +408,7 @@ class UpgradeSubcommandTests(unittest.TestCase):
         self.assertEqual(p_full["profile"], "full")
         self.assertEqual(p_full["upgrade"]["profile"], "full")
         action_tools = {a.get("tool") for a in p_full.get("actions", []) if "tool" in a}
+        self.assertIn("toa-viewer", action_tools)
         self.assertIn("rnl-viewer", action_tools)
         self.assertIn("laylark-viewer", action_tools)
 
@@ -435,6 +436,7 @@ class UpgradeSubcommandTests(unittest.TestCase):
         self.assertEqual(p_min["profile"], "minimal")
         self.assertEqual(p_min["upgrade"]["profile"], "minimal")
         min_tools = {a.get("tool") for a in p_min.get("actions", []) if "tool" in a}
+        self.assertNotIn("toa-viewer", min_tools)
         self.assertNotIn("rnl-viewer", min_tools)
         self.assertNotIn("laylark-viewer", min_tools)
 
@@ -957,6 +959,205 @@ class BundleAllPdksAndOfflineSelectionTests(unittest.TestCase):
         pfx_all, rep_all = _run_offline("all", ["--pdk", "all"])
         self.assertTrue(rep_all["ok"])
         self.assertEqual(sorted(d.name for d in (pfx_all / "pdks").iterdir()), sorted(all_pdks))
+
+    def test_toa_viewer_atomic_upgrade_bundle_and_offline_profile_selection(self) -> None:
+        dl = self.root / "viewer_downloads"
+        dl.mkdir(parents=True, exist_ok=True)
+        toa_v1 = dl / "TOA-Viewer-0.1.1-windows-x64.exe"
+        toa_v2 = dl / "TOA-Viewer-0.1.2-windows-x64.exe"
+        toa_v1.write_bytes(b"toa-viewer-0.1.1")
+        toa_v2.write_bytes(b"toa-viewer-0.1.2")
+
+        # 1. Atomic upgrade replaces old portable exe cleanly and preserves on failure
+        p_up = self.root / "prefix-viewer-upgrade"
+        vdir1 = bootstrap.install_viewer_artifact(
+            "toa-viewer",
+            {"filename": toa_v1.name, "archive_type": "raw"},
+            toa_v1,
+            p_up,
+            quiet=True,
+        )
+        self.assertEqual([p.name for p in vdir1.iterdir()], [toa_v1.name])
+        vdir2 = bootstrap.install_viewer_artifact(
+            "toa-viewer",
+            {"filename": toa_v2.name, "archive_type": "raw"},
+            toa_v2,
+            p_up,
+            quiet=True,
+        )
+        self.assertEqual(vdir2, p_up / "engines" / "toa-viewer")
+        self.assertEqual([p.name for p in vdir2.iterdir()], [toa_v2.name])
+        self.assertEqual((vdir2 / toa_v2.name).read_bytes(), b"toa-viewer-0.1.2")
+        with self.assertRaises(OSError):
+            bootstrap.install_viewer_artifact(
+                "toa-viewer",
+                {"filename": "TOA-Viewer-0.1.3-windows-x64.exe", "archive_type": "raw"},
+                dl / "missing-toa.exe",
+                p_up,
+                quiet=True,
+            )
+        self.assertEqual([p.name for p in vdir2.iterdir()], [toa_v2.name])
+
+        # 2. cmd_bundle stages toa-viewer/rnl-viewer/laylark-viewer when include_viewers=True and omits on False
+        plat = bootstrap.detect_platform()
+        v_files = {
+            "toa-viewer": (f"TOA-Viewer-0.1.2-{plat}.bin", "raw", b"toa-v012"),
+            "rnl-viewer": (f"RNL-Viewer-0.7.1-{plat}.zip", "zip", None),
+            "laylark-viewer": (f"Laylark-Viewer-0.2.2-{plat}.bin", "raw", b"ll-v022"),
+        }
+        url_map: dict[str, Path] = {}
+        tools_cfg: dict[str, dict] = {
+            tid: {"status": "upcoming", "version": "0.0.0", "artifacts": {}}
+            for tid in ("toa", "rnl", "laylark", "seancer")
+        }
+        for vid, (fname, atype, payload) in v_files.items():
+            fpath = dl / fname
+            if atype == "zip":
+                _make_zip(fpath, {"RNL-Viewer.bin": "rnl-v071"})
+            else:
+                fpath.write_bytes(payload or b"viewer")
+            url = f"https://example.invalid/{fname}"
+            url_map[url] = fpath
+            tools_cfg[vid] = {
+                "name": vid,
+                "role": "viewer",
+                "category": "viewer",
+                "status": "available",
+                "required": False,
+                "optional": True,
+                "license": "MIT",
+                "version": "0.1.2" if vid == "toa-viewer" else "0.2.2",
+                "artifacts": {
+                    plat: {
+                        "url": url,
+                        "filename": fname,
+                        "archive_type": atype,
+                        "size": fpath.stat().st_size,
+                        "sha256": _sha256_bytes(fpath.read_bytes()),
+                    }
+                },
+            }
+        fake_manifest = {
+            "schema": "plain-analog-tools/1",
+            "distribution": {"name": "plain-analog-tools", "version": "0.1.0"},
+            "platforms": [plat],
+            "profiles": {
+                "minimal": {"tools": [], "pdks": []},
+                "full": {"tools": ["toa-viewer", "rnl-viewer", "laylark-viewer"], "pdks": []},
+            },
+            "tools": tools_cfg,
+            "pdks": {},
+        }
+        fake_skills = {"schema": "plain-analog-skills/1", "skills": {}}
+
+        def _fake_dl(url, sha256, cache_dir, filename, quiet=False, expected_size=None):
+            return url_map[url]
+
+        out_with_v = self.root / "dist-with-viewers"
+        with mock.patch.object(bootstrap, "download_verified", side_effect=_fake_dl):
+            res_v = bootstrap.cmd_bundle(
+                manifest=fake_manifest,
+                skills_index=fake_skills,
+                target_platform=plat,
+                out_dir=out_with_v,
+                version_override="0.1.0-vtest",
+                include_engines=False,
+                include_viewers=True,
+                include_skills=False,
+                include_default_pdks=False,
+                include_pdks={},
+                local_bins={},
+                local_skills={},
+                python_tags=None,
+                lite_only=False,
+                quiet=True,
+            )
+        offline_art = [a for a in res_v["artifacts"] if a["kind"] == "offline-bundle"][0]
+        bundle_archive = Path(offline_art["path"])
+
+        # 3. Offline install: minimal installs ZERO viewers; full installs all 3 viewers cleanly
+        p_min = self.root / "prefix-offline-min"
+        r_min = bootstrap.cmd_install_offline(
+            manifest=fake_manifest,
+            skills_index=fake_skills,
+            bundle_path=bundle_archive,
+            auto_detected=False,
+            prefix=p_min,
+            local_bins={},
+            local_pdks={},
+            local_skills={},
+            skip_skills=True,
+            skills_targets=["none"],
+            skills_dirs=[],
+            configure_path=False,
+            shell_profile=None,
+            dry_run=False,
+            quiet=True,
+            profile_name="minimal",
+            requested_pdks=[],
+        )
+        self.assertTrue(r_min["ok"])
+        self.assertFalse((p_min / "engines" / "toa-viewer").exists())
+        doc_min = bootstrap.run_doctor(fake_manifest, p_min, strict=False, skills_index=fake_skills, ignore_skills=True)
+        self.assertEqual(doc_min["tools"]["toa-viewer"]["status"], "optional_missing")
+
+        p_full = self.root / "prefix-offline-full"
+        r_full = bootstrap.cmd_install_offline(
+            manifest=fake_manifest,
+            skills_index=fake_skills,
+            bundle_path=bundle_archive,
+            auto_detected=False,
+            prefix=p_full,
+            local_bins={},
+            local_pdks={},
+            local_skills={},
+            skip_skills=True,
+            skills_targets=["none"],
+            skills_dirs=[],
+            configure_path=False,
+            shell_profile=None,
+            dry_run=False,
+            quiet=True,
+            profile_name="full",
+            requested_pdks=[],
+        )
+        self.assertTrue(r_full["ok"])
+        for vid in ("toa-viewer", "rnl-viewer", "laylark-viewer"):
+            self.assertIn(vid, r_full["installed_tools"])
+            self.assertTrue((p_full / "engines" / vid).is_dir())
+        self.assertTrue((p_full / "engines" / "rnl-viewer" / "RNL-Viewer.bin").is_file())
+        doc_full = bootstrap.run_doctor(fake_manifest, p_full, strict=False, skills_index=fake_skills, ignore_skills=True)
+        for vid in ("toa-viewer", "rnl-viewer", "laylark-viewer"):
+            self.assertEqual(doc_full["tools"][vid]["status"], "ok")
+
+        # 4. --no-viewers excludes viewer binaries from the bundle
+        out_no_v = self.root / "dist-no-viewers"
+        with mock.patch.object(bootstrap, "download_verified", side_effect=_fake_dl):
+            res_nv = bootstrap.cmd_bundle(
+                manifest=fake_manifest,
+                skills_index=fake_skills,
+                target_platform=plat,
+                out_dir=out_no_v,
+                version_override="0.1.0-nvtest",
+                include_engines=False,
+                include_viewers=False,
+                include_skills=False,
+                include_default_pdks=False,
+                include_pdks={},
+                local_bins={},
+                local_skills={},
+                python_tags=None,
+                lite_only=False,
+                quiet=True,
+            )
+        nv_path = Path([a for a in res_nv["artifacts"] if a["kind"] == "offline-bundle"][0]["path"])
+        if nv_path.suffix == ".zip":
+            with zipfile.ZipFile(nv_path, "r") as zf:
+                nv_names = zf.namelist()
+        else:
+            with tarfile.open(nv_path, "r:gz") as tf:
+                nv_names = tf.getnames()
+        self.assertFalse(any("/engines/viewers/" in n for n in nv_names))
 
 
 if __name__ == "__main__":

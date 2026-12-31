@@ -37,15 +37,15 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
 ## What Is Included
 
 1. **Plain-Text Core Point Tools (All Public MIT Releases Live)**
-   - **`toa`** ([`true-openaccess/toa`](https://github.com/true-openaccess/toa) `v0.3.1`) — circuit object model (`ifc`, `ckt`, `tbn`, `tpl`, `lay`, `evd`, `adp`, `lib`, `doc`), sealing, netlist assembly, and evidence ledger.
+   - **`toa`** ([`true-openaccess/toa`](https://github.com/true-openaccess/toa) `v0.3.3`, optional `viewer-v0.1.2`) — circuit object model (`ifc`, `ckt`, `tbn`, `tpl`, `lay`, `evd`, `adp`, `lib`, `doc`), sealing, netlist assembly, and evidence ledger.
    - **`rnl`** ([`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) `core-v0.7.0`, optional `viewer-v0.7.1`) — plain-text schematic records embedded inside SPICE/Spectre netlists.
-   - **`laylark`** ([`layout-lark/laylark`](https://layout-lark.github.io/laylark) `core-v0.2.0`, optional `viewer-v0.2.0`) — plain-text procedural AMS layout generator (`.lyk` -> GDSII) with design-intent assertions.
-   - **`seancer`** ([`many-question/seancer`](https://many-question.github.io/seancer/) `client/v0.2.0`) — lightweight (~5.7 MB) remote EDA job scheduler CLI installed across all 5 platforms; remote server use remains optional for local open-only flows.
+   - **`laylark`** ([`layout-lark/laylark`](https://layout-lark.github.io/laylark) `core-v0.2.2`, optional `viewer-v0.2.2`) — plain-text procedural AMS layout generator (`.lyk` -> GDSII) with design-intent assertions.
+   - **`seancer`** ([`many-question/seancer`](https://many-question.github.io/seancer/) `client/v0.4.1`) — lightweight (~5.7 MB) remote EDA job scheduler CLI installed across all 5 platforms; remote server use remains optional for local open-only flows.
 2. **Minimal Core Open Execution Engines** (stripped of GUI/manual/example bloat; see `THIRD-PARTY-LICENSES.txt`)
    - **`ngspice` (`47`)** — minimal headless SPICE simulator (`ngspice` + `spinit` + XSPICE `*.cm` code models + OSDI `*.osdi` compact models, ~19 MiB uncompressed on Windows).
    - **`pa-verify` (Headless Physical Verification CLI, runtime `0.30.14`)** — unified cross-platform read-only physical verification CLI (`pa-verify drc|lvs|pex|self-test|version`) encapsulating pinned PyPI `klayout.db`/`klayout.pex` wheels (for Python-deck PDKs `mock180`–`mock28` and declarative 2.5D RC parasitic extraction) plus an auto-tracked Qt-less headless `pv-engine` (`strmrun` + bundled Ruby, `GPL-3.0-or-later`) for open foundry Ruby DRC/LVS decks (`sky130A`, `gf180mcuD`, etc.), while remaining cleanly swappable with external verifiers.
 3. **Version-Locked AI Agent Skills** (`skills/`)
-   - Ships the master [`plain-analog`](skills/plain-analog/SKILL.md) workflow skill plus verified upstream **`toa`** (`v0.3.1`), **`rnl`** (`core-v0.7.0`), **`laylark`** (`core-v0.2.0`), and **`seancer-client`** (`client/v0.3.1`, indexed as `seancer`) skills — all 5 install online automatically with zero overrides.
+   - Ships the master [`plain-analog`](skills/plain-analog/SKILL.md) workflow skill plus verified upstream **`toa`** (`v0.3.3`), **`rnl`** (`core-v0.7.0`), **`laylark`** (`core-v0.2.2`), and **`seancer-client`** (`client/v0.4.1`, indexed as `seancer`) skills — all 5 install online automatically with zero overrides.
    - Automatically installs skills into `<prefix>/skills/<name>/` and safely syncs into already-existing coding agent harnesses (`~/.codex/skills`, `~/.claude/skills`, `~/.agents/skills`) by default without overwriting unrelated user skills. Passing `--skills-dir <dir>` without `--skills-target` syncs only to `<dir>` (pass `--skills-target auto` as well to sync both).
 4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.2.2`)**
    - Default synthetic reference PDK: **`mock180`** (1P4M, 180 nm, 1.8 V, MIT via `ted-team/openpdk`), installed automatically in `minimal`.
@@ -58,7 +58,7 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
 | Edition | Artifact | How to Install |
 |---|---|---|
 | **Lite Edition** | This Git repo or `plainanalog-tools-<ver>-lite.zip` | Run `./install.sh` or `.\install.ps1` — downloads pinned upstream archives and verifies SHA-256 digests. |
-| **Full Offline Bundles** | `plainanalog-tools-<ver>-<platform>.{zip,tar.gz}` (GitHub Releases) | Extract archive and run `./install.sh` or `.\install.ps1` directly inside the extracted folder — auto-detects the local bundle, verifies `BUNDLE-SHA256SUMS`, and ships all 8 complete open PDKs (`mock180`–`mock28`, `sky130A`, `gf180mcuD` with verified SPICE models) for 100% air-gapped offline installation. |
+| **Full Offline Bundles** | `plainanalog-tools-<ver>-<platform>.{zip,tar.gz}` (GitHub Releases) | Extract archive and run `./install.sh` or `.\install.ps1` directly inside the extracted folder — auto-detects the local bundle, verifies `BUNDLE-SHA256SUMS`, and ships all 8 complete open PDKs (`mock180`–`mock28`, `sky130A`, `gf180mcuD` with verified SPICE models) plus optional TOA, RNL & Laylark Desktop Viewers (installed when `--profile full` is selected) for 100% air-gapped offline installation. |
 
 ### Selecting Extra Open PDKs or Custom Local Overrides
 
@@ -88,6 +88,7 @@ Default prefix is `~/.plain-analog` (override via `PLAIN_ANALOG_HOME` or `--pref
   lib/ngspice/           # XSPICE *.cm code models & OSDI *.osdi compact models
   share/ngspice/scripts/ # spinit, ciderinit, devload, setplot, spectrum
   engines/pv-runtime/    # Encapsulated read-only pa-verify CLI, Python site-packages/, and headless pv-engine (strmrun + Ruby)
+  engines/<viewer>/      # Optional desktop viewers (toa-viewer, rnl-viewer, laylark-viewer; installed only with --profile full)
   pdks/                  # Installed plain-analog-pdk/1 packs (mock180 by default)
   skills/                # Installed SKILL.md dirs (plain-analog, toa, rnl, laylark, seancer-client) + index.json
   installed.json         # Provenance ledger (versions, sources, SHA-256 digests, PATH status)

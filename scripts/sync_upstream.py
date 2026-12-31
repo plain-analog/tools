@@ -982,6 +982,12 @@ class SyncEngine:
         new_manifest = copy.deepcopy(manifest)
         new_skills = copy.deepcopy(skills_index)
 
+        toa_viewer_tpls = {
+            "windows-x86_64": "TOA-Viewer-{ver}-windows-x64.exe",
+            "linux-x86_64": "TOA-Viewer-{ver}-linux-x86_64.AppImage",
+            "macos-arm64": "TOA-Viewer-{ver}-macos-arm64.dmg",
+            "macos-x86_64": "TOA-Viewer-{ver}-macos-x86_64.dmg",
+        }
         rnl_viewer_tpls = {
             "windows-x86_64": "RNL-Viewer-{ver}-with-packages-windows-x64.zip",
             "linux-x86_64": "RNL-Viewer-{ver}-with-packages-linux-x86_64.AppImage",
@@ -997,6 +1003,7 @@ class SyncEngine:
 
         checks = [
             self._sync_toa(new_manifest, new_skills, apply_changes),
+            self._sync_viewer("toa-viewer", toa_viewer_tpls, "TOA-Viewer-{ver}-linux-aarch64.AppImage", new_manifest, apply_changes),
             self._sync_core_rust_cli("rnl", "rnl", new_manifest, new_skills, apply_changes),
             self._sync_viewer("rnl-viewer", rnl_viewer_tpls, "RNL-Viewer-{ver}-with-packages-linux-aarch64.AppImage", new_manifest, apply_changes),
             self._sync_core_rust_cli("laylark", "laylark", new_manifest, new_skills, apply_changes),

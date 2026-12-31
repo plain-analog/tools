@@ -8,7 +8,7 @@ Zero-human-touch, deterministic bootstrap playbook for AI coding agents setting 
 - **Mandatory SHA-256 verification**: Every downloaded upstream tool archive, engine wheel, and skill archive (as well as every file in an offline bundle via `BUNDLE-SHA256SUMS`) is SHA-256 verified before extraction.
 - **Machine-readable output**: Pass `--json` to `verify-manifest`, `install`, `install-skills`, `doctor`, `env`, and `uninstall` to receive clean JSON on `stdout`.
 - **Self-detecting offline bundles**: Default `--mode auto` automatically installs offline when invoked inside an extracted Full Offline Bundle directory, or online when invoked from a Lite/Git checkout.
-- **Zero GUI required**: All minimal-profile tools, engines, and skills run 100% headlessly.
+- **Zero GUI required**: All minimal-profile tools, engines, and skills run 100% headlessly. Passing `--profile full` optionally adds TOA Viewer, RNL Viewer, and Laylark Viewer under `<prefix>/engines/<viewer>/` alongside `sky130A` and `gf180mcuD`.
 
 ---
 

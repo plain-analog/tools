@@ -76,6 +76,7 @@ class MockHttpClient(sync_upstream.HttpClient):
 def _baseline_fixtures(manifest: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, str], Dict[str, Tuple[str, int]]]:
     """Return mocked API responses matching current manifest.json versions (zero updates)."""
     toa_tag = manifest["tools"]["toa"]["release_tag"]
+    toa_v_tag = manifest["tools"]["toa-viewer"]["release_tag"]
     rnl_tag = manifest["tools"]["rnl"]["release_tag"]
     rnl_v_tag = manifest["tools"]["rnl-viewer"]["release_tag"]
     ll_tag = manifest["tools"]["laylark"]["release_tag"]
@@ -87,6 +88,7 @@ def _baseline_fixtures(manifest: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[s
     json_map: Dict[str, Any] = {
         "https://api.github.com/repos/true-openaccess/toa/releases?per_page=30": [
             {"tag_name": toa_tag, "draft": False, "prerelease": False, "assets": []},
+            {"tag_name": toa_v_tag, "draft": False, "prerelease": False, "assets": []},
             {"tag_name": "v9.9.9-rc1", "draft": False, "prerelease": True, "assets": []},
             {"tag_name": "v9.9.9", "draft": True, "prerelease": False, "assets": []},
         ],
@@ -224,6 +226,28 @@ class SyncUpstreamTests(unittest.TestCase):
             2601234,
         )
 
+        # 1b. Bump toa-viewer -> next patch (4 platforms + SHA256SUMS.txt)
+        toa_v_ver = _bump_patch(self.manifest["tools"]["toa-viewer"]["version"])
+        toa_v_tag = f"viewer-v{toa_v_ver}"
+        toa_v_files = [
+            f"TOA-Viewer-{toa_v_ver}-windows-x64.exe",
+            f"TOA-Viewer-{toa_v_ver}-linux-x86_64.AppImage",
+            f"TOA-Viewer-{toa_v_ver}-macos-arm64.dmg",
+            f"TOA-Viewer-{toa_v_ver}-macos-x86_64.dmg",
+        ]
+        toa_v_sums_lines = []
+        toa_v_assets = []
+        for idx, fn in enumerate(toa_v_files):
+            sha = _hex64(f"toa-viewer:{toa_v_ver}:{fn}")
+            toa_v_sums_lines.append(f"{sha}  {fn}")
+            toa_v_assets.append(_make_asset("true-openaccess/toa", toa_v_tag, fn, 3000000 + idx, sha))
+        toa_v_cs_url = f"https://github.com/true-openaccess/toa/releases/download/{toa_v_tag}/SHA256SUMS.txt"
+        toa_v_assets.append({"name": "SHA256SUMS.txt", "size": 500, "browser_download_url": toa_v_cs_url})
+        tmap[toa_v_cs_url] = "\n".join(toa_v_sums_lines) + "\n"
+        jmap["https://api.github.com/repos/true-openaccess/toa/releases?per_page=30"].insert(
+            0, {"tag_name": toa_v_tag, "draft": False, "prerelease": False, "assets": toa_v_assets}
+        )
+
         # 2. Bump rnl -> next patch INCLUDING newly added linux-aarch64!
         rnl_ver = _bump_patch(self.manifest["tools"]["rnl"]["version"])
         rnl_tag = f"core-v{rnl_ver}"
@@ -297,7 +321,13 @@ class SyncUpstreamTests(unittest.TestCase):
         self.assertEqual(report["next_version"], f"{base_ver}-20261228")
         self.assertEqual(report["next_tag"], f"v{base_ver}-20261228")
         updated_ids = [u["component"] for u in report["updates"]]
-        self.assertEqual(updated_ids, ["toa", "rnl", "pa-verify", "pdks"])
+        self.assertEqual(updated_ids, ["toa", "toa-viewer", "rnl", "pa-verify", "pdks"])
+        self.assertEqual(new_m["tools"]["toa-viewer"]["version"], toa_v_ver)
+        self.assertEqual(new_m["tools"]["toa-viewer"]["release_tag"], toa_v_tag)
+        self.assertEqual(
+            set(new_m["tools"]["toa-viewer"]["artifacts"].keys()),
+            {"windows-x86_64", "linux-x86_64", "macos-arm64", "macos-x86_64"},
+        )
 
         # Scheme A: base SemVer stays unchanged while build_date and dated release_tag update
         self.assertEqual(new_m["distribution"]["version"], base_ver)

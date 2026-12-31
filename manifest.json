@@ -34,9 +34,10 @@
       ]
     },
     "full": {
-      "description": "Complete open AMS distribution adding optional RNL & Laylark Desktop Viewers and open PDK packs (mock180, sky130A, gf180mcuD; plus optional synthetic packs mock130, mock90, mock65, mock40, mock28 via --pdk).",
+      "description": "Complete open AMS distribution adding optional TOA, RNL & Laylark Desktop Viewers and open PDK packs (mock180, sky130A, gf180mcuD; plus optional synthetic packs mock130, mock90, mock65, mock40, mock28 via --pdk).",
       "tools": [
         "toa",
+        "toa-viewer",
         "rnl",
         "rnl-viewer",
         "laylark",
@@ -159,6 +160,52 @@
           "archive_type": "zip",
           "size": 15848925,
           "sha256": "04fe4ced46dfb6de626e8b5c00590abdac6434ca9ee50bc745dee73d334f8307"
+        }
+      }
+    },
+    "toa-viewer": {
+      "name": "TOA Desktop Viewer (Optional)",
+      "role": "Optional interactive desktop browser for TOA libraries, interfaces, circuits, testbenches, layouts, and evidence records",
+      "category": "viewer",
+      "status": "available",
+      "required": false,
+      "optional": true,
+      "license": "MIT",
+      "upstream_repo": "true-openaccess/toa",
+      "homepage": "https://github.com/true-openaccess/toa",
+      "version": "0.1.2",
+      "release_tag": "viewer-v0.1.2",
+      "checksums_url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.2/SHA256SUMS.txt",
+      "binaries": [],
+      "notes": "Optional desktop GUI artifact included only in the 'full' profile; headless flows do not require it.",
+      "artifacts": {
+        "windows-x86_64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.2/TOA-Viewer-0.1.2-windows-x64.exe",
+          "filename": "TOA-Viewer-0.1.2-windows-x64.exe",
+          "archive_type": "raw",
+          "size": 6832640,
+          "sha256": "3df694d7614bfd82a8fedd12e8fb3a64f1a9e52b7aa4d04b3f0942a79d122338"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.2/TOA-Viewer-0.1.2-linux-x86_64.AppImage",
+          "filename": "TOA-Viewer-0.1.2-linux-x86_64.AppImage",
+          "archive_type": "raw",
+          "size": 82074104,
+          "sha256": "a821488bc02dfd9e9e743eab0ed179582a2c43dd5e1edb1a6f5398a0d1402487"
+        },
+        "macos-arm64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.2/TOA-Viewer-0.1.2-macos-arm64.dmg",
+          "filename": "TOA-Viewer-0.1.2-macos-arm64.dmg",
+          "archive_type": "raw",
+          "size": 2873208,
+          "sha256": "df330c5f538175ee6ebb19b4a2cffa0f74fc043215fb97c522019fc1f552b67e"
+        },
+        "macos-x86_64": {
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.2/TOA-Viewer-0.1.2-macos-x86_64.dmg",
+          "filename": "TOA-Viewer-0.1.2-macos-x86_64.dmg",
+          "archive_type": "raw",
+          "size": 3180198,
+          "sha256": "15c957a800a88b7306eefd08114c346b8b6e2558c5ab1842850a06aa0fa08257"
         }
       }
     },

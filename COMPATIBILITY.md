@@ -14,6 +14,7 @@
 | Tool | Category | Version | Format | Status | License | Upstream |
 |---|---|---|---|---|---|---|
 | `toa` | plain-text-core | `0.3.3` | `0.3` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
+| `toa-viewer` | viewer | `0.1.2` | `—` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
 | `rnl` | plain-text-core | `0.7.0` | `0.4` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
 | `rnl-viewer` | viewer | `0.7.1` | `—` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
 | `laylark` | plain-text-core | `0.2.2` | `0.2` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
@@ -27,6 +28,7 @@
 | Tool | `windows-x86_64` | `linux-x86_64` | `linux-aarch64` | `macos-arm64` | `macos-x86_64` |
 |---|---|---|---|---|---|
 | `toa` | Prebuilt (`zip`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) |
+| `toa-viewer` | Prebuilt (`raw`) | Prebuilt (`raw`) | `--local-bin` | Prebuilt (`raw`) | Prebuilt (`raw`) |
 | `rnl` | Prebuilt (`zip`) | Prebuilt (`tar.gz`) | `--local-bin` | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) |
 | `rnl-viewer` | Prebuilt (`zip`) | Prebuilt (`raw`) | `--local-bin` | Prebuilt (`raw`) | Prebuilt (`raw`) |
 | `laylark` | Prebuilt (`zip`) | Prebuilt (`tar.gz`) | `--local-bin` | Prebuilt (`tar.gz`) | Prebuilt (`tar.gz`) |
@@ -53,7 +55,7 @@
 | Profile | Tools | PDKs |
 |---|---|---|
 | `minimal` | `toa`, `rnl`, `laylark`, `seancer`, `ngspice`, `pa-verify` | `mock180` |
-| `full` | `toa`, `rnl`, `rnl-viewer`, `laylark`, `laylark-viewer`, `seancer`, `ngspice`, `pa-verify` | `mock180`, `sky130A`, `gf180mcuD` |
+| `full` | `toa`, `toa-viewer`, `rnl`, `rnl-viewer`, `laylark`, `laylark-viewer`, `seancer`, `ngspice`, `pa-verify` | `mock180`, `sky130A`, `gf180mcuD` |
 
 ## Minimal Engine Packaging Notes
 

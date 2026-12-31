@@ -30,7 +30,11 @@ Interpret `plain-analog-doctor/1`:
 If tools or skills are missing, consult `INSTALL_FOR_AGENTS.md` or run:
 
 ```bash
+# Headless minimal profile (core CLIs, ngspice, pa-verify, skills, mock180)
 python3 bootstrap.py install --profile minimal --skills-target auto --json
+
+# Full profile (adds optional TOA, RNL & Laylark Desktop Viewers plus sky130A & gf180mcuD)
+python3 bootstrap.py install --profile full --skills-target auto --json
 ```
 
 ### Upgrading In Place
@@ -53,10 +57,28 @@ Load the focused tool skill whenever performing format-specific authoring or ver
 
 | Task / Artifact | Sub-Skill | Primary CLI |
 |---|---|---|
-| Interfaces (`ifc`), circuits (`ckt`), testbenches (`tbn`), templates (`tpl`), layouts (`lay`), libraries (`lib`), evidence records (`evd`), hashing/sealing, netlist assembly (`toa-run.json`) | **`toa`** | `toa`, `toa-ifc`, `toa-ckt`, `toa-tbn`, `toa-tpl`, `toa-lay`, `toa-evd`, `toa-lib`, `toa-adp`, `toa-doc` |
-| Schematic placement, routing, symbol definitions, `@RNL` / `@AS` annotations inside SPICE/Spectre netlists, `.rnl` packages | **`rnl`** | `rnl check`, `rnl fmt`, `rnl render` |
+| Interfaces (`ifc`, including `symbol.rnl`), circuits (`ckt`), testbenches (`tbn`), templates (`tpl`), layouts (`lay`), libraries (`lib`), evidence records (`evd`), hashing/sealing, netlist assembly (`toa-run.json`), RNL library manifest export (`toa export rnl`) | **`toa`** | `toa`, `toa-ifc`, `toa-ckt`, `toa-tbn`, `toa-tpl`, `toa-lay`, `toa-evd`, `toa-lib`, `toa-adp`, `toa-doc` |
+| Schematic placement, routing, symbol definitions (`symbol.rnl`), `@RNL` / `@AS` annotations inside SPICE/Spectre netlists, `.rnl` packages, library manifest validation | **`rnl`** | `rnl check`, `rnl fmt`, `rnl render`, `rnl solve` |
 | Procedural AMS layout generation (`.lyk`), PCells, connectivity assertions (`--check-level full`), GDSII output, `eval-config.json` | **`laylark`** | `laylark check`, `laylark build`, `laylark assert`, `laylark render` |
 | Offloading remote simulation or physical verification jobs to an external compute cluster (optional; not needed for local open flows) | **`seancer-client`** (index key `seancer`) | `seancer run`, `seancer status`, `seancer wait`, `seancer result` |
+
+### RNL Schematic Authoring & Library Completeness Guidance
+
+- **Explicit coordinates first, semantic annotations always**: Do not mechanically default to `rnl solve`. Models with strong spatial reasoning should prefer authoring schematics directly with explicit coordinates (`@PLACE`, `@ORIENT`, `@WIRE`) for crisp, predictable analog topology. In **both** explicit-coordinate mode and optional solver mode (`rnl solve`), always attach `@AS` semantic structure annotations (differential pairs, current mirrors, cascodes, loads, switches, etc.) — including on PDKs whose MOSFETs or passives instantiate `X` subcircuit device models. Keep `rnl solve` as an optional semantic-solver path when you want automated placement/routing assistance.
+- **Full-library schematic & hierarchy completeness**:
+  - Every block and top-level `ifc` should include a `symbol.rnl` whose ports exactly match `ifc.yaml`, so testbenches and higher-level hierarchical schematics can instantiate the symbol cleanly and support interactive drill-down.
+  - Every `tbn` testbench netlist should also carry `@RNL` schematic records (instantiating the DUT symbol alongside stimulus sources, bias sources, and loads).
+  - Validate the entire library's schematics and hierarchical drill-down jointly by exporting a Format 3 manifest with `toa export rnl` (producing `library.rnl.json`) and running `rnl check --manifest library.rnl.json --offline`.
+
+### Optional Desktop Viewers (`--profile full`)
+
+Headless flows require zero GUI binaries. When interactive visual inspection or agent-assisted desktop browsing is desired, install `--profile full` (online or offline from a Full Offline Bundle), which stages all three optional desktop viewers under `<prefix>/engines/<viewer>/` (`doctor --json` reports each as `"ok"` or `"optional_missing"`):
+
+| Desktop Viewer | Prefix Directory | Purpose | Sub-Skill |
+|---|---|---|---|
+| **TOA Viewer** (`toa-viewer`) | `<prefix>/engines/toa-viewer/` | Browse TOA libraries, interfaces, circuits, testbenches, layouts, and evidence records | **`toa`** |
+| **RNL Viewer** (`rnl-viewer`) | `<prefix>/engines/rnl-viewer/` | Interactive schematic rendering, `@AS` structure inspection, and hierarchical drill-down (`library.rnl.json`) | **`rnl`** |
+| **Laylark Viewer** (`laylark-viewer`) | `<prefix>/engines/laylark-viewer/` | Interactive `.lyk` procedural layout and GDSII inspection | **`laylark`** |
 
 ---
 
@@ -119,8 +141,8 @@ PlainAnalog PDK packs follow the `plain-analog-pdk/1` schema (`<pdk-id>/pdk.json
 
 ## 5. Recommended End-to-End Closed Loop
 
-1. **Freeze Specification (`ifc`)**: Define ports, electrical targets, corners, and testbench contracts in TOA.
-2. **Author Schematic + Netlist (`ckt` + `rnl`)**: Write SPICE/Spectre circuit netlist with `@RNL` schematic records; validate with `rnl check` and `toa check`.
-3. **Simulate & Capture Evidence (`tbn` + `ngspice` + `evd`)**: Assemble netlist via TOA, run headless `ngspice -b` across target corners, and seal evidence (`evd`).
+1. **Freeze Specification & Symbol (`ifc` + `symbol.rnl`)**: Define ports, electrical targets, corners, and testbench contracts in TOA `ifc.yaml`, and author a matching `symbol.rnl` for every block and top-level `ifc` so testbenches and hierarchical schematics can instantiate and drill down into it.
+2. **Author Schematic + Netlist (`ckt` + `rnl`)**: Write SPICE/Spectre circuit netlists with `@RNL` schematic records (preferring explicit `@PLACE`/`@ORIENT`/`@WIRE` coordinates for strong spatial-reasoning models, keeping `rnl solve` as an optional solver path) and `@AS` semantic structure annotations even for `X`-subcircuit device PDKs; validate with `rnl check` and `toa check`.
+3. **Simulate, Annotate Testbenches & Capture Evidence (`tbn` + `ngspice` + `evd`)**: Author `@RNL` schematic records inside every `tbn` netlist (instantiating the DUT symbol, stimulus sources, and loads), jointly verify the whole library with `toa export rnl` (`library.rnl.json`) + `rnl check --manifest library.rnl.json --offline`, assemble netlists via TOA, run headless `ngspice -b` across target corners, and seal evidence (`evd`).
 4. **Generate & Check Layout (`lay` + `laylark`)**: Build layout from `.lyk` with `laylark build --check --check-level full --fail-on violation,unchecked`.
-5. **Physical Verification & Post-Layout PEX (`pa-verify`)**: Run `pa-verify drc` (`0` violations), `pa-verify lvs` (exact netlist + parameter match), and optional `pa-verify pex` (2.5D C/RC extraction into `ngspice`-simulatable SPICE), then seal layout evidence in TOA.
+5. **Physical Verification & Post-Layout PEX (`pa-verify`)**: Run `pa-verify drc` (`0` violations), `pa-verify lvs` (exact netlist + parameter match), and optional `pa-verify pex` (2.5D C/RC extraction into `ngspice`-simulatable SPICE), then seal layout evidence in TOA (optionally inspecting library objects, schematics, and layouts in TOA Viewer, RNL Viewer, and Laylark Viewer).
