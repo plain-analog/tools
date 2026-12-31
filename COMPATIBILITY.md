@@ -4,9 +4,9 @@
 
 - **Manifest Schema**: `plain-analog-tools/1`
 - **Distribution**: `plain-analog-tools` `0.1.0` (`stable`)
-- **Release Tag**: `v0.1.0-20261230.3`
-- **Build Date**: `2026-12-30`
-- **Updated**: `2026-12-30`
+- **Release Tag**: `v0.1.0-20261231`
+- **Build Date**: `2026-12-31`
+- **Updated**: `2026-12-31`
 - **Default Prefix**: `~/.plain-analog`
 
 ## Core Tools & Minimal Execution Engines
@@ -15,10 +15,10 @@
 |---|---|---|---|---|---|---|
 | `toa` | plain-text-core | `0.3.3` | `0.3` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
 | `toa-viewer` | viewer | `0.1.2` | `—` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
-| `rnl` | plain-text-core | `0.7.0` | `0.4` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
-| `rnl-viewer` | viewer | `0.7.1` | `—` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
-| `laylark` | plain-text-core | `0.2.2` | `0.2` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
-| `laylark-viewer` | viewer | `0.2.2` | `—` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
+| `rnl` | plain-text-core | `0.7.1` | `0.4` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
+| `rnl-viewer` | viewer | `0.7.2` | `—` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
+| `laylark` | plain-text-core | `0.2.3` | `0.2` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
+| `laylark-viewer` | viewer | `0.2.3` | `—` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
 | `seancer` | remote-scheduler | `0.4.1` | `—` | **available** | `MIT` | [`many-question/seancer`](https://github.com/many-question/seancer) |
 | `ngspice` | open-engine | `47` | `—` | **available** | `BSD-3-Clause` | [`ngspice/ngspice`](https://github.com/ngspice/ngspice) |
 | `pa-verify` | open-engine | `0.30.14` | `—` | **available** | `GPL-3.0-or-later` | [`KLayout/klayout`](https://github.com/KLayout/klayout) |

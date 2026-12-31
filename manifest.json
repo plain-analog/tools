@@ -4,12 +4,12 @@
     "name": "plain-analog-tools",
     "version": "0.1.0",
     "channel": "stable",
-    "updated_at": "2026-12-30",
+    "updated_at": "2026-12-31",
     "default_prefix": "~/.plain-analog",
     "repository": "https://github.com/plain-analog/tools",
     "license": "MIT",
-    "build_date": "2026-12-30",
-    "release_tag": "v0.1.0-20261230.3"
+    "build_date": "2026-12-31",
+    "release_tag": "v0.1.0-20261231"
   },
   "platforms": [
     "windows-x86_64",
@@ -218,10 +218,10 @@
       "license": "MIT",
       "upstream_repo": "rich-netlist/rnl",
       "homepage": "https://github.com/rich-netlist/rnl",
-      "version": "0.7.0",
-      "release_tag": "core-v0.7.0",
+      "version": "0.7.1",
+      "release_tag": "core-v0.7.1",
       "format_version": "0.4",
-      "checksums_url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/SHA256SUMS.txt",
+      "checksums_url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/SHA256SUMS.txt",
       "binaries": [
         "rnl"
       ],
@@ -233,35 +233,35 @@
         "parse": "regex",
         "pattern": "rnl\\s+([0-9]+\\.[0-9]+\\.[0-9]+)"
       },
-      "notes": "Upstream core-v0.7.0 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin rnl=/path/to/rnl.",
+      "notes": "Upstream core-v0.7.1 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin rnl=/path/to/rnl.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-pc-windows-msvc.zip",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-x86_64-pc-windows-msvc.zip",
           "filename": "rnl-x86_64-pc-windows-msvc.zip",
           "archive_type": "zip",
-          "size": 11799943,
-          "sha256": "9d30ebf13baf246b7d5d72d4ef0546230c128200b119966f96f8166cfea7af0e"
+          "size": 11805546,
+          "sha256": "bb01b8e7e2d2ea3fb1f93cb8be000b073d4a9bac347e227f0489d99f7c7d8a61"
         },
         "linux-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-x86_64-unknown-linux-musl.tar.gz",
           "filename": "rnl-x86_64-unknown-linux-musl.tar.gz",
           "archive_type": "tar.gz",
-          "size": 12969109,
-          "sha256": "c71f1c8f5eaba4de002641bbd5e8b700f78aa35ebc6c30c6c4af8bb250c02667"
+          "size": 12962075,
+          "sha256": "1df352c1d59064dacc0c962c1f836c00cddeed34735986e9f5bb6b5c68fda861"
         },
         "macos-arm64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-aarch64-apple-darwin.tar.gz",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-aarch64-apple-darwin.tar.gz",
           "filename": "rnl-aarch64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 11489293,
-          "sha256": "a77c80719c0a88e0c744562d51908319ea31b4dd73e503dd4bb9a05a5e3bed75"
+          "size": 11613355,
+          "sha256": "73d80f7592c962d1da973af96447597ba7df0fe833274d56a159a84bb6f34858"
         },
         "macos-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.0/rnl-x86_64-apple-darwin.tar.gz",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-x86_64-apple-darwin.tar.gz",
           "filename": "rnl-x86_64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 12312948,
-          "sha256": "7b7da1182e4f71ca60906b7d3787d942f9c1acc2b386199a3c16a5e9012ff36d"
+          "size": 12312719,
+          "sha256": "d7937934f746d10a6d1e43f0e712dc5416efb836db112aa941dd729e4d68b71d"
         }
       }
     },
@@ -275,39 +275,39 @@
       "license": "MIT",
       "upstream_repo": "rich-netlist/rnl",
       "homepage": "https://github.com/rich-netlist/rnl",
-      "version": "0.7.1",
-      "release_tag": "viewer-v0.7.1",
-      "checksums_url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.1/SHA256SUMS.txt",
+      "version": "0.7.2",
+      "release_tag": "viewer-v0.7.2",
+      "checksums_url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.2/SHA256SUMS.txt",
       "binaries": [],
       "notes": "Optional desktop GUI artifact included only in the 'full' profile; headless flows do not require it.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.1/RNL-Viewer-0.7.1-with-packages-windows-x64.zip",
-          "filename": "RNL-Viewer-0.7.1-with-packages-windows-x64.zip",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.2/RNL-Viewer-0.7.2-with-packages-windows-x64.zip",
+          "filename": "RNL-Viewer-0.7.2-with-packages-windows-x64.zip",
           "archive_type": "zip",
-          "size": 32624714,
-          "sha256": "f91407bf7a5facc34a8a2cd99af0e3f3ee413c72168f135125507a978d79c377"
+          "size": 32905767,
+          "sha256": "8d52dfc90d0f971a8f3a586ed967555648f5adec6b8293b69bec88e1f4695240"
         },
         "linux-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.1/RNL-Viewer-0.7.1-with-packages-linux-x86_64.AppImage",
-          "filename": "RNL-Viewer-0.7.1-with-packages-linux-x86_64.AppImage",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.2/RNL-Viewer-0.7.2-with-packages-linux-x86_64.AppImage",
+          "filename": "RNL-Viewer-0.7.2-with-packages-linux-x86_64.AppImage",
           "archive_type": "raw",
-          "size": 111946232,
-          "sha256": "5a7b014fe451d9ae422784fcc6197370f5be7c2f593a820f4450a966ab25c934"
+          "size": 112163320,
+          "sha256": "8271ed6cd6da63b648831db8a168ae7accbe4e69503a691ef0e3b3bb2eb5bafc"
         },
         "macos-arm64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.1/RNL-Viewer-0.7.1-with-packages-macos-arm64.dmg",
-          "filename": "RNL-Viewer-0.7.1-with-packages-macos-arm64.dmg",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.2/RNL-Viewer-0.7.2-with-packages-macos-arm64.dmg",
+          "filename": "RNL-Viewer-0.7.2-with-packages-macos-arm64.dmg",
           "archive_type": "raw",
-          "size": 32851744,
-          "sha256": "e05ae9c38731c8afe8409fc5708b6c3afa3a8ecfb74b2041defdaa8028c28511"
+          "size": 33227674,
+          "sha256": "6986164ee7cda1f14fdb5ce683001ed7ce8131fda3582c148db2810f65e6edb1"
         },
         "macos-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.1/RNL-Viewer-0.7.1-with-packages-macos-x86_64.dmg",
-          "filename": "RNL-Viewer-0.7.1-with-packages-macos-x86_64.dmg",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.2/RNL-Viewer-0.7.2-with-packages-macos-x86_64.dmg",
+          "filename": "RNL-Viewer-0.7.2-with-packages-macos-x86_64.dmg",
           "archive_type": "raw",
-          "size": 33942023,
-          "sha256": "91377390eabe2757d373d185009f3250b02cc4c9ba8d1ff9b7690c86fd811d4e"
+          "size": 34242114,
+          "sha256": "57a10ee12a931086dc6d4b289fc2d82d27abb6354c92e47a70e6ce850bce09e8"
         }
       }
     },
@@ -320,10 +320,10 @@
       "license": "MIT",
       "upstream_repo": "layout-lark/laylark",
       "homepage": "https://layout-lark.github.io/laylark",
-      "version": "0.2.2",
-      "release_tag": "core-v0.2.2",
+      "version": "0.2.3",
+      "release_tag": "core-v0.2.3",
       "format_version": "0.2",
-      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.2/SHA256SUMS.txt",
+      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.3/SHA256SUMS.txt",
       "binaries": [
         "laylark"
       ],
@@ -336,35 +336,35 @@
         "parse": "regex",
         "pattern": "laylark\\s+([0-9]+\\.[0-9]+\\.[0-9]+)"
       },
-      "notes": "Upstream core-v0.2.2 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin laylark=/path/to/laylark.",
+      "notes": "Upstream core-v0.2.3 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin laylark=/path/to/laylark.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.2/laylark-x86_64-pc-windows-msvc.zip",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.3/laylark-x86_64-pc-windows-msvc.zip",
           "filename": "laylark-x86_64-pc-windows-msvc.zip",
           "archive_type": "zip",
-          "size": 7683897,
-          "sha256": "87ca5aaee39dd8da502fef0f4bbff4284891b8f4066b657fe0b9351c37635f26"
+          "size": 7755751,
+          "sha256": "8dbd63afd9db75cf494bef5a139766f6d4ea2246e48c1be3491e72dcc983a482"
         },
         "linux-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.2/laylark-x86_64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.3/laylark-x86_64-unknown-linux-musl.tar.gz",
           "filename": "laylark-x86_64-unknown-linux-musl.tar.gz",
           "archive_type": "tar.gz",
-          "size": 8613043,
-          "sha256": "24222e576c1ddf7fe4fa39a9c5a52850b8826f9f355565424fee69ecd5b3d5db"
+          "size": 8683233,
+          "sha256": "f83a158532c866038a322dcc78f8f2c589a5f775ae6b11f49f9834120ada1900"
         },
         "macos-arm64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.2/laylark-aarch64-apple-darwin.tar.gz",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.3/laylark-aarch64-apple-darwin.tar.gz",
           "filename": "laylark-aarch64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 7412447,
-          "sha256": "561e7f18c395c6a76b7ed7618ee65a1c4533fddd04acb4a287ca16dd483af702"
+          "size": 7469256,
+          "sha256": "915b35d2289de3b2a5c37e979392b0c62b665e9e3d19351ee95c5e164ade5d14"
         },
         "macos-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.2/laylark-x86_64-apple-darwin.tar.gz",
+          "url": "https://github.com/layout-lark/laylark/releases/download/core-v0.2.3/laylark-x86_64-apple-darwin.tar.gz",
           "filename": "laylark-x86_64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 8174127,
-          "sha256": "2af36f94bfae3dc9a044aaf5b2501c704a440b4b4a73ffe7e889b95a19faca99"
+          "size": 8235679,
+          "sha256": "9859ace96898bbb26babbba0a9fdb36c697bc73dd11e260831cbafe9f9a29d56"
         }
       }
     },
@@ -378,39 +378,39 @@
       "license": "MIT",
       "upstream_repo": "layout-lark/laylark",
       "homepage": "https://layout-lark.github.io/laylark",
-      "version": "0.2.2",
-      "release_tag": "viewer-v0.2.2",
-      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.2/SHA256SUMS.txt",
+      "version": "0.2.3",
+      "release_tag": "viewer-v0.2.3",
+      "checksums_url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.3/SHA256SUMS.txt",
       "binaries": [],
       "notes": "Optional desktop GUI artifact included only in the 'full' profile; headless flows do not require it.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.2/Laylark-Viewer-0.2.2-windows-x64.exe",
-          "filename": "Laylark-Viewer-0.2.2-windows-x64.exe",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.3/Laylark-Viewer-0.2.3-windows-x64.exe",
+          "filename": "Laylark-Viewer-0.2.3-windows-x64.exe",
           "archive_type": "raw",
-          "size": 29225472,
-          "sha256": "f1134b6dad6bc0e319cc8a34b29d6e671ebe2552fb81cd778fe1ae01fc11e6fc"
+          "size": 29453824,
+          "sha256": "64a2c56b61e1bf9ddd077d2737e8525b7057366adba7d32a87319323d987a59f"
         },
         "linux-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.2/Laylark-Viewer-0.2.2-linux-x86_64.AppImage",
-          "filename": "Laylark-Viewer-0.2.2-linux-x86_64.AppImage",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.3/Laylark-Viewer-0.2.3-linux-x86_64.AppImage",
+          "filename": "Laylark-Viewer-0.2.3-linux-x86_64.AppImage",
           "archive_type": "raw",
-          "size": 91482616,
-          "sha256": "45e62848f995284b94d8f77eefd3cf06f06d479f8a4afcbd3447eb3636e2d3c4"
+          "size": 91539960,
+          "sha256": "deb3fe4b13f3ae184a7e5db86f79d39c0ea908cde4ee2f672b4039877b1a4d47"
         },
         "macos-arm64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.2/Laylark-Viewer-0.2.2-macos-arm64.dmg",
-          "filename": "Laylark-Viewer-0.2.2-macos-arm64.dmg",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.3/Laylark-Viewer-0.2.3-macos-arm64.dmg",
+          "filename": "Laylark-Viewer-0.2.3-macos-arm64.dmg",
           "archive_type": "raw",
-          "size": 11783793,
-          "sha256": "bb8b4c2efcd10e360ac8f49b80aa2995e38f5c16b8fd1f9eaf1f526b50c635e5"
+          "size": 11857324,
+          "sha256": "d7f740900466afaf50bc341c09cdef7820b42f1756c97503c9ec60bcca347d40"
         },
         "macos-x86_64": {
-          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.2/Laylark-Viewer-0.2.2-macos-x86_64.dmg",
-          "filename": "Laylark-Viewer-0.2.2-macos-x86_64.dmg",
+          "url": "https://github.com/layout-lark/laylark/releases/download/viewer-v0.2.3/Laylark-Viewer-0.2.3-macos-x86_64.dmg",
+          "filename": "Laylark-Viewer-0.2.3-macos-x86_64.dmg",
           "archive_type": "raw",
-          "size": 12723799,
-          "sha256": "d524bfebfa8b827fbb587ce31a1aedf3db9fafbf132282a5a6e25643a3e0665e"
+          "size": 12802541,
+          "sha256": "829ec769dbc8def6945692935032070eb357ff032120f0ab7564d7f81c157cf2"
         }
       }
     },

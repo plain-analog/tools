@@ -2,7 +2,7 @@
   "schema": "plain-analog-skills/1",
   "aligned_manifest_schema": "plain-analog-tools/1",
   "distribution_version": "0.1.0",
-  "updated_at": "2026-12-30",
+  "updated_at": "2026-12-31",
   "skills": {
     "plain-analog": {
       "tool": null,
@@ -13,7 +13,7 @@
       "source_type": "bundled_local",
       "local_path": "skills/plain-analog",
       "upstream_repo": "plain-analog/tools",
-      "release_tag": "v0.1.0-20261230.3",
+      "release_tag": "v0.1.0-20261231",
       "repo_skill_path": "skills/plain-analog/SKILL.md",
       "description": "Master PlainAnalog workflow skill covering environment checks, sub-skill routing, ngspice simulation, pa-verify DRC/LVS execution, and PDK mounting.",
       "source_archive": null,
@@ -68,44 +68,44 @@
     },
     "rnl": {
       "tool": "rnl",
-      "tool_version": "0.7.0",
+      "tool_version": "0.7.1",
       "format_version": "0.4",
       "status": "available",
       "required": true,
       "source_type": "upstream_archive",
       "upstream_repo": "rich-netlist/rnl",
-      "release_tag": "core-v0.7.0",
+      "release_tag": "core-v0.7.1",
       "repo_skill_path": "skills/rnl/SKILL.md",
       "description": "RNL (Rich Netlist) 0.4 schematic comment language, symbols, structures, and checking skill.",
       "source_archive": {
-        "url": "https://github.com/rich-netlist/rnl/archive/refs/tags/core-v0.7.0.tar.gz",
-        "filename": "rnl-core-v0.7.0-src.tar.gz",
+        "url": "https://github.com/rich-netlist/rnl/archive/refs/tags/core-v0.7.1.tar.gz",
+        "filename": "rnl-core-v0.7.1-src.tar.gz",
         "archive_type": "tar.gz",
-        "size": 13269936,
-        "sha256": "6ccbf110ac609ee524732164ca24c54fd29bb5ff125f6cc1c76b4495260ba8f6",
-        "extract_subdir": "rnl-core-v0.7.0/skills/rnl"
+        "size": 13394166,
+        "sha256": "f9aaa8bc2d268a9232cbbb01104fa62ef45732f8704cf90b961df90784d4bacd",
+        "extract_subdir": "rnl-core-v0.7.1/skills/rnl"
       },
       "release_archives": {}
     },
     "laylark": {
       "tool": "laylark",
-      "tool_version": "0.2.2",
+      "tool_version": "0.2.3",
       "format_version": "0.2",
       "status": "available",
       "required": true,
       "local_override_supported": true,
       "source_type": "upstream_archive",
       "upstream_repo": "layout-lark/laylark",
-      "release_tag": "core-v0.2.2",
+      "release_tag": "core-v0.2.3",
       "repo_skill_path": "skills/laylark/SKILL.md",
       "description": "Laylark 0.2 procedural AMS layout (.lyk), assertions, and GDSII generation skill.",
       "source_archive": {
-        "url": "https://github.com/layout-lark/laylark/archive/refs/tags/core-v0.2.2.tar.gz",
-        "filename": "laylark-core-v0.2.2-src.tar.gz",
+        "url": "https://github.com/layout-lark/laylark/archive/refs/tags/core-v0.2.3.tar.gz",
+        "filename": "laylark-core-v0.2.3-src.tar.gz",
         "archive_type": "tar.gz",
-        "size": 5894823,
-        "sha256": "b955bc2dffe074f10f2b57a4d0d968923b6f92370cd00d19bbfd5750a7b1b7a4",
-        "extract_subdir": "laylark-core-v0.2.2/skills/laylark"
+        "size": 5952918,
+        "sha256": "781b9663cddcb5b05b986aa426bed7c3e7e6989763ddd598d9721484498b280d",
+        "extract_subdir": "laylark-core-v0.2.3/skills/laylark"
       },
       "release_archives": {}
     },
