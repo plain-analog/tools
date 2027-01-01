@@ -1135,6 +1135,7 @@ def cmd_smoke_test(args: argparse.Namespace) -> int:
                 f"R2 n2 0 50\n"
                 f".op\n"
                 f".ac dec 5 1e9 10e9\n"
+                f".print ac vm(n2) vp(n2)\n"
                 f".end\n",
                 encoding="utf-8",
                 newline="\n",
