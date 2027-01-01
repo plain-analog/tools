@@ -123,15 +123,16 @@ def _baseline_fixtures(manifest: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[s
 def _build_pv_engine_release(
     ver: str,
     platforms: Tuple[str, ...] = sync_upstream.ALL_PLATFORMS,
+    revision: str = "",
 ) -> Tuple[Dict[str, Any], str, str]:
-    tag = f"pv-engine-v{ver}"
+    tag = f"pv-engine-v{ver}-{revision}" if revision else f"pv-engine-v{ver}"
     repo = "plain-analog/tools"
     sums_lines: List[str] = []
     assets: List[Dict[str, Any]] = []
     for idx, plat in enumerate(platforms):
         ext = "zip" if plat.startswith("windows-") else "tar.gz"
-        fn = f"pv-engine-v{ver}-{plat}.{ext}"
-        sha = _hex64(f"pv-engine:{ver}:{plat}")
+        fn = f"{tag}-{plat}.{ext}"
+        sha = _hex64(f"{tag}:{plat}")
         sums_lines.append(f"{sha}  {fn}")
         assets.append(_make_asset(repo, tag, fn, 18000000 + idx, sha))
     cs_url = f"https://github.com/{repo}/releases/download/{tag}/SHA256SUMS"
@@ -471,6 +472,57 @@ class SyncUpstreamTests(unittest.TestCase):
         self.assertIn("macos-x86_64", report2["deferred"][0]["note"])
         self.assertEqual(new_m2["tools"]["pa-verify"]["version"], self.manifest["tools"]["pa-verify"]["version"])
 
+    def test_pa_verify_adopts_pv_engine_revision_tag_without_pypi_bump(self) -> None:
+        kl_cur = self.manifest["tools"]["pa-verify"]["version"]
+        pinned_tag, pinned_rev = sync_upstream.extract_pinned_pv_engine_tag(self.manifest["tools"]["pa-verify"])
+        next_rev = f"r{pinned_rev + 1}"
+        next_tag = f"pv-engine-v{kl_cur}-{next_rev}"
+
+        # Case 1: Incomplete revision release defers safely without corrupting manifest
+        jmap1, tmap1, smap1 = _baseline_fixtures(self.manifest)
+        partial_plats = tuple(p for p in sync_upstream.ALL_PLATFORMS if p != "linux-aarch64")
+        eng_rel1, eng_cs1, eng_sums1 = _build_pv_engine_release(kl_cur, platforms=partial_plats, revision=next_rev)
+        jmap1["https://api.github.com/repos/plain-analog/tools/releases?per_page=30"].insert(0, eng_rel1)
+        tmap1[eng_cs1] = eng_sums1
+        rep1, m1, _ = sync_upstream.SyncEngine(MockHttpClient(jmap1, tmap1, smap1)).run(
+            manifest=self.manifest,
+            skills_index=self.skills,
+            existing_tags=["v0.1.0"],
+            apply_changes=True,
+        )
+        self.assertFalse(rep1["has_updates"])
+        self.assertEqual([d["component"] for d in rep1["deferred"]], ["pa-verify"])
+        self.assertIn(next_tag, rep1["deferred"][0]["note"])
+        self.assertEqual(m1, self.manifest)
+
+        # Case 2: Complete 5-platform revision release is adopted cleanly without re-streaming KLayout source
+        jmap2, tmap2, smap2 = _baseline_fixtures(self.manifest)
+        eng_rel2, eng_cs2, eng_sums2 = _build_pv_engine_release(kl_cur, revision=next_rev)
+        jmap2["https://api.github.com/repos/plain-analog/tools/releases?per_page=30"].insert(0, eng_rel2)
+        tmap2[eng_cs2] = eng_sums2
+        http2 = MockHttpClient(jmap2, tmap2, smap2)
+        rep2, m2, s2 = sync_upstream.SyncEngine(http2).run(
+            manifest=self.manifest,
+            skills_index=self.skills,
+            existing_tags=["v0.1.0"],
+            apply_changes=True,
+            today="2027-01-01",
+        )
+        self.assertTrue(rep2["has_updates"])
+        self.assertEqual([u["component"] for u in rep2["updates"]], ["pa-verify"])
+        self.assertEqual(rep2["updates"][0]["pinned"], pinned_tag)
+        self.assertEqual(rep2["updates"][0]["latest"], next_tag)
+        self.assertEqual(http2.stream_calls, [])
+        pv = m2["tools"]["pa-verify"]
+        self.assertEqual(pv["version"], kl_cur)
+        self.assertEqual(pv["engine_checksums_url"], eng_cs2)
+        self.assertIn(next_tag, pv["notes"])
+        for plat in sync_upstream.ALL_PLATFORMS:
+            self.assertTrue(pv["engine_artifacts"][plat]["filename"].startswith(f"{next_tag}-{plat}."))
+        vres = bootstrap.verify_manifest_data(m2, skills_index=s2, check_urls=False)
+        self.assertTrue(vres["ok"], vres["errors"])
+        self.assertEqual(vres["warnings"], [])
+
     def test_checksum_mismatch_raises_loudly(self) -> None:
         jmap, tmap, smap = _baseline_fixtures(self.manifest)
         rnl_ver = _bump_patch(self.manifest["tools"]["rnl"]["version"])
@@ -569,6 +621,7 @@ class SyncUpstreamTests(unittest.TestCase):
             {"tag_name": "v0.1.0", "draft": False, "published_at": "2026-12-20T00:00:00Z"},
             {"tag_name": "v0.2.0", "draft": False, "published_at": "2026-12-25T00:00:00Z"},
             {"tag_name": "pv-engine-v0.30.14", "draft": False, "published_at": "2026-12-21T01:00:00Z"},
+            {"tag_name": "pv-engine-v0.30.14-r2", "draft": False, "published_at": "2027-01-01T16:00:00Z"},
             {"tag_name": "pv-engine-v0.30.15", "draft": False, "published_at": "2026-12-26T01:00:00Z"},
             {"tag_name": "ngspice-osdi-v0.4.0", "draft": False, "published_at": "2027-01-01T13:45:00Z"},
             {"tag_name": "v0.1.0-20261201", "draft": True, "published_at": ""},
@@ -594,6 +647,7 @@ class SyncUpstreamTests(unittest.TestCase):
                 "v0.1.0",
                 "v0.2.0",
                 "pv-engine-v0.30.14",
+                "pv-engine-v0.30.14-r2",
                 "pv-engine-v0.30.15",
                 "ngspice-osdi-v0.4.0",
                 "v0.1.0-20261201",

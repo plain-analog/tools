@@ -40,6 +40,8 @@ STABLE_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 ROLLING_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-(\d{8})(?:\.(\d+))?$")
 DATE_ISO_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 STABLE_PYPI_VER_RE = re.compile(r"^\d+(?:\.\d+)+$")
+PV_ENGINE_TAG_RE = re.compile(r"^pv-engine-v(\d+\.\d+\.\d+)(?:-r([1-9]\d*))?$")
+PV_ENGINE_URL_TAG_RE = re.compile(r"/releases/download/(pv-engine-v\d+\.\d+\.\d+(?:-r[1-9]\d*)?)/")
 
 PY_TAGS = ("cp310", "cp311", "cp312", "cp313", "cp314")
 ALL_PLATFORMS = (
@@ -99,6 +101,38 @@ def parse_version_tuple(version: str) -> Tuple[int, ...]:
     core = version.strip().split("-", 1)[0]
     parts = core.split(".")
     return tuple(int(p) for p in parts)
+
+
+def parse_pv_engine_tag(tag: str) -> Optional[Tuple[str, int]]:
+    """Parse immutable pv-engine tag `pv-engine-v<ver>(-r<N>)?` into (ver, revision)."""
+    m = PV_ENGINE_TAG_RE.match(tag.strip())
+    if not m:
+        return None
+    ver = m.group(1)
+    rev = int(m.group(2)) if m.group(2) else 1
+    return ver, rev
+
+
+def extract_pinned_pv_engine_tag(spec: Dict[str, Any]) -> Tuple[str, int]:
+    """Extract currently pinned pv-engine release tag and revision number from manifest."""
+    candidates: List[str] = []
+    cs_url = spec.get("engine_checksums_url")
+    if isinstance(cs_url, str):
+        candidates.append(cs_url)
+    eng_arts = spec.get("engine_artifacts")
+    if isinstance(eng_arts, dict):
+        for art in eng_arts.values():
+            if isinstance(art, dict) and isinstance(art.get("url"), str):
+                candidates.append(art["url"])
+    for url in candidates:
+        m = PV_ENGINE_URL_TAG_RE.search(url)
+        if m:
+            tag = m.group(1)
+            parsed = parse_pv_engine_tag(tag)
+            if parsed:
+                return tag, parsed[1]
+    ver = str(spec.get("version") or "")
+    return f"pv-engine-v{ver}", 1
 
 
 def parse_sha256sums(text: str) -> Dict[str, str]:
@@ -740,11 +774,30 @@ class SyncEngine:
         existing_eng = spec.get("engine_artifacts") if isinstance(spec.get("engine_artifacts"), dict) else {}
         needs_engine_backfill = not all(p in existing_eng for p in ALL_PLATFORMS)
         is_version_bump = latest_tuple > pinned_tuple
-
-        if not is_version_bump and not needs_engine_backfill:
-            return {"component": "pa-verify", "pinned": pinned_ver, "latest": latest_ver, "status": "up-to-date"}
+        pinned_eng_tag, pinned_eng_rev = extract_pinned_pv_engine_tag(spec)
 
         target_ver = latest_ver if is_version_bump else pinned_ver
+
+        # Inspect published immutable pv-engine-v<target_ver>(-r<N>)? releases on tools_repo
+        tools_rels = self._get_gh_releases(tools_repo)
+        matching_eng_rels: List[Tuple[int, str, Dict[str, Any]]] = []
+        for r in tools_rels:
+            if not isinstance(r, dict) or r.get("draft") or r.get("prerelease"):
+                continue
+            rtag = str(r.get("tag_name") or "")
+            parsed = parse_pv_engine_tag(rtag)
+            if parsed and parsed[0] == target_ver:
+                matching_eng_rels.append((parsed[1], rtag, r))
+        matching_eng_rels.sort(key=lambda item: item[0], reverse=True)
+
+        has_engine_rev_bump = (
+            not is_version_bump
+            and bool(matching_eng_rels)
+            and matching_eng_rels[0][0] > pinned_eng_rev
+        )
+
+        if not is_version_bump and not needs_engine_backfill and not has_engine_rev_bump:
+            return {"component": "pa-verify", "pinned": pinned_ver, "latest": latest_ver, "status": "up-to-date"}
 
         # 1. Verify PyPI wheels for target_ver when bumping version
         new_wheels: Optional[Dict[str, Dict[str, Any]]] = None
@@ -797,20 +850,8 @@ class SyncEngine:
                 }
             new_wheels = wheels_map
 
-        # 2. Verify matching headless pv-engine-v<target_ver> release assets across all 5 OS platforms
-        engine_tag = f"pv-engine-v{target_ver}"
-        tools_rels = self._get_gh_releases(tools_repo)
-        eng_rel = next(
-            (
-                r for r in tools_rels
-                if isinstance(r, dict)
-                and not r.get("draft")
-                and not r.get("prerelease")
-                and str(r.get("tag_name") or "") == engine_tag
-            ),
-            None,
-        )
-        if eng_rel is None:
+        # 2. Verify matching headless pv-engine-v<target_ver>(-r<N>)? release assets across all 5 OS platforms
+        if not matching_eng_rels:
             if not is_version_bump:
                 return {"component": "pa-verify", "pinned": pinned_ver, "latest": pinned_ver, "status": "up-to-date"}
             return {
@@ -818,20 +859,24 @@ class SyncEngine:
                 "pinned": pinned_ver,
                 "latest": target_ver,
                 "status": "deferred",
-                "note": f"waiting for {engine_tag} release on {tools_repo} (PyPI klayout=={target_ver} is ready)",
+                "note": f"waiting for pv-engine-v{target_ver} release on {tools_repo} (PyPI klayout=={target_ver} is ready)",
             }
+
+        _, engine_tag, eng_rel = matching_eng_rels[0]
+        pinned_label = pinned_eng_tag if has_engine_rev_bump else pinned_ver
+        latest_label = engine_tag if has_engine_rev_bump else target_ver
 
         eng_assets = index_release_assets(eng_rel)
         eng_cs_url, eng_sums, eng_err = fetch_checksums_asset(
             f"pa-verify({engine_tag})", eng_assets, ("SHA256SUMS", "SHA256SUMS.txt"), self.http
         )
         if eng_err or not eng_cs_url or not eng_sums:
-            if not is_version_bump:
+            if not is_version_bump and not has_engine_rev_bump:
                 return {"component": "pa-verify", "pinned": pinned_ver, "latest": pinned_ver, "status": "up-to-date"}
             return {
                 "component": "pa-verify",
-                "pinned": pinned_ver,
-                "latest": target_ver,
+                "pinned": pinned_label,
+                "latest": latest_label,
                 "status": "deferred",
                 "note": eng_err or f"missing SHA256SUMS in {engine_tag}",
             }
@@ -840,8 +885,12 @@ class SyncEngine:
         missing_eng: List[str] = []
         for plat in ALL_PLATFORMS:
             ext = "zip" if plat.startswith("windows-") else "tar.gz"
-            fname = f"pv-engine-v{target_ver}-{plat}.{ext}"
+            fname = f"{engine_tag}-{plat}.{ext}"
             asset = eng_assets.get(fname)
+            if not asset:
+                # Backward fallback for revision releases whose archive omitted -rN suffix
+                legacy_fname = f"pv-engine-v{target_ver}-{plat}.{ext}"
+                asset = eng_assets.get(legacy_fname)
             if not asset:
                 missing_eng.append(plat)
                 continue
@@ -849,48 +898,51 @@ class SyncEngine:
             if verr or not entry:
                 return {
                     "component": "pa-verify",
-                    "pinned": pinned_ver,
-                    "latest": target_ver,
+                    "pinned": pinned_label,
+                    "latest": latest_label,
                     "status": "deferred",
                     "note": verr,
                 }
             new_engine_arts[plat] = entry
 
         if missing_eng:
-            if not is_version_bump:
+            if not is_version_bump and not has_engine_rev_bump:
                 return {"component": "pa-verify", "pinned": pinned_ver, "latest": pinned_ver, "status": "up-to-date"}
             return {
                 "component": "pa-verify",
-                "pinned": pinned_ver,
-                "latest": target_ver,
+                "pinned": pinned_label,
+                "latest": latest_label,
                 "status": "deferred",
                 "note": f"incomplete {engine_tag} release assets (missing: {', '.join(missing_eng)})",
             }
 
         if apply_changes:
-            klayout_repo = str(spec.get("upstream_repo") or "KLayout/klayout")
-            src_url = f"https://github.com/{klayout_repo}/archive/refs/tags/v{target_ver}.tar.gz"
-            src_sha, src_size = self.http.stream_sha256_and_size(src_url)
+            if is_version_bump or not isinstance(spec.get("source"), dict):
+                klayout_repo = str(spec.get("upstream_repo") or "KLayout/klayout")
+                src_url = f"https://github.com/{klayout_repo}/archive/refs/tags/v{target_ver}.tar.gz"
+                src_sha, src_size = self.http.stream_sha256_and_size(src_url)
+                spec["source"] = {
+                    "url": src_url,
+                    "filename": f"klayout-v{target_ver}.tar.gz",
+                    "archive_type": "tar.gz",
+                    "size": src_size,
+                    "sha256": src_sha,
+                }
             spec["version"] = target_ver
             spec["release_tag"] = f"v{target_ver}"
-            spec["source"] = {
-                "url": src_url,
-                "filename": f"klayout-v{target_ver}.tar.gz",
-                "archive_type": "tar.gz",
-                "size": src_size,
-                "sha256": src_sha,
-            }
             if new_wheels is not None:
                 spec["python_wheels"] = new_wheels
             spec["engine_checksums_url"] = eng_cs_url
             spec["engine_artifacts"] = new_engine_arts
             if isinstance(spec.get("notes"), str):
-                spec["notes"] = re.sub(r"klayout==[0-9]+(?:\.[0-9]+)+", f"klayout=={target_ver}", spec["notes"])
+                notes = re.sub(r"klayout==[0-9]+(?:\.[0-9]+)+", f"klayout=={target_ver}", spec["notes"])
+                notes = re.sub(r"pv-engine-v[0-9]+(?:\.[0-9]+)+(?:-r[1-9]\d*)?", engine_tag, notes)
+                spec["notes"] = notes
 
         return {
             "component": "pa-verify",
-            "pinned": pinned_ver,
-            "latest": target_ver,
+            "pinned": pinned_label,
+            "latest": latest_label,
             "status": "updated" if apply_changes else "update-available",
             "release_url": f"https://github.com/{tools_repo}/releases/tag/{engine_tag}",
         }
@@ -1160,16 +1212,12 @@ def write_synced_files(
     skills_index: Dict[str, Any],
 ) -> None:
     dest_root.mkdir(parents=True, exist_ok=True)
-    (dest_root / "manifest.json").write_text(
-        json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
+    bootstrap._write_text(dest_root / "manifest.json", json.dumps(manifest, indent=2) + "\n")
     skills_dir = dest_root / "skills"
     skills_dir.mkdir(parents=True, exist_ok=True)
-    (skills_dir / "index.json").write_text(
-        json.dumps(skills_index, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
+    bootstrap._write_text(skills_dir / "index.json", json.dumps(skills_index, indent=2) + "\n")
     compat_md = bootstrap.render_compatibility_markdown(manifest)
-    (dest_root / "COMPATIBILITY.md").write_text(compat_md, encoding="utf-8", newline="\n")
+    bootstrap._write_text(dest_root / "COMPATIBILITY.md", compat_md)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1243,12 +1291,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     summary_md = render_summary_markdown(report)
     if args.summary_md:
         args.summary_md.parent.mkdir(parents=True, exist_ok=True)
-        args.summary_md.write_text(summary_md, encoding="utf-8", newline="\n")
+        bootstrap._write_text(args.summary_md, summary_md)
 
     if args.release_notes_md:
         notes_md = render_release_notes_markdown(report)
         args.release_notes_md.parent.mkdir(parents=True, exist_ok=True)
-        args.release_notes_md.write_text(notes_md, encoding="utf-8", newline="\n")
+        bootstrap._write_text(args.release_notes_md, notes_md)
 
     if args.as_json:
         print(json.dumps(report, indent=2))

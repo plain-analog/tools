@@ -16,6 +16,11 @@ on:
         type: string
         required: false
         default: ""
+      revision:
+        description: "Optional immutable engine revision suffix (e.g. r2 -> pv-engine-v0.30.14-r2); leave empty for default pv-engine-v<ver>"
+        type: string
+        required: false
+        default: ""
 
 concurrency:
   group: build-pv-engine
@@ -47,6 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_VERSION: ${{ inputs.klayout_version }}
+          INPUT_REVISION: ${{ inputs.revision }}
           REPO_SLUG: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -56,7 +62,11 @@ jobs:
           token = os.environ.get("GH_TOKEN", "")
           repo_slug = os.environ["REPO_SLUG"]
           override_ver = os.environ.get("INPUT_VERSION", "").strip().lstrip("v")
+          revision = os.environ.get("INPUT_REVISION", "").strip()
           dry_run = os.environ.get("INPUT_DRY_RUN") == "true"
+
+          if revision and not re.match(r"^r[1-9]\d*$", revision):
+              raise SystemExit(f"Invalid revision override (expected r2, r3, ...): {revision!r}")
 
           def gh_headers():
               h = {"User-Agent": "plain-analog-pv-engine-ci/1", "Accept": "application/vnd.github+json"}
@@ -89,7 +99,7 @@ jobs:
               candidates.sort(key=lambda item: item[0], reverse=True)
               _, ver, klayout_tag = candidates[0]
 
-          engine_tag = f"pv-engine-v{ver}"
+          engine_tag = f"pv-engine-v{ver}-{revision}" if revision else f"pv-engine-v{ver}"
           already_published = False
           try:
               fetch_json(f"https://api.github.com/repos/{repo_slug}/releases/tags/{engine_tag}")
@@ -187,22 +197,6 @@ jobs:
             mingw-w64-ucrt-x86_64-expat
             mingw-w64-ucrt-x86_64-python
 
-      - name: Install build dependencies (Linux)
-        if: startsWith(matrix.platform, 'linux-')
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            qmake6 \
-            qt6-base-dev \
-            ruby \
-            ruby-dev \
-            zlib1g-dev \
-            libexpat1-dev \
-            patchelf
-
       - name: Install build dependencies (macOS arm64)
         if: matrix.platform == 'macos-arm64'
         shell: bash
@@ -270,8 +264,220 @@ jobs:
           print(f"Verified & extracted unmodified KLayout source -> {dirs[0]}")
           PY
 
-      - name: Compile headless Qt-less KLayout strmrun + Ruby (Unix)
-        if: "!startsWith(matrix.platform, 'windows-')"
+      - name: Compile and stage headless Qt-less KLayout pv-engine in AlmaLinux 9 (Linux)
+        if: startsWith(matrix.platform, 'linux-')
+        shell: bash
+        env:
+          KLAYOUT_VER: ${{ needs.detect-klayout.outputs.klayout_version }}
+          ENGINE_TAG: ${{ needs.detect-klayout.outputs.engine_tag }}
+          SRC_URL: ${{ needs.detect-klayout.outputs.source_url }}
+          SRC_SHA256: ${{ needs.detect-klayout.outputs.source_sha256 }}
+          TARGET_PLAT: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          SRC_DIR_NAME="$(basename "$(cat "${RUNNER_TEMP}/klayout-src-root.txt" | tr -d '\r')")"
+          HOST_UID="$(id -u)"
+          HOST_GID="$(id -g)"
+          mkdir -p "dist/${TARGET_PLAT}"
+
+          cat > "${RUNNER_TEMP}/build_pv_engine_el9.sh" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          dnf install -y epel-release
+          dnf --enablerepo=crb install -y \
+            gcc gcc-c++ make \
+            qt5-qtbase-devel \
+            ruby ruby-devel \
+            zlib-devel expat-devel \
+            patchelf python3 binutils findutils tar gzip
+
+          echo "=== Container ABI Baseline ==="
+          grep -E '^(NAME|VERSION)=' /etc/os-release || true
+          ldd --version | head -n 1
+          g++ --version | head -n 1
+          ruby --version
+          patchelf --version
+          python3 --version
+
+          SRC_DIR="/rtmp/klayout-src/${SRC_DIR_NAME}"
+          BUILD_DIR="/rtmp/klayout-build"
+          INSTALL_DIR="/rtmp/klayout-install"
+          rm -rf "${BUILD_DIR}" "${INSTALL_DIR}"
+          mkdir -p "${BUILD_DIR}/qmake-features" "${INSTALL_DIR}"
+
+          QMAKE_BIN="$(command -v qmake6 || command -v qmake-qt5 || command -v qmake || echo /usr/lib64/qt5/bin/qmake)"
+          if [ ! -x "${QMAKE_BIN}" ]; then
+            echo "ERROR: qmake binary not found" >&2
+            exit 1
+          fi
+          RUBY_BIN="$(command -v ruby)"
+          JOBS="$(nproc)"
+
+          RUBY_VER_CODE="$("${RUBY_BIN}" -rrbconfig -e "puts (RbConfig::CONFIG['MAJOR'].to_i*10000 + RbConfig::CONFIG['MINOR'].to_i*100 + RbConfig::CONFIG['TEENY'].to_i)")"
+          RUBY_INC="$("${RUBY_BIN}" -rrbconfig -e "puts RbConfig::CONFIG['rubyhdrdir']")"
+          RUBY_INC2="$("${RUBY_BIN}" -rrbconfig -e "puts RbConfig::CONFIG['rubyarchhdrdir']")"
+          RUBY_LIB="$("${RUBY_BIN}" -rrbconfig -e "
+            dirs = [RbConfig::CONFIG['archlibdir'], RbConfig::CONFIG['libdir']].compact.uniq
+            names = [RbConfig::CONFIG['LIBRUBY_SO'], RbConfig::CONFIG['LIBRUBY']].compact.uniq
+            found = nil
+            dirs.each { |d| names.each { |n| p = File.join(d, n); if File.exist?(p); found = p; break; end }; break if found }
+            abort('Could not locate libruby') unless found
+            puts found
+          ")"
+
+          echo "QMAKE_BIN=${QMAKE_BIN}"
+          echo "RUBY_BIN=${RUBY_BIN} (code=${RUBY_VER_CODE})"
+          echo "RUBY_INC=${RUBY_INC}"
+          echo "RUBY_INC2=${RUBY_INC2}"
+          echo "RUBY_LIB=${RUBY_LIB}"
+
+          printf '%s\n' \
+            '!isEmpty(RESOURCES) {' \
+            '  pa_qrc.output = qrc_${QMAKE_FILE_BASE}.cc' \
+            "  pa_qrc.commands = python3 \"${SRC_DIR}/scripts/pyqrc.py\" \${QMAKE_FILE_NAME} -o \${QMAKE_FILE_OUT}" \
+            "  pa_qrc.depend_command = python3 \"${SRC_DIR}/scripts/pyqrc.py\" \${QMAKE_FILE_NAME}" \
+            '  pa_qrc.input = RESOURCES' \
+            '  pa_qrc.variable_out = SOURCES' \
+            '  pa_qrc.CONFIG += dep_lines' \
+            '  QMAKE_EXTRA_COMPILERS += pa_qrc' \
+            '}' > "${BUILD_DIR}/qmake-features/pa_pyqrc.prf"
+          cat "${BUILD_DIR}/qmake-features/pa_pyqrc.prf"
+
+          set +e
+          source "${SRC_DIR}/version.sh"
+          set -e
+          KLAYOUT_VERSION="${KLAYOUT_VERSION:-${KLAYOUT_VER}}"
+          KLAYOUT_VERSION_DATE="${KLAYOUT_VERSION_DATE:-$(date +%Y-%m-%d)}"
+          KLAYOUT_VERSION_REV="LatestSourcePackage"
+
+          export QMAKEFEATURES="${BUILD_DIR}/qmake-features"
+          cd "${BUILD_DIR}"
+          QMAKE_ARGS=(
+            -recursive
+            "CONFIG+=release pa_pyqrc"
+            "HAVE_QT=0"
+            "HAVE_QTBINDINGS=0"
+            "HAVE_PYTHON=0"
+            "HAVE_RUBY=1"
+            "HAVE_EXPAT=1"
+            "HAVE_CURL=0"
+            "HAVE_PNG=0"
+            "HAVE_GIT2=0"
+            "HAVE_LSTREAM=0"
+            "HAVE_64BIT_COORD=0"
+            "RUBYLIBFILE=${RUBY_LIB}"
+            "RUBYVERSIONCODE=${RUBY_VER_CODE}"
+            "PREFIX=${INSTALL_DIR}"
+            "KLAYOUT_VERSION=${KLAYOUT_VERSION}"
+            "KLAYOUT_VERSION_DATE=${KLAYOUT_VERSION_DATE}"
+            "KLAYOUT_VERSION_REV=${KLAYOUT_VERSION_REV}"
+          )
+          if [ "${RUBY_INC}" != "/usr/include" ] && [ "${RUBY_INC}" != "/usr/local/include" ]; then
+            QMAKE_ARGS+=("RUBYINCLUDE=${RUBY_INC}")
+          fi
+          if [ "${RUBY_INC2}" != "/usr/include" ] && [ "${RUBY_INC2}" != "/usr/local/include" ]; then
+            QMAKE_ARGS+=("RUBYINCLUDE2=${RUBY_INC2}")
+          fi
+
+          "${QMAKE_BIN}" "${SRC_DIR}/src/klayout.pro" "${QMAKE_ARGS[@]}"
+
+          SUBDIRS=(
+            tl/tl
+            gsi/gsi
+            db/db
+            pex/pex
+            rdb/rdb
+            lib/lib
+            rba/rba
+            pyastub
+            lym/lym
+            drc/drc
+            lvs/lvs
+            plugins/streamers/gds2/db_plugin
+            plugins/streamers/oasis/db_plugin
+            plugins/streamers/cif/db_plugin
+            plugins/streamers/dxf/db_plugin
+            plugins/streamers/lefdef/db_plugin
+            plugins/streamers/magic/db_plugin
+            plugins/streamers/maly/db_plugin
+            plugins/streamers/pcb/db_plugin
+            plugins/tools/net_tracer/db_plugin
+            buddies/src/bd
+            buddies/src/strmrun
+          )
+          for sub in "${SUBDIRS[@]}"; do
+            echo "=== Building ${sub} ==="
+            make -C "${BUILD_DIR}/${sub}" -j"${JOBS}"
+            make -C "${BUILD_DIR}/${sub}" install
+          done
+
+          find "${BUILD_DIR}/drc/drc" -name "qrc_drcResources.cc" | grep -q .
+          find "${BUILD_DIR}/lvs/lvs" -name "qrc_lvsResources.cc" | grep -q .
+
+          python3 /work/scripts/stage_pv_engine.py stage \
+            --platform "${TARGET_PLAT}" \
+            --klayout-version "${KLAYOUT_VER}" \
+            --engine-tag "${ENGINE_TAG}" \
+            --build-dir "${BUILD_DIR}" \
+            --install-dir "${INSTALL_DIR}" \
+            --klayout-license "${SRC_DIR}/LICENSE" \
+            --source-url "${SRC_URL}" \
+            --source-sha256 "${SRC_SHA256}" \
+            --ruby "${RUBY_BIN}" \
+            --out "/work/dist/${TARGET_PLAT}"
+
+          chown -R "${HOST_UID}:${HOST_GID}" "/work/dist/${TARGET_PLAT}"
+          SCRIPT
+
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -v "${RUNNER_TEMP}:/rtmp" \
+            -e "KLAYOUT_VER=${KLAYOUT_VER}" \
+            -e "ENGINE_TAG=${ENGINE_TAG}" \
+            -e "SRC_URL=${SRC_URL}" \
+            -e "SRC_SHA256=${SRC_SHA256}" \
+            -e "TARGET_PLAT=${TARGET_PLAT}" \
+            -e "SRC_DIR_NAME=${SRC_DIR_NAME}" \
+            -e "HOST_UID=${HOST_UID}" \
+            -e "HOST_GID=${HOST_GID}" \
+            almalinux:9 \
+            bash /rtmp/build_pv_engine_el9.sh
+
+      - name: Verify Linux ELF ABI ceiling and run Ubuntu + pristine AlmaLinux 9 smoke tests
+        if: startsWith(matrix.platform, 'linux-')
+        shell: bash
+        env:
+          ENGINE_TAG: ${{ needs.detect-klayout.outputs.engine_tag }}
+          TARGET_PLAT: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="dist/${TARGET_PLAT}/${ENGINE_TAG}-${TARGET_PLAT}.${{ matrix.ext }}"
+          test -f "${ARCHIVE}"
+
+          echo "=== 1. Hard ELF ABI Ceiling Gate (GLIBC <= 2.34, GLIBCXX <= 3.4.29, CXXABI <= 1.3.13) ==="
+          python3 scripts/check_elf_compat.py \
+            --path "${ARCHIVE}" \
+            --max-glibc 2.34 \
+            --max-glibcxx 3.4.29 \
+            --max-cxxabi 1.3.13 \
+            --forbid-needed libQt5 \
+            --forbid-needed libQt6 \
+            --forbid-needed libpython \
+            --min-files 20 \
+            --json
+
+          echo "=== 2. Isolated DRC/LVS Smoke Test on Ubuntu 24.04 Host (glibc 2.39) ==="
+          python3 scripts/stage_pv_engine.py smoke-test --archive "${ARCHIVE}"
+
+          echo "=== 3. Isolated DRC/LVS Smoke Test in Pristine AlmaLinux 9 Container (glibc 2.34, zero extra RPMs) ==="
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work:ro" \
+            almalinux:9 \
+            python3 /work/scripts/stage_pv_engine.py smoke-test --archive "/work/${ARCHIVE}"
+
+      - name: Compile headless Qt-less KLayout strmrun + Ruby (macOS)
+        if: startsWith(matrix.platform, 'macos-')
         shell: bash
         env:
           KLAYOUT_VER: ${{ needs.detect-klayout.outputs.klayout_version }}
@@ -539,10 +745,12 @@ jobs:
           MSYS_UCRT64_WIN="$(cygpath -m /ucrt64)"
           echo "MSYS_UCRT64=${MSYS_UCRT64_WIN}" >> "$(cygpath -u "${GITHUB_ENV}")"
 
-      - name: Stage self-contained pv-engine archive & run isolated DRC/LVS smoke tests
+      - name: Stage self-contained pv-engine archive & run isolated DRC/LVS smoke tests (macOS/Windows)
+        if: "!startsWith(matrix.platform, 'linux-')"
         shell: bash
         env:
           KLAYOUT_VER: ${{ needs.detect-klayout.outputs.klayout_version }}
+          ENGINE_TAG: ${{ needs.detect-klayout.outputs.engine_tag }}
           SRC_URL: ${{ needs.detect-klayout.outputs.source_url }}
           SRC_SHA256: ${{ needs.detect-klayout.outputs.source_sha256 }}
           TARGET_PLAT: ${{ matrix.platform }}
@@ -556,6 +764,7 @@ jobs:
             stage
             --platform "${TARGET_PLAT}"
             --klayout-version "${KLAYOUT_VER}"
+            --engine-tag "${ENGINE_TAG}"
             --build-dir "${RUNNER_TEMP}/klayout-build"
             --install-dir "${RUNNER_TEMP}/klayout-install"
             --klayout-license "${SRC_DIR}/LICENSE"
@@ -570,7 +779,7 @@ jobs:
           fi
 
           "${PY_BIN}" scripts/stage_pv_engine.py "${STAGE_ARGS[@]}"
-          ARCHIVE="$(ls dist/${TARGET_PLAT}/pv-engine-v${KLAYOUT_VER}-${TARGET_PLAT}.${{ matrix.ext }})"
+          ARCHIVE="dist/${TARGET_PLAT}/${ENGINE_TAG}-${TARGET_PLAT}.${{ matrix.ext }}"
           "${PY_BIN}" scripts/stage_pv_engine.py smoke-test --archive "${ARCHIVE}"
 
       - name: Upload pv-engine archive artifact
@@ -647,6 +856,9 @@ jobs:
           - **Source SHA-256**: \`${SRC_SHA256}\`
           - **Licenses**: KLayout (\`GPL-3.0-or-later\`), bundled Ruby runtime (\`BSD-2-Clause / Ruby\`), Expat (\`MIT\`), zlib (\`Zlib\`).
 
+          ## Linux ABI Baseline
+          - Both `linux-x86_64` and `linux-aarch64` archives are compiled and staged inside official `almalinux:9` containers (`GLIBC <= 2.34`, `GLIBCXX <= 3.4.29`, `CXXABI <= 1.3.13`), enforced by `scripts/check_elf_compat.py`, and smoke-tested on both Ubuntu 24.04 and pristine `almalinux:9` containers with zero extra system packages.
+
           ## Cryptographic Verification
           \`\`\`bash
           sha256sum -c --ignore-missing SHA256SUMS
@@ -655,11 +867,11 @@ jobs:
             --certificate-identity-regexp '^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/build-pv-engine\\.yml@' \\
             --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \\
             SHA256SUMS
-          gh attestation verify pv-engine-v${KLAYOUT_VER}-<platform>.tar.gz --repo ${GITHUB_REPOSITORY}
+          gh attestation verify ${ENGINE_TAG}-<platform>.tar.gz --repo ${GITHUB_REPOSITORY}
           \`\`\`
           EOF
           gh release create "${ENGINE_TAG}" release-assets/* \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "PlainAnalog pv-engine ${KLAYOUT_TAG}" \
+            --title "PlainAnalog pv-engine ${ENGINE_TAG}" \
             --notes-file "${RUNNER_TEMP}/engine-notes.md" \
             --latest=false

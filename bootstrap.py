@@ -89,6 +89,12 @@ def utc_now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _write_text(path: Path, text: str, newline: str = "\n") -> None:
+    """Python 3.9-compatible UTF-8 text writer with explicit newline control."""
+    with path.open("w", encoding="utf-8", newline=newline) as fh:
+        fh.write(text)
+
+
 def detect_platform() -> str:
     sys_name = py_platform.system().lower()
     machine = py_platform.machine().lower()
@@ -473,7 +479,7 @@ def write_env_scripts(prefix: Path) -> Dict[str, str]:
         'esac',
     ])
     sh_path = prefix / "env.sh"
-    sh_path.write_text("\n".join(sh_lines) + "\n", encoding="utf-8", newline="\n")
+    _write_text(sh_path, "\n".join(sh_lines) + "\n", newline="\n")
     mark_executable(sh_path)
 
     win_prefix = str(prefix)
@@ -497,7 +503,7 @@ def write_env_scripts(prefix: Path) -> Dict[str, str]:
         '}',
     ])
     ps_path = prefix / "env.ps1"
-    ps_path.write_text("\r\n".join(ps_lines) + "\r\n", encoding="utf-8", newline="")
+    _write_text(ps_path, "\r\n".join(ps_lines) + "\r\n", newline="")
 
     cmd_lines = [
         "@echo off",
@@ -513,7 +519,7 @@ def write_env_scripts(prefix: Path) -> Dict[str, str]:
         'echo ;%PATH%; | findstr /I /C:";%PLAIN_ANALOG_HOME%\\bin;" >nul || set "PATH=%PLAIN_ANALOG_HOME%\\bin;%PATH%"'
     )
     cmd_path = prefix / "env.cmd"
-    cmd_path.write_text("\r\n".join(cmd_lines) + "\r\n", encoding="utf-8", newline="")
+    _write_text(cmd_path, "\r\n".join(cmd_lines) + "\r\n", newline="")
     return {"sh": str(sh_path), "ps1": str(ps_path), "cmd": str(cmd_path)}
 
 
@@ -562,7 +568,7 @@ def update_posix_profile(profile_path: Path, prefix: Path, dry_run: bool = False
 
     if not dry_run and action != "unchanged":
         profile_path.parent.mkdir(parents=True, exist_ok=True)
-        profile_path.write_text(updated, encoding="utf-8", newline="\n")
+        _write_text(profile_path, updated, newline="\n")
 
     return {"method": "posix_profile", "target": str(profile_path), "action": action}
 
@@ -584,7 +590,7 @@ def remove_posix_profile_block(profile_path: Path, dry_run: bool = False) -> Dic
     elif not cleaned.endswith("\n"):
         cleaned += "\n"
     if not dry_run:
-        profile_path.write_text(cleaned, encoding="utf-8", newline="\n")
+        _write_text(profile_path, cleaned, newline="\n")
     return {"method": "posix_profile", "target": str(profile_path), "removed": True}
 
 
@@ -867,7 +873,7 @@ def relocate_ngspice_unix(prefix: Path) -> None:
         text,
     )
     if updated != text:
-        spinit.write_text(updated, encoding="utf-8", newline="\n")
+        _write_text(spinit, updated, newline="\n")
 
 
 def copy_ngspice_minimal_tree(
@@ -911,22 +917,31 @@ def copy_ngspice_minimal_tree(
         installed_files.append("lib/ngspice/bin/ngspice")
 
         dst_wrapper = bin_dir / "ngspice"
-        dst_wrapper.write_text(NGSPICE_UNIX_WRAPPER, encoding="utf-8", newline="\n")
+        _write_text(dst_wrapper, NGSPICE_UNIX_WRAPPER, newline="\n")
         mark_executable(dst_wrapper)
         installed_files.append("bin/ngspice")
 
     src_lib = src_root / "lib" / "ngspice"
     cm_count = 0
     osdi_count = 0
+    rt_lib_count = 0
     if src_lib.is_dir():
         for f in sorted(src_lib.iterdir()):
-            if f.is_file() and f.suffix.lower() in (".cm", ".osdi"):
+            if not f.is_file():
+                continue
+            if f.suffix.lower() in (".cm", ".osdi"):
                 shutil.copy2(f, lib_dir / f.name)
                 installed_files.append(f"lib/ngspice/{f.name}")
                 if f.suffix.lower() == ".cm":
                     cm_count += 1
                 else:
                     osdi_count += 1
+            elif not is_windows and ".so" in f.name:
+                dst_so = lib_dir / f.name
+                shutil.copy2(f, dst_so)
+                mark_executable(dst_so)
+                installed_files.append(f"lib/ngspice/{f.name}")
+                rt_lib_count += 1
 
     src_scripts = src_root / "share" / "ngspice" / "scripts"
     script_names = ("spinit", "ciderinit", "devload", "setplot", "spectrum", "devaxis")
@@ -1023,7 +1038,7 @@ def install_pa_verify_cli(prefix: Path, plat: str) -> Path:
     mark_executable(cli_py)
 
     posix_launcher = bin_dir / "pa-verify"
-    posix_launcher.write_text(PA_VERIFY_LAUNCHER, encoding="utf-8", newline="\n")
+    _write_text(posix_launcher, PA_VERIFY_LAUNCHER, newline="\n")
     mark_executable(posix_launcher)
 
     if is_windows_platform(plat):
@@ -1036,7 +1051,7 @@ def install_pa_verify_cli(prefix: Path, plat: str) -> Path:
             "%PA_PY% \"%~dp0..\\engines\\pv-runtime\\pa_verify_cli.py\" %*\r\n"
             "exit /b %ERRORLEVEL%\r\n"
         )
-        cmd_shim.write_text(cmd_content, encoding="utf-8", newline="")
+        _write_text(cmd_shim, cmd_content, newline="")
         return cmd_shim
     return posix_launcher
 
@@ -1772,9 +1787,7 @@ def write_skill_marker(
         "sha256": sha256,
         "installed_at": utc_now_iso(),
     }
-    (skill_dir / SKILL_MARKER_NAME).write_text(
-        json.dumps(marker, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
+    _write_text(skill_dir / SKILL_MARKER_NAME, json.dumps(marker, indent=2) + "\n", newline="\n")
 
 
 def is_managed_skill_dir(skill_dir: Path, expected_skill: Optional[str] = None) -> bool:
@@ -2008,7 +2021,7 @@ def sync_skills_to_targets(
             "targets": [str(t) for t in target_dirs],
             "skills": merged,
         }
-        deployed_file.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8", newline="\n")
+        _write_text(deployed_file, json.dumps(ledger, indent=2) + "\n", newline="\n")
 
     return deployed, warnings
 
@@ -4799,7 +4812,7 @@ def write_bundle_internal_sums(bundle_root: Path) -> None:
             continue
         rel = f.relative_to(bundle_root).as_posix()
         lines.append(f"{sha256_file(f)}  {rel}")
-    (bundle_root / "BUNDLE-SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    _write_text(bundle_root / "BUNDLE-SHA256SUMS", "\n".join(lines) + "\n", newline="\n")
 
 
 def _platform_available_viewers(
@@ -5057,9 +5070,7 @@ def cmd_bundle(
                     "pdks": bundled_pdks,
                     "warnings": warnings,
                 }
-                (stage / "bundle-meta.json").write_text(
-                    json.dumps(bundle_meta, indent=2) + "\n", encoding="utf-8", newline="\n"
-                )
+                _write_text(stage / "bundle-meta.json", json.dumps(bundle_meta, indent=2) + "\n", newline="\n")
                 write_bundle_internal_sums(stage)
 
                 arc_root = f"plainanalog-tools-{ver}-{target_platform}-{tier_name}"
@@ -5147,7 +5158,7 @@ def cmd_bundle(
 
     sums_lines = [f"{item['sha256']}  {item['filename']}" for item in produced]
     sums_path = out_dir / "SHA256SUMS"
-    sums_path.write_text("\n".join(sums_lines) + "\n", encoding="utf-8", newline="\n")
+    _write_text(sums_path, "\n".join(sums_lines) + "\n", newline="\n")
 
     out_payload: Dict[str, Any] = {
         "schema": "plain-analog-bundle-result/1",
@@ -5408,7 +5419,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return 1
             print(f"COMPATIBILITY.md is up to date ({args.out})")
             return 0
-        args.out.write_text(rendered, encoding="utf-8", newline="\n")
+        _write_text(args.out, rendered, newline="\n")
         print(f"Rendered {args.out}")
         return 0
 

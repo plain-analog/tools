@@ -54,6 +54,12 @@ file-format, or standalone Python module boundaries without relicensing them.
     - `libomp140.x86_64.dll` (Microsoft Visual C++ / LLVM OpenMP runtime)
     - `sndfile.dll` (libsndfile, LGPL-2.1-or-later — dynamically linked)
     - `samplerate.dll` (libsamplerate, BSD-2-Clause — dynamically linked)
+  - On Linux (`linux-x86_64`, `linux-aarch64`), the headless `ngspice-47`
+    binary is compiled in an AlmaLinux 9 (EL9, `glibc 2.34` / `GLIBCXX_3.4.29`)
+    container and bundles `libgomp.so.1` (GNU OpenMP Runtime Library,
+    `GPL-3.0-or-later` with `GCC-exception-3.1`) under `<prefix>/lib/ngspice/`
+    with relocatable `$ORIGIN` RPATH so it runs cleanly on bare EL9 and newer
+    Linux hosts without extra system packages.
   - Bundled OSDI compact models (Windows `ngspice-47_64.7z` plus Unix
     `ngspice-osdi-v0.4.0` plugins `psp103.osdi`, `psp103_nqs.osdi`,
     `r3_cmc.osdi`, and `mosvar.osdi` compiled from `IHP-GmbH/IHP-Open-PDK`

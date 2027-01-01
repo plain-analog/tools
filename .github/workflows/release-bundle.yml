@@ -126,27 +126,114 @@ jobs:
           PY_BIN="python3"; command -v python3 >/dev/null 2>&1 || PY_BIN="python"
           "${PY_BIN}" -c "import json,pathlib; m=json.loads(pathlib.Path('manifest.json').read_text(encoding='utf-8')); print('manifest:', m['distribution'].get('release_tag') or m['distribution']['version'], 'pdks:', m['pdks']['mock180']['version'], 'seancer:', m['tools']['seancer']['version'], 'pa-verify:', m['tools']['pa-verify']['version'])"
 
-      - name: Build minimal headless ngspice (Linux)
+      - name: Build minimal headless ngspice in AlmaLinux 9 (Linux)
         if: startsWith(matrix.platform, 'linux-')
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y build-essential autoconf automake libtool bison flex libreadline-dev
-          mkdir -p "${RUNNER_TEMP}/ngspice-stage" "${RUNNER_TEMP}/ngspice-src"
+          mkdir -p "${RUNNER_TEMP}/ngspice-stage" "${RUNNER_TEMP}/cache"
           python3 - <<'PY'
           import json, os, pathlib, bootstrap
           rtmp = pathlib.Path(os.environ["RUNNER_TEMP"])
           m = json.loads(pathlib.Path("manifest.json").read_text(encoding="utf-8"))
           src = m["tools"]["ngspice"]["source"]
           tar = bootstrap.download_verified(
-              src["url"], src["sha256"], rtmp / "cache", src["filename"]
+              src["url"], src["sha256"], rtmp / "cache", src["filename"], expected_size=src.get("size")
           )
-          flags = m["tools"]["ngspice"]["minimal_strip_spec"]["unix_configure_flags"]
-          bootstrap.build_ngspice_unix_from_source(
-              tar, rtmp / "ngspice-stage", flags, quiet=False
-          )
+          print(f"Verified ngspice source tarball -> {tar}")
           PY
+
+          cat > "${RUNNER_TEMP}/build_ngspice_el9.py" <<'PY'
+          import json
+          import pathlib
+          import shutil
+          import subprocess
+          import sys
+
+          sys.path.insert(0, "/work")
+          import bootstrap
+
+          m = json.loads(pathlib.Path("/work/manifest.json").read_text(encoding="utf-8"))
+          src = m["tools"]["ngspice"]["source"]
+          tar = pathlib.Path("/rtmp/cache") / src["filename"]
+          flags = m["tools"]["ngspice"]["minimal_strip_spec"]["unix_configure_flags"]
+          stage = pathlib.Path("/rtmp/ngspice-stage")
+          bootstrap.build_ngspice_unix_from_source(tar, stage, flags, quiet=False)
+
+          ng_real = stage / "lib" / "ngspice" / "bin" / "ngspice"
+          lib_ng = stage / "lib" / "ngspice"
+          core_prefixes = (
+              "linux-vdso", "linux-gate", "ld-linux",
+              "libc.so", "libm.so", "libdl.so", "libpthread.so", "librt.so",
+              "libgcc_s.so", "libstdc++.so",
+          )
+
+          # Bundle libgomp.so.1 (OpenMP runtime) directly inside lib/ngspice/ so bare EL9 hosts
+          # without libgomp installed can execute ngspice with zero extra packages.
+          cm_files = sorted(lib_ng.glob("*.cm"))
+          targets = [ng_real, *cm_files]
+          bundled_libs = set()
+          for elf in targets:
+              ldd_out = subprocess.check_output(["ldd", str(elf)], text=True)
+              for line in ldd_out.splitlines():
+                  if "=>" not in line:
+                      continue
+                  left, right = line.split("=>", 1)
+                  soname = left.strip()
+                  if any(soname.startswith(p) for p in core_prefixes):
+                      continue
+                  if soname.startswith("libgomp.so"):
+                      src_lib = pathlib.Path(right.strip().split()[0]).resolve()
+                      dst_lib = lib_ng / soname
+                      if not dst_lib.exists():
+                          shutil.copy2(src_lib, dst_lib)
+                          dst_lib.chmod(0o755)
+                          bundled_libs.add(soname)
+                  else:
+                      raise RuntimeError(f"Unexpected non-core shared library in {elf}: {soname} => {right.strip()}")
+
+          subprocess.run(["patchelf", "--force-rpath", "--set-rpath", "$ORIGIN/..", str(ng_real)], check=True)
+          for cm in cm_files:
+              subprocess.run(["patchelf", "--force-rpath", "--set-rpath", "$ORIGIN", str(cm)], check=True)
+          for so in sorted(lib_ng.glob("*.so*")):
+              subprocess.run(["patchelf", "--force-rpath", "--set-rpath", "$ORIGIN", str(so)], check=True)
+          print(f"Relocated ngspice + {len(cm_files)} codemodels; bundled runtime libs: {sorted(bundled_libs)}")
+          PY
+
+          HOST_UID="$(id -u)"
+          HOST_GID="$(id -g)"
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work:ro" \
+            -v "${RUNNER_TEMP}:/rtmp" \
+            -e "HOST_UID=${HOST_UID}" \
+            -e "HOST_GID=${HOST_GID}" \
+            almalinux:9 \
+            bash -euo pipefail -c '
+              dnf install -y epel-release
+              dnf --enablerepo=crb install -y \
+                gcc gcc-c++ make autoconf automake libtool bison flex libgomp patchelf python3 binutils findutils tar gzip
+
+              echo "=== Container ABI Baseline (ngspice) ==="
+              grep -E "^(NAME|VERSION)=" /etc/os-release || true
+              ldd --version | head -n 1
+              g++ --version | head -n 1
+              patchelf --version
+              python3 --version
+
+              rm -rf /rtmp/ngspice-stage
+              mkdir -p /rtmp/ngspice-stage
+              python3 /rtmp/build_ngspice_el9.py
+              chown -R "${HOST_UID}:${HOST_GID}" /rtmp/ngspice-stage
+            '
+
+          echo "=== Hard ELF ABI Ceiling Gate on staged Linux ngspice ==="
+          python3 scripts/check_elf_compat.py \
+            --path "${RUNNER_TEMP}/ngspice-stage" \
+            --max-glibc 2.34 \
+            --max-glibcxx 3.4.29 \
+            --max-cxxabi 1.3.13 \
+            --min-files 6 \
+            --json
 
       - name: Build minimal headless ngspice (macOS)
         if: startsWith(matrix.platform, 'macos-')
@@ -303,6 +390,113 @@ jobs:
           assert sdata.get("ok"), f"IHP SG13G2 ngspice smoke returned ok=false: {sdata}"
           print(f"Verified NGSPICE_OSDI_DIR + doctor osdi_models ({len(osdi_models)}) + IHP SG13G2 ngspice transient smoke: {sdata['measurements']}")
           PY
+
+          # On Linux, enforce EL9 ELF ABI ceiling across the ENTIRE installed -core prefix
+          # and run a zero-dependency pristine almalinux:9 container smoke test!
+          if [[ "${{ matrix.platform }}" == linux-* ]]; then
+            echo "=== Hard ELF ABI Ceiling Gate across full Linux -core installed prefix ==="
+            python3 scripts/check_elf_compat.py \
+              --path "${TEST_PREFIX_CORE}/bin" \
+              --path "${TEST_PREFIX_CORE}/lib" \
+              --path "${TEST_PREFIX_CORE}/engines/pv-runtime" \
+              --max-glibc 2.34 \
+              --max-glibcxx 3.4.29 \
+              --max-cxxabi 1.3.13 \
+              --min-files 30 \
+              --json
+
+            echo "=== Pristine AlmaLinux 9 Container Smoke (glibc 2.34, ZERO extra RPMs) ==="
+            cat > "${RUNNER_TEMP}/el9_smoke.py" <<'PY'
+          import json
+          import pathlib
+          import re
+          import subprocess
+          import sys
+          import tempfile
+
+          prefix = pathlib.Path(sys.argv[1])
+          core_root = pathlib.Path(sys.argv[2])
+          ng_bin = prefix / "bin" / "ngspice"
+          osdi_dir = prefix / "lib" / "ngspice"
+
+          with tempfile.TemporaryDirectory(prefix="pa-el9-ng-") as td:
+              cir = pathlib.Path(td) / "el9_xspice_osdi.cir"
+              osdi_lines = "\n".join(
+                  f"pre_osdi {osdi_dir / name}"
+                  for name in ("psp103.osdi", "psp103_nqs.osdi", "r3_cmc.osdi", "mosvar.osdi")
+              )
+              cir.write_text(
+                  "EL9 DC + XSPICE + OSDI smoke\n"
+                  "V1 in 0 DC 1.0\n"
+                  "R1 in mid 1k\n"
+                  "R2 mid 0 1k\n"
+                  "A1 in out amp1\n"
+                  ".model amp1 gain(gain=2.0)\n"
+                  "R3 out 0 1k\n"
+                  ".op\n"
+                  ".control\n"
+                  f"{osdi_lines}\n"
+                  "run\n"
+                  "print v(mid) v(out)\n"
+                  "quit\n"
+                  ".endc\n"
+                  ".end\n",
+                  encoding="utf-8",
+              )
+              proc = subprocess.run([str(ng_bin), "-b", str(cir)], capture_output=True, text=True, timeout=60)
+              out = proc.stdout + "\n" + proc.stderr
+              assert proc.returncode == 0, f"EL9 ngspice DC/XSPICE/OSDI failed:\n{out}"
+              assert "error" not in out.lower() and "cannot open shared object" not in out.lower(), f"EL9 ngspice errors:\n{out}"
+              m_mid = re.search(r"v\(mid\)\s*=\s*([0-9eE.+-]+)", out)
+              m_out = re.search(r"v\(out\)\s*=\s*([0-9eE.+-]+)", out)
+              assert m_mid and abs(float(m_mid.group(1)) - 0.5) < 1e-3, f"Unexpected v(mid):\n{out}"
+              assert m_out and abs(float(m_out.group(1)) - 2.0) < 1e-3, f"Unexpected v(out):\n{out}"
+              print(f"EL9 DC + XSPICE + 4-OSDI pre_osdi PASS: v(mid)={m_mid.group(1)}, v(out)={m_out.group(1)}")
+
+          ihp_pack = core_root / "pdks" / "ihp_sg13g2"
+          sproc = subprocess.run(
+              [
+                  sys.executable, str(ihp_pack / "tests" / "ngspice_smoke.py"),
+                  "--pack", str(ihp_pack),
+                  "--ngspice", str(ng_bin),
+                  "--osdi-dir", str(osdi_dir),
+                  "--corner", "tt",
+              ],
+              capture_output=True, text=True, timeout=60,
+          )
+          assert sproc.returncode == 0 and json.loads(sproc.stdout).get("ok"), (
+              f"EL9 IHP SG13G2 smoke failed (rc={sproc.returncode}):\n{sproc.stdout}\n{sproc.stderr}"
+          )
+          print("EL9 IHP SG13G2 transient smoke PASS:", json.loads(sproc.stdout)["measurements"])
+          PY
+
+            docker run --rm \
+              -v "${TEST_PREFIX_CORE}:${TEST_PREFIX_CORE}:ro" \
+              -v "${CORE_ROOT}:${CORE_ROOT}:ro" \
+              -v "${RUNNER_TEMP}/el9_smoke.py:/tmp/el9_smoke.py:ro" \
+              -v "${GITHUB_WORKSPACE}:/work:ro" \
+              -e "TEST_PREFIX_CORE=${TEST_PREFIX_CORE}" \
+              -e "CORE_ROOT=${CORE_ROOT}" \
+              almalinux:9 \
+              bash -euo pipefail -c '
+                grep -E "^(NAME|VERSION)=" /etc/os-release || true
+                ldd --version | head -n 1
+
+                # 1. Verify bundled static CLIs work in bare EL9
+                "${TEST_PREFIX_CORE}/bin/toa" --version
+                "${TEST_PREFIX_CORE}/bin/seancer" --version
+                if [ -x "${TEST_PREFIX_CORE}/bin/rnl" ]; then "${TEST_PREFIX_CORE}/bin/rnl" --version; fi
+                if [ -x "${TEST_PREFIX_CORE}/bin/laylark" ]; then "${TEST_PREFIX_CORE}/bin/laylark" --version; fi
+
+                # 2. Verify ngspice + XSPICE (analog.cm) + all 4 OSDI plugins + live IHP SG13G2 simulation in bare EL9
+                "${TEST_PREFIX_CORE}/bin/ngspice" --version
+                python3 /tmp/el9_smoke.py "${TEST_PREFIX_CORE}" "${CORE_ROOT}"
+
+                # 3. Verify pv-engine (strmrun + Ruby + DRC + LVS) works in bare EL9
+                PV_ARC="$(ls "${CORE_ROOT}"/engines/pv-engine/pv-engine-*.tar.gz)"
+                python3 /work/scripts/stage_pv_engine.py smoke-test --archive "${PV_ARC}"
+              '
+          fi
 
           # On platforms with upstream viewers, requesting --profile full from -core MUST fail loudly
           if [ "${EXPECTED_VIEWERS}" -gt 0 ]; then

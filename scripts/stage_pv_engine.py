@@ -248,6 +248,12 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _write_text(path: Path, text: str, newline: str = "\n") -> None:
+    """Python 3.9-compatible UTF-8 text writer with explicit newline control."""
+    with path.open("w", encoding="utf-8", newline=newline) as fh:
+        fh.write(text)
+
+
 def run_checked(cmd: Sequence[str], cwd: Optional[Path] = None, env: Optional[Dict[str, str]] = None) -> str:
     proc = subprocess.run(
         cmd,
@@ -273,8 +279,17 @@ require 'json'
 begin
   require 'rubygems'
   gem_dir = Gem.default_dir
+  default_specs = Gem::Specification.map do |s|
+    {
+      name: s.name,
+      full_name: s.full_name,
+      full_require_paths: (s.respond_to?(:full_require_paths) ? s.full_require_paths : []),
+      extension_dir: (s.respond_to?(:extension_dir) ? s.extension_dir : nil),
+    }
+  end
 rescue LoadError
   gem_dir = nil
+  default_specs = []
 end
 info = {
   version: RUBY_VERSION,
@@ -288,6 +303,7 @@ info = {
   bindir: RbConfig::CONFIG['bindir'],
   prefix: RbConfig::CONFIG['prefix'],
   gem_dir: gem_dir,
+  default_specs: default_specs,
   load_path: $LOAD_PATH.dup,
 }
 puts JSON.generate(info)
@@ -397,6 +413,38 @@ def stage_ruby_stdlib(ruby_info: Dict[str, object], stage_root: Path) -> List[st
                 rel_str = f"lib/ruby/gems/{child.name}"
                 if rel_str not in rel_paths and _copy_pruned_ruby_tree(lib_sub, dst_g) > 0:
                     rel_paths.append(rel_str)
+
+    # Copy allowed default/bundled gems using Gem::Specification (handles split Fedora/RHEL
+    # layouts such as /usr/share/gems + /usr/lib64/gems/ruby as well as Debian/Homebrew/MSYS2).
+    for gspec in ruby_info.get("default_specs") or []:
+        if not isinstance(gspec, dict):
+            continue
+        gname = str(gspec.get("name") or "").lower()
+        full_name = str(gspec.get("full_name") or gname)
+        if gname not in RUBY_ALLOWED_GEMS:
+            continue
+        dst_g = gems_dst / full_name
+        rel_str = f"lib/ruby/gems/{full_name}"
+        candidate_dirs: List[Path] = []
+        for req_p in gspec.get("full_require_paths") or []:
+            if req_p:
+                candidate_dirs.append(Path(str(req_p)))
+        ext_d = gspec.get("extension_dir")
+        if ext_d:
+            candidate_dirs.append(Path(str(ext_d)))
+        copied_any = False
+        seen_spec_dirs: Set[Path] = set()
+        for cdir in candidate_dirs:
+            if not cdir.is_dir():
+                continue
+            rc = cdir.resolve()
+            if rc in seen_spec_dirs or rc == stdlib_src.resolve() or rc == arch_src.resolve():
+                continue
+            seen_spec_dirs.add(rc)
+            if _copy_pruned_ruby_tree(cdir, dst_g) > 0:
+                copied_any = True
+        if copied_any and rel_str not in rel_paths:
+            rel_paths.append(rel_str)
 
     # Also copy any arch-specific gem extension directories (e.g. gems/extensions/<arch>/<abi>/<gem>/)
     if gem_dir_val:
@@ -589,6 +637,13 @@ def _stage_linux(
                 if dst_soname.name != dst_real.name:
                     os.symlink(dst_real.name, dst_soname)
 
+    # Optional strip BEFORE patchelf so patchelf RPATH resizing runs on final ELF segments
+    strip_bin = shutil.which("strip")
+    if strip_bin:
+        for target in [bin_dir / "strmrun", *lib_dir.iterdir(), *db_plugins_dir.iterdir()]:
+            if target.is_file() and not target.is_symlink():
+                subprocess.run([strip_bin, "--strip-unneeded", str(target)], capture_output=True)
+
     # Set relocatable RPATH/RUNPATH everywhere using patchelf
     patchelf = shutil.which("patchelf")
     if not patchelf:
@@ -605,13 +660,6 @@ def _stage_linux(
         if so.is_file() and not so.is_symlink():
             rel_to_lib = os.path.relpath(lib_dir, so.parent).replace("\\", "/")
             run_checked([patchelf, "--force-rpath", "--set-rpath", f"$ORIGIN/{rel_to_lib}", str(so)])
-
-    # Optional strip to keep release archives compact
-    strip_bin = shutil.which("strip")
-    if strip_bin:
-        for target in [bin_dir / "strmrun", *lib_dir.iterdir(), *db_plugins_dir.iterdir()]:
-            if target.is_file() and not target.is_symlink():
-                subprocess.run([strip_bin, "--strip-unneeded", str(target)], capture_output=True)
 
 
 def _stage_macos(
@@ -846,13 +894,12 @@ def _stage_windows(
 
     # Write KLayout's Windows .ruby-paths.txt alongside strmrun.exe
     ruby_path_exprs = ",\n".join(f"  combine(inst_path, '../{rel}')" for rel in ruby_rel_paths)
-    (bin_dir / ".ruby-paths.txt").write_text(
+    _write_text(
+        bin_dir / ".ruby-paths.txt",
         "# PlainAnalog bundled Ruby stdlib paths for headless strmrun\n"
         "[\n"
         f"{ruby_path_exprs}\n"
         "]\n",
-        encoding="utf-8",
-        newline="\n",
     )
 
     # Locate MSYS2 runtime bin dir (e.g. /ucrt64/bin or C:\msys64\ucrt64\bin)
@@ -929,6 +976,7 @@ def write_zip_dir(src_dir: Path, out_zip: Path, arc_root: str) -> None:
 def cmd_stage(args: argparse.Namespace) -> int:
     plat = args.platform
     klayout_ver = args.klayout_version
+    engine_tag = (args.engine_tag or f"pv-engine-v{klayout_ver}").strip()
     is_win = plat.startswith("windows-")
     is_mac = plat.startswith("macos-")
     is_linux = plat.startswith("linux-")
@@ -959,14 +1007,14 @@ def cmd_stage(args: argparse.Namespace) -> int:
             )
 
         compat_text = PA_STRMRUN_COMPAT_RB.replace("__KLAYOUT_VERSION__", klayout_ver)
-        (stage_root / "pa_strmrun_compat.rb").write_text(compat_text, encoding="utf-8", newline="\n")
+        _write_text(stage_root / "pa_strmrun_compat.rb", compat_text)
 
         if args.klayout_license and args.klayout_license.is_file():
             shutil.copy2(args.klayout_license, stage_root / "LICENSE.klayout-gpl3.txt")
 
         source_url = args.source_url or f"https://github.com/KLayout/klayout/archive/refs/tags/v{klayout_ver}.tar.gz"
         notices = (
-            f"PlainAnalog Headless Physical Verification Engine (pv-engine v{klayout_ver})\n"
+            f"PlainAnalog Headless Physical Verification Engine ({engine_tag})\n"
             "=========================================================================\n\n"
             f"1. KLayout {klayout_ver} headless runtime (strmrun, core libraries, db_plugins)\n"
             "   - License: GNU General Public License v3.0 or later (GPL-3.0-or-later)\n"
@@ -978,10 +1026,11 @@ def cmd_stage(args: argparse.Namespace) -> int:
             "3. Expat XML Parser (libexpat) & zlib\n"
             "   - License: MIT (Expat) / zlib License\n"
         )
-        (stage_root / "THIRD-PARTY-LICENSES.txt").write_text(notices, encoding="utf-8", newline="\n")
+        _write_text(stage_root / "THIRD-PARTY-LICENSES.txt", notices)
 
         meta = {
             "schema": ENGINE_META_SCHEMA,
+            "engine_tag": engine_tag,
             "klayout_version": klayout_ver,
             "platform": plat,
             "ruby_version": str(ruby_info["version"]),
@@ -993,11 +1042,9 @@ def cmd_stage(args: argparse.Namespace) -> int:
             "source_sha256": args.source_sha256 or "",
             "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
-        (stage_root / "engine-meta.json").write_text(
-            json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n"
-        )
+        _write_text(stage_root / "engine-meta.json", json.dumps(meta, indent=2) + "\n")
 
-        arc_root = f"pv-engine-v{klayout_ver}-{plat}"
+        arc_root = f"{engine_tag}-{plat}"
         out_dir = args.out.resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
         if is_win:
@@ -1010,6 +1057,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
         result = {
             "ok": True,
             "platform": plat,
+            "engine_tag": engine_tag,
             "klayout_version": klayout_ver,
             "ruby_version": str(ruby_info["version"]),
             "archive": str(out_archive),
@@ -1096,7 +1144,8 @@ def cmd_smoke_test(args: argparse.Namespace) -> int:
         # Test 1: Self-contained Ruby stdlib + RBA::Application + GDS generation
         gen_rb = work / "test_stdlib_and_gen.rb"
         gds_path = work / "smoke.gds"
-        gen_rb.write_text(
+        _write_text(
+            gen_rb,
             """
 require 'English'
 require 'etc'
@@ -1162,8 +1211,6 @@ puts JSON.generate({
   gds_written: File.exist?($out_gds)
 })
 """,
-            encoding="utf-8",
-            newline="\n",
         )
         out1 = run_checked(
             [
@@ -1183,7 +1230,8 @@ puts JSON.generate({
         # Test 2: Real KLayout Ruby DRC (.drc -> XML .lyrdb)
         drc_script = work / "smoke.drc"
         drc_report = work / "smoke.lyrdb"
-        drc_script.write_text(
+        _write_text(
+            drc_script,
             """
 require 'logger'
 source($input, $top_cell)
@@ -1192,8 +1240,6 @@ m1 = input(10, 0)
 m1.width(0.2.um).output("M1.W.1", "M1 minimum width 0.2 um")
 m1.space(0.2.um).output("M1.S.1", "M1 minimum space 0.2 um")
 """,
-            encoding="utf-8",
-            newline="\n",
         )
         run_checked(
             [
@@ -1220,17 +1266,17 @@ m1.space(0.2.um).output("M1.S.1", "M1 minimum space 0.2 um")
 
         # Test 3: Real KLayout Ruby LVS (.lvs -> .lvsdb + extracted .cir)
         sch_path = work / "smoke.sp"
-        sch_path.write_text(
+        _write_text(
+            sch_path,
             ".subckt SMOKE_TOP D G S VSS\n"
             "M1 D G S VSS NMOS W=1u L=0.2u\n"
             ".ends SMOKE_TOP\n",
-            encoding="utf-8",
-            newline="\n",
         )
         lvs_script = work / "smoke.lvs"
         lvs_report = work / "smoke.lvsdb"
         lvs_extracted = work / "smoke_extracted.cir"
-        lvs_script.write_text(
+        _write_text(
+            lvs_script,
             """
 source($input, $top_cell)
 schematic($schematic)
@@ -1259,8 +1305,6 @@ align
 ok = compare
 raise "LVS smoke compare returned false" unless ok
 """,
-            encoding="utf-8",
-            newline="\n",
         )
         run_checked(
             [
@@ -1308,6 +1352,7 @@ def build_parser() -> argparse.ArgumentParser:
     ps = sub.add_parser("stage", help="Stage relocatable pv-engine archive from build/install output")
     ps.add_argument("--platform", required=True, help="Target platform (e.g. linux-x86_64)")
     ps.add_argument("--klayout-version", required=True, help="KLayout version (e.g. 0.30.14)")
+    ps.add_argument("--engine-tag", help="Engine release tag override (e.g. pv-engine-v0.30.14-r2; defaults to pv-engine-v<ver>)")
     ps.add_argument("--build-dir", type=Path, help="KLayout qmake build output directory")
     ps.add_argument("--install-dir", type=Path, help="KLayout make install prefix directory")
     ps.add_argument("--ruby", default="ruby", help="Ruby interpreter binary used during build")
