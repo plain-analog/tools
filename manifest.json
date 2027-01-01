@@ -62,6 +62,17 @@
         "rnl-viewer",
         "laylark-viewer"
       ]
+    },
+    "toolbox-adc": {
+      "name": "ADC Analysis & Calibration Toolbox (Online Python venv)",
+      "description": "Optional online-only Python scientific stack (ADCToolbox) for ADC spectral metrics (ENOB, SNDR, SFDR, THD), sine fitting, INL/DNL, and bit-weight calibration (requires Python >= 3.10).",
+      "required": false,
+      "online_only": true,
+      "min_python": "3.10",
+      "tools": [
+        "adctoolbox"
+      ],
+      "notes": "Installed on demand via managed venv under <prefix>/engines/toolbox-adc/venv/ (never bundled in -core or -full offline bundles)."
     }
   },
   "profiles": {
@@ -939,6 +950,36 @@
           }
         }
       }
+    },
+    "adctoolbox": {
+      "name": "ADCToolbox (Python ADC Characterization & Calibration)",
+      "role": "Python toolkit for ADC spectral metrics (ENOB, SNDR, SFDR, THD), sine fitting, INL/DNL, and SAR/redundancy weight calibration",
+      "category": "python-toolbox",
+      "status": "available",
+      "required": false,
+      "optional": true,
+      "online_only": true,
+      "license": "MIT",
+      "upstream_repo": "Arcadia-1/ADCToolbox",
+      "homepage": "https://github.com/Arcadia-1/ADCToolbox",
+      "version": "0.9.4",
+      "release_tag": "v0.9.4",
+      "packaging": "python-venv",
+      "venv_name": "toolbox-adc",
+      "min_python": "3.10",
+      "pip_packages": [
+        "adctoolbox==0.9.4"
+      ],
+      "pip_only_binary": true,
+      "venv_wrapper": "pa-adc-python",
+      "binaries": [
+        "pa-adc-python"
+      ],
+      "import_check": {
+        "module": "adctoolbox",
+        "version_attr": "__version__"
+      },
+      "notes": "Installed on demand via managed venv at <prefix>/engines/toolbox-adc/venv/ using stdlib venv + pip --only-binary=:all: (requires Python >= 3.10; never bundled in -core or -full offline bundles). Invoke Python with <prefix>/bin/pa-adc-python."
     }
   },
   "pdks": {

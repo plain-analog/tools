@@ -1555,7 +1555,8 @@ class ModularToolboxesAndTwoTierBundleTests(unittest.TestCase):
 
         ok_res = bootstrap.verify_manifest_data(self.manifest, skills_index=self.skills_idx, check_urls=False)
         self.assertTrue(ok_res["ok"], ok_res["errors"])
-        self.assertEqual(ok_res["toolbox_count"], 5)
+        self.assertEqual(ok_res["toolbox_count"], 6)
+        self.assertGreaterEqual(ok_res["compatible_count"], 1)
         self.assertEqual(ok_res["warnings"], [])
 
         # Unknown tool inside a toolbox must fail verify-manifest
@@ -1594,8 +1595,11 @@ class ModularToolboxesAndTwoTierBundleTests(unittest.TestCase):
         self.assertEqual(data["schema"], "plain-analog-toolboxes/1")
         self.assertEqual(data["default_profile"], "core")
         tb_ids = [t["id"] for t in data["toolboxes"]]
-        self.assertEqual(tb_ids, ["plain-core", "open-sim", "open-pv", "remote-eda", "viewers"])
+        self.assertEqual(tb_ids, ["plain-core", "open-sim", "open-pv", "remote-eda", "viewers", "toolbox-adc"])
         self.assertTrue(data["toolboxes"][0]["required"])
+        adc_tb = next(t for t in data["toolboxes"] if t["id"] == "toolbox-adc")
+        self.assertTrue(adc_tb["online_only"])
+        self.assertEqual(adc_tb["min_python"], "3.10")
         profiles_by_id = {p["id"]: p for p in data["profiles"]}
         self.assertEqual(profiles_by_id["minimal"]["alias_of"], "core")
         self.assertEqual(len(data["pdks"]), 9)

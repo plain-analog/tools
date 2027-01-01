@@ -1,0 +1,296 @@
+name: External Compatible Tools Interop Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Exact PlainAnalog release tag to test against (e.g. v0.1.0-20270101.3); defaults to latest published v* release"
+        type: string
+        required: false
+        default: ""
+      upstream_ref:
+        description: "Optional override for cascode-ai/analog-canvas ref (defaults to compatible.json verified_against.upstream_ref)"
+        type: string
+        required: false
+        default: ""
+  schedule:
+    # Weekly Sunday at 04:00 UTC
+    - cron: "0 4 * * 0"
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: compat-check-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-analog-canvas:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout plain-analog/tools
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether PR touches compatible catalog or interop harness
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" != "pull_request" ]; then
+            echo "should_run=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          git fetch origin "${BASE_REF}" --depth=1
+          CHANGED="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
+          echo "Changed files in PR:"
+          echo "${CHANGED}"
+          if echo "${CHANGED}" | grep -Eq '^(compatible\.json|schemas/compatible-v1\.schema\.json|interop/|\.github/workflows/compat-check\.yml)'; then
+            echo "should_run=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "should_run=false" >> "${GITHUB_OUTPUT}"
+            echo "PR does not modify compatible.json or interop/**; skipping external interop check cleanly." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Set up Python 3.12
+        if: steps.scope.outputs.should_run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Static validation of compatible.json
+        if: steps.scope.outputs.should_run == 'true'
+        run: |
+          set -euo pipefail
+          python3 bootstrap.py verify-manifest --json
+          python3 bootstrap.py list-compatible --json
+
+      - name: Resolve release tag and locked Analog Canvas upstream ref
+        id: meta
+        if: steps.scope.outputs.should_run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_UPSTREAM_REF: ${{ inputs.upstream_ref }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+
+          compat = json.loads(pathlib.Path("compatible.json").read_text(encoding="utf-8"))
+          entry = compat["tools"]["analog-canvas"]
+          va = entry["verified_against"]
+
+          upstream_ref = os.environ.get("INPUT_UPSTREAM_REF", "").strip() or va["upstream_ref"]
+          release_tag = os.environ.get("INPUT_RELEASE_TAG", "").strip()
+          if not release_tag:
+              raw = subprocess.check_output(
+                  ["gh", "release", "list", "--repo", os.environ["REPO_SLUG"], "--limit", "20", "--json", "tagName,isDraft,isPrerelease,isLatest"],
+                  text=True,
+              )
+              rels = json.loads(raw)
+              latest = next((r["tagName"] for r in rels if r.get("isLatest") and str(r.get("tagName", "")).startswith("v")), "")
+              if not latest:
+                  latest = next((r["tagName"] for r in rels if not r.get("isDraft") and not r.get("isPrerelease") and str(r.get("tagName", "")).startswith("v")), "")
+              release_tag = latest or va["plain_analog_release"]
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"release_tag={release_tag}\n")
+              fh.write(f"upstream_repo={entry['upstream_repo']}\n")
+              fh.write(f"upstream_ref={upstream_ref}\n")
+          print(f"Resolved compat check target: release_tag={release_tag}, upstream={entry['upstream_repo']}@{upstream_ref}")
+          PY
+
+      - name: Download and verify PlainAnalog release rnl CLI (linux-x86_64)
+        id: fetch_rnl
+        if: steps.scope.outputs.should_run == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          WORK_RNL="${RUNNER_TEMP}/pa-release-rnl"
+          rm -rf "${WORK_RNL}"
+          mkdir -p "${WORK_RNL}/dl" "${WORK_RNL}/unpack"
+          VER="${RELEASE_TAG#v}"
+          BUNDLE="plainanalog-tools-${VER}-linux-x86_64-core.tar.gz"
+          gh release download "${RELEASE_TAG}" \
+            --repo "${REPO_SLUG}" \
+            --pattern "${BUNDLE}" \
+            --pattern "SHA256SUMS" \
+            --dir "${WORK_RNL}/dl"
+          (cd "${WORK_RNL}/dl" && sha256sum -c --ignore-missing SHA256SUMS)
+          tar -xzf "${WORK_RNL}/dl/${BUNDLE}" -C "${WORK_RNL}/unpack"
+          RNL_BIN="$(find "${WORK_RNL}/unpack" -type f -path '*/bin/rnl' | sed -n '1p')"
+          if [ -z "${RNL_BIN}" ] || [ ! -x "${RNL_BIN}" ]; then
+            echo "ERROR: could not find executable bin/rnl inside ${BUNDLE}" >&2
+            exit 1
+          fi
+          "${RNL_BIN}" --version
+          echo "rnl_bin=${RNL_BIN}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Node 24 and pnpm 11.16.0
+        if: steps.scope.outputs.should_run == 'true' && steps.fetch_rnl.outcome == 'success'
+        uses: pnpm/action-setup@v4
+        with:
+          version: "11.16.0"
+
+      - name: Set up Node.js 24
+        if: steps.scope.outputs.should_run == 'true' && steps.fetch_rnl.outcome == 'success'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Checkout and install cascode-ai/analog-canvas dependencies
+        id: fetch_canvas
+        if: steps.scope.outputs.should_run == 'true' && steps.fetch_rnl.outcome == 'success'
+        continue-on-error: true
+        env:
+          UPSTREAM_REPO: ${{ steps.meta.outputs.upstream_repo }}
+          UPSTREAM_REF: ${{ steps.meta.outputs.upstream_ref }}
+        run: |
+          set -euo pipefail
+          CANVAS_DIR="${RUNNER_TEMP}/analog-canvas"
+          rm -rf "${CANVAS_DIR}"
+          mkdir -p "${CANVAS_DIR}"
+          git -C "${CANVAS_DIR}" init -q
+          git -C "${CANVAS_DIR}" remote add origin "https://github.com/${UPSTREAM_REPO}.git"
+          git -C "${CANVAS_DIR}" fetch --depth 1 origin "${UPSTREAM_REF}"
+          git -C "${CANVAS_DIR}" checkout -q FETCH_HEAD
+          echo "Checked out ${UPSTREAM_REPO}@${UPSTREAM_REF} ($(git -C "${CANVAS_DIR}" rev-parse --short HEAD))"
+          (cd "${CANVAS_DIR}" && pnpm install --frozen-lockfile)
+          echo "canvas_dir=${CANVAS_DIR}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run headless Analog Canvas RNL 0.4 round-trip interop check
+        id: run_interop
+        if: steps.scope.outputs.should_run == 'true' && steps.fetch_rnl.outcome == 'success' && steps.fetch_canvas.outcome == 'success'
+        continue-on-error: true
+        env:
+          RNL_BIN: ${{ steps.fetch_rnl.outputs.rnl_bin }}
+          CANVAS_DIR: ${{ steps.fetch_canvas.outputs.canvas_dir }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          UPSTREAM_REF: ${{ steps.meta.outputs.upstream_ref }}
+        run: |
+          set -euo pipefail
+          REPORT_DIR="${RUNNER_TEMP}/compat-report"
+          rm -rf "${REPORT_DIR}"
+          mkdir -p "${REPORT_DIR}"
+          set +e
+          python3 interop/analog-canvas/run_check.py \
+            --rnl-bin "${RNL_BIN}" \
+            --canvas-dir "${CANVAS_DIR}" \
+            --out-dir "${REPORT_DIR}/driver-out" \
+            --release-tag "${RELEASE_TAG}" \
+            --upstream-ref "${UPSTREAM_REF}" \
+            --summary-md "${REPORT_DIR}/summary.md" \
+            --json > "${REPORT_DIR}/report.json"
+          RC=$?
+          set -e
+          echo "rc=${RC}" >> "${GITHUB_OUTPUT}"
+          if [ -f "${REPORT_DIR}/summary.md" ]; then
+            cat "${REPORT_DIR}/summary.md" >> "${GITHUB_STEP_SUMMARY}"
+            cat "${REPORT_DIR}/summary.md"
+          fi
+          if [ -f "${REPORT_DIR}/report.json" ]; then
+            cat "${REPORT_DIR}/report.json"
+          fi
+          exit "${RC}"
+
+      - name: Upload compat-check report artifact
+        if: always() && steps.scope.outputs.should_run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-check-analog-canvas-${{ steps.meta.outputs.release_tag || 'unknown' }}
+          path: ${{ runner.temp }}/compat-report
+          if-no-files-found: ignore
+
+      - name: Open or update compat-regression issue on genuine interop failure
+        if: >-
+          always() &&
+          steps.scope.outputs.should_run == 'true' &&
+          github.event_name != 'pull_request' &&
+          steps.fetch_rnl.outcome == 'success' &&
+          steps.fetch_canvas.outcome == 'success' &&
+          steps.run_interop.outputs.rc == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_SLUG: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          UPSTREAM_REF: ${{ steps.meta.outputs.upstream_ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+
+          repo = os.environ["REPO_SLUG"]
+          rel_tag = os.environ["RELEASE_TAG"]
+          up_ref = os.environ["UPSTREAM_REF"]
+          run_url = os.environ["RUN_URL"]
+          summary_p = pathlib.Path(os.environ["RUNNER_TEMP"], "compat-report", "summary.md")
+          summary = summary_p.read_text(encoding="utf-8") if summary_p.is_file() else "(summary unavailable)"
+
+          # Ensure label exists
+          subprocess.run(
+              ["gh", "label", "create", "compat-regression", "--repo", repo, "--color", "d93f0b", "--description", "External compatible tool interoperability regression"],
+              capture_output=True,
+              text=True,
+          )
+
+          existing = json.loads(subprocess.check_output(
+              ["gh", "issue", "list", "--repo", repo, "--label", "compat-regression", "--state", "open", "--json", "number,title"],
+              text=True,
+          ))
+          title = "compat-regression: Analog Canvas RNL 0.4 interop check failed"
+          body = (
+              f"Automated external compatibility check detected a real RNL 0.4 interoperability regression.\n\n"
+              f"- **PlainAnalog Release**: `{rel_tag}`\n"
+              f"- **Analog Canvas Ref**: `cascode-ai/analog-canvas@{up_ref}`\n"
+              f"- **Workflow Run**: {run_url}\n\n"
+              f"{summary}\n"
+              f"> Note: `compatible.json` is intentionally not auto-mutated; review the failure and update `status` to `needs-recheck` or bump `verified_against` manually if confirmed.\n"
+          )
+
+          if existing:
+              num = str(existing[0]["number"])
+              subprocess.run(["gh", "issue", "comment", num, "--repo", repo, "--body", body], check=True)
+              print(f"Updated existing compat-regression issue #{num}")
+          else:
+              subprocess.run(
+                  ["gh", "issue", "create", "--repo", repo, "--label", "compat-regression", "--title", title, "--body", body],
+                  check=True,
+              )
+              print("Opened new compat-regression issue")
+          PY
+
+      - name: Enforce final compat-check status (distinguish infra/network vs real regression)
+        if: always() && steps.scope.outputs.should_run == 'true'
+        env:
+          FETCH_RNL_OUTCOME: ${{ steps.fetch_rnl.outcome }}
+          FETCH_CANVAS_OUTCOME: ${{ steps.fetch_canvas.outcome }}
+          RUN_RC: ${{ steps.run_interop.outputs.rc }}
+        run: |
+          set -euo pipefail
+          if [ "${FETCH_RNL_OUTCOME}" != "success" ] || [ "${FETCH_CANVAS_OUTCOME}" != "success" ]; then
+            echo "::warning::External compat-check failed during download/install (infrastructure or network error); no compat-regression issue was opened."
+            exit 1
+          fi
+          if [ "${RUN_RC}" = "2" ]; then
+            echo "::warning::External compat-check exited with code 2 (infrastructure/setup error); no compat-regression issue was opened."
+            exit 1
+          fi
+          if [ "${RUN_RC}" != "0" ]; then
+            echo "::error::Analog Canvas RNL 0.4 interoperability regression detected (rc=${RUN_RC})."
+            exit 1
+          fi
+          echo "Analog Canvas external interoperability check PASSED."

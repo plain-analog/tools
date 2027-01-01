@@ -2,7 +2,7 @@
 
 Turnkey, version-locked distribution and one-click bootstrapper for the **PlainAnalog** open, plain-text, AI-native analog & mixed-signal (AMS) IC design workflow.
 
-This repository contains **zero tool source code and zero checked-in binaries**. Git tracks only `manifest.json` (`plain-analog-tools/1`), JSON schemas, the Python 3.9+ stdlib-only `bootstrap.py` engine, one-click shell wrappers, version-locked agent skills (`skills/plain-analog/SKILL.md` + `skills/index.json`), smoke tests, and multi-OS release workflows.
+This repository contains **zero tool source code and zero checked-in binaries**. Git tracks only `manifest.json` (`plain-analog-tools/1`), `compatible.json` (`plain-analog-compatible/1`), JSON schemas, the Python 3.9+ stdlib-only `bootstrap.py` engine, one-click shell wrappers, version-locked agent skills (`skills/plain-analog/SKILL.md` + `skills/index.json`), smoke tests, external interoperability checks (`interop/`), and multi-OS release workflows.
 
 ---
 
@@ -55,7 +55,7 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
 
 ## Modular Toolboxes & Profiles
 
-`manifest.json` organizes the distribution into **5 atomic toolboxes** and **2 preset profiles** (plus `minimal` as a compatibility alias for `core`):
+`manifest.json` organizes the distribution into **6 atomic toolboxes** (5 standard offline-capable toolboxes + 1 optional online-only Python scientific toolbox) and **2 preset profiles** (plus `minimal` as a compatibility alias for `core`):
 
 | Toolbox | Required | Included Tools | Role |
 |---|---|---|---|
@@ -64,10 +64,12 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
 | **`open-pv`** | Optional | `pa-verify` | Local read-only headless DRC, LVS, and 2.5D RC PEX |
 | **`remote-eda`** | Optional | `seancer` | Lightweight remote EDA job scheduler CLI |
 | **`viewers`** | Optional | `toa-viewer`, `rnl-viewer`, `laylark-viewer` | Optional portable desktop viewers |
+| **`toolbox-adc`** | Optional *(online-only, Python >= 3.10)* | `adctoolbox` (`pa-adc-python`) | ADC spectral analysis (ENOB/SNDR/SFDR/THD), INL/DNL, and calibration in `<prefix>/engines/toolbox-adc/venv/` (never bundled in `-core`/`-full`) |
 
 - **`--profile core`** *(default; `--profile minimal` is a compatibility alias)*: installs `plain-core`, `open-sim`, `open-pv`, `remote-eda`, and default `mock180` PDK — 100% headless, zero GUI binaries.
 - **`--profile full`**: adds `viewers` plus `sky130A`, `gf180mcuD`, and `ihp_sg13g2` complete open foundry packs (`mock180`, `sky130A`, `gf180mcuD`, `ihp_sg13g2`).
-- **`--toolbox <ids>`**: installs only the selected toolboxes (auto-enforcing required `plain-core`). Combine with `--profile <p>` to overlay extra toolboxes (e.g. `--profile core --toolbox viewers`), or pass `upgrade --toolbox <id>` later to incrementally expand an existing prefix. Tool-bound skills follow your selected tools (`plain-analog` always installs unless `--no-skills`).
+- **`--toolbox <ids>`**: installs only the selected toolboxes (auto-enforcing required `plain-core`). Combine with `--profile <p>` to overlay extra toolboxes (e.g. `--profile core --toolbox viewers` or `--profile core --toolbox toolbox-adc`), or pass `upgrade --toolbox <id>` later to incrementally expand an existing prefix. Tool-bound skills follow your selected tools (`plain-analog` always installs unless `--no-skills`).
+- **External `Compatible` Tools (`compatible.json`)**: Verified external ecosystem tools (such as `Analog Canvas` for manual GUI RNL 0.4 schematic editing) are listed separately in [`compatible.json`](compatible.json) and are **never bundled in `-core` or `-full` offline bundles**. Inspect them with `python3 bootstrap.py list-compatible`.
 
 ---
 
@@ -140,8 +142,9 @@ Default prefix is `~/.plain-analog` (override via `PLAIN_ANALOG_HOME` or `--pref
 
 ## CLI Reference (`bootstrap.py`)
 
-- `python3 bootstrap.py list-toolboxes [--platform TARGET] [--json]` — inspect all 5 atomic toolboxes, preset profiles (`core`, `full`, `minimal` alias), platform download estimates, and open PDK packs.
-- `python3 bootstrap.py verify-manifest [--check-urls] [--json]` — validate `manifest.json` (`toolboxes`, `profiles`, artifacts) and `skills/index.json` SHA-256 digests.
+- `python3 bootstrap.py list-toolboxes [--platform TARGET] [--json]` — inspect all atomic toolboxes, preset profiles (`core`, `full`, `minimal` alias), platform download estimates, and open PDK packs.
+- `python3 bootstrap.py list-compatible [--json]` — inspect verified external compatible tools (`compatible.json`, External · Not bundled in core/full).
+- `python3 bootstrap.py verify-manifest [--check-urls] [--json]` — validate `manifest.json` (`toolboxes`, `profiles`, artifacts), `compatible.json`, and `skills/index.json` SHA-256 digests.
 - `python3 bootstrap.py install [--mode auto|online|offline] [--bundle PATH] [--profile core|full|minimal] [--toolbox IDS|all] [--pdk IDS|all|none] [--no-path] [--no-skills] [--skills-target auto|none|codex|claude|agents|project] [--skills-dir DIR] [--dry-run] [--quiet] [--json]` — full or modular turnkey install (`--profile core` by default when `--toolbox` is omitted; `--profile minimal` is a compatibility alias).
 - `python3 bootstrap.py upgrade [--prefix DIR] [--profile core|full|minimal] [--toolbox IDS|all] [--pdk IDS|all|none] [--bundle PATH] [--no-path] [--skills-target ...] [--skills-dir DIR] [--dry-run] [--quiet] [--json]` — in-place upgrade reusing `<prefix>/.cache` (SHA-256 verified), preserving the prior profile/toolboxes from `<prefix>/installed.json` (or incrementally adding `--toolbox`), cleanly replacing upgraded viewers and PDKs, and refreshing previously recorded managed targets in `<prefix>/skills/deployed.json`.
 - `python3 bootstrap.py install-skills [--skills-target ...] [--skills-dir DIR] [--local-skill NAME=PATH] [--json]` — install/verify skills and sync to coding-agent harnesses.

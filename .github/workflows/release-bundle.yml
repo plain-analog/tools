@@ -35,6 +35,11 @@ on:
         type: string
         required: false
         default: ""
+      checkout_ref:
+        description: "Optional immutable Git SHA or ref to check out across validate and build jobs"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -45,6 +50,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
 
       - name: Overlay staged sync files
         if: inputs.staged_artifact != ''
@@ -107,6 +114,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
 
       - name: Overlay staged sync files
         if: inputs.staged_artifact != ''

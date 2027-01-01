@@ -1,0 +1,24 @@
+{
+  "schema": "plain-analog-compatible/1",
+  "tools": {
+    "analog-canvas": {
+      "name": "Analog Canvas",
+      "domain": "schematic",
+      "upstream_repo": "cascode-ai/analog-canvas",
+      "homepage": "https://github.com/cascode-ai/analog-canvas",
+      "license": "AGPL-3.0-only",
+      "interop_format": "RNL 0.4",
+      "use_when": "Only when the user explicitly wants an interactive manual GUI schematic editor with RNL 0.4 import/export.",
+      "install_hint": "External on-demand install from upstream repository (never bundled in PlainAnalog core/full profiles).",
+      "platforms": [
+        "linux-x86_64"
+      ],
+      "interop_test": "interop/analog-canvas/run_check.py",
+      "status": "verified",
+      "verified_against": {
+        "plain_analog_release": "v0.1.0-20270101.3",
+        "upstream_ref": "mcp-v0.17.186"
+      }
+    }
+  }
+}

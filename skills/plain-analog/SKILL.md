@@ -30,7 +30,8 @@ Interpret `plain-analog-doctor/1`:
   - `open-pv`: `tools["pa-verify"]` (`drc_region_engine: true`, `lvs_layout_to_netlist: true`, `lvs_netlist_comparer: true`, `pex_engine_available: true`, and `strmrun.ok: true`).
   - `remote-eda`: `tools.seancer`.
   - `viewers`: `tools["toa-viewer"]`, `tools["rnl-viewer"]`, `tools["laylark-viewer"]` (`"ok"` when installed, `"skipped"` or `"optional_missing"` otherwise).
-- Check `skills` to verify `plain-analog` plus every skill belonging to your selected toolboxes (`toa`, `rnl`, `laylark`, and `seancer` installed under `seancer-client/` matching its frontmatter `name: seancer-client`).
+  - `toolbox-adc` *(optional, online-only, Python >= 3.10)*: `tools.adctoolbox` (`source: "python_env"`, verified via `<prefix>/engines/toolbox-adc/venv/` and `<prefix>/bin/pa-adc-python`; `"skipped"` when not selected).
+- Check `skills` to verify `plain-analog` plus every skill belonging to your selected toolboxes (`toa`, `rnl`, `laylark`, `seancer` installed under `seancer-client/`, and `adctoolbox` installed under `adctoolbox-user-guide/` when `toolbox-adc` is selected).
 - Check `pdks` for installed `plain-analog-pdk/1` packs under `<prefix>/pdks/`.
 
 If tools or skills are missing, inspect available toolboxes or install/upgrade via `bootstrap.py` (see `INSTALL_FOR_AGENTS.md` or Section 2 below):
@@ -76,6 +77,7 @@ PlainAnalog is modular: you can start with only the plain-text core (or core + r
 | **`open-pv`** | Optional | `pa-verify` | Local headless DRC, LVS, and 2.5D RC PEX (Python + `pv-engine`) |
 | **`remote-eda`** | Optional | `seancer` | Submitting remote simulation / DRC / LVS / PEX jobs to a cluster |
 | **`viewers`** | Optional | `toa-viewer`, `rnl-viewer`, `laylark-viewer` | Interactive desktop inspection of TOA libraries, RNL schematics, and `.lyk`/GDSII layouts |
+| **`toolbox-adc`** | Optional *(online-only, Python >= 3.10)* | `adctoolbox` (`pa-adc-python`) | ADC spectral analysis (ENOB/SNDR/SFDR/THD), sine fitting, INL/DNL, and SAR/redundancy bit-weight calibration in an isolated managed venv (`<prefix>/engines/toolbox-adc/venv/`; never bundled in `-core`/`-full`) |
 
 - **Preset profiles**:
   - **`core`** *(default; `minimal` is a compatibility alias)*: `plain-core` + `open-sim` + `open-pv` + `remote-eda` + default `mock180` PDK (zero GUI binaries).
@@ -96,8 +98,12 @@ python3 bootstrap.py list-toolboxes
 # Lightweight remote-server-only install (no local ngspice/pa-verify/viewers, no open PDKs)
 python3 bootstrap.py install --toolbox plain-core,remote-eda --pdk none --skills-target auto --json
 
-# Incrementally add desktop viewers to an existing prefix (preserves existing toolboxes & PDKs)
+# Incrementally add desktop viewers or the optional online ADC analysis toolbox to an existing prefix
 python3 bootstrap.py upgrade --toolbox viewers --json
+python3 bootstrap.py upgrade --toolbox toolbox-adc --json
+
+# Inspect external compatible tools (never bundled in core/full)
+python3 bootstrap.py list-compatible --json
 
 # Upgrade to the complete full profile (all toolboxes + viewers + mock180, sky130A, gf180mcuD, ihp_sg13g2)
 python3 bootstrap.py install --profile full --skills-target auto --json
@@ -118,6 +124,18 @@ Load the focused tool skill whenever performing format-specific authoring or ver
 | Schematic placement, routing, symbol definitions (`symbol.rnl`), `@RNL` / `@AS` annotations inside SPICE/Spectre netlists, `.rnl` packages, library manifest validation | **`rnl`** | `rnl check`, `rnl fmt`, `rnl render`, `rnl solve` |
 | Procedural AMS layout generation (`.lyk`), PCells, connectivity assertions (`--check-level full`), GDSII output, `eval-config.json` | **`laylark`** | `laylark check`, `laylark build`, `laylark assert`, `laylark render` |
 | Offloading remote simulation or physical verification jobs to an external compute cluster (optional; not needed for local open flows) | **`seancer-client`** (index key `seancer`) | `seancer run`, `seancer status`, `seancer wait`, `seancer result` |
+| ADC output spectral analysis (ENOB/SNDR/SFDR/THD), sine fitting, INL/DNL, SAR/redundancy weight calibration (requires `--toolbox toolbox-adc`, online-only Python >= 3.10) | **`adctoolbox-user-guide`** (index key `adctoolbox`) | `pa-adc-python -c "import adctoolbox"` |
+
+### `Included` vs `Compatible` External Tools
+
+- **Default to `Included` tools**: PlainAnalog's main plain-text, AI-native workflow always uses the `Included` toolboxes declared in `manifest.json` (`toa`, `rnl`, `laylark`, `ngspice`, `pa-verify`, optional `seancer`, `viewers`, and online-only domain toolboxes like `toolbox-adc`).
+- **Use `Compatible` external tools only on explicit user demand**: PlainAnalog intentionally avoids manual schematic drawing and does not bundle external `Compatible` applications in `-core` or `-full` offline bundles. Only when the user explicitly requests a capability outside or intentionally excluded from the main workflow — for example, explicitly asking for an interactive manual GUI schematic editor — check the verified external catalog (`compatible.json`) via:
+
+```bash
+python3 bootstrap.py list-compatible --json
+```
+
+For manual interactive GUI schematic editing with verified RNL 0.4 round-trip interoperability, `compatible.json` lists **`Analog Canvas`** (`cascode-ai/analog-canvas`, AGPL-3.0-only, External · Not bundled in core/full). Always treat `Compatible` tools as external, opt-in additions and keep the canonical circuit design in plain-text TOA + RNL 0.4.
 
 ### RNL Schematic Authoring & Library Completeness Guidance
 

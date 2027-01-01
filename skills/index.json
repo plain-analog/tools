@@ -132,6 +132,31 @@
         "extract_subdir": "seancer-client-skill-v0.4.2/seancer-client"
       },
       "release_archives": {}
+    },
+    "adctoolbox": {
+      "tool": "adctoolbox",
+      "install_name": "adctoolbox-user-guide",
+      "tool_version": "0.9.4",
+      "format_version": null,
+      "status": "available",
+      "required": false,
+      "optional": true,
+      "online_only": true,
+      "local_override_supported": true,
+      "source_type": "upstream_archive",
+      "upstream_repo": "Arcadia-1/ADCToolbox",
+      "release_tag": "v0.9.4",
+      "repo_skill_path": "python/src/adctoolbox/_bundled_skills/skills/adctoolbox-user-guide/SKILL.md",
+      "description": "ADCToolbox Python usage guide skill for ADC spectral characterization (ENOB/SNDR/SFDR/THD), sine fitting, INL/DNL, and bit-weight calibration (installed alongside --toolbox toolbox-adc).",
+      "source_archive": {
+        "url": "https://github.com/Arcadia-1/ADCToolbox/archive/refs/tags/v0.9.4.tar.gz",
+        "filename": "adctoolbox-v0.9.4-src.tar.gz",
+        "archive_type": "tar.gz",
+        "size": 8236798,
+        "sha256": "94fce1812c010aa2f68bf9528213d92af21fe976f2ad549e9390c8cb70c5195c",
+        "extract_subdir": "ADCToolbox-0.9.4/python/src/adctoolbox/_bundled_skills/skills/adctoolbox-user-guide"
+      },
+      "release_archives": {}
     }
   }
 }

@@ -116,3 +116,12 @@ file-format, or standalone Python module boundaries without relicensing them.
 - `sky130A` (optional complete pack): SkyWater SKY130 PDK, Apache License 2.0 (KLayout MR DRC deck: GPL-3.0-only; see `ORIGIN.md` and `LICENSE-*` inside the PDK pack).
 - `gf180mcuD` (optional complete pack): GlobalFoundries GF180MCU PDK, Apache License 2.0 (see `ORIGIN.md` and `LICENSE-*` inside the PDK pack).
 - `ihp_sg13g2` (optional complete pack): IHP SG13G2 Open PDK, Apache License 2.0 (see `ORIGIN.md` and `LICENSE` inside the PDK pack).
+
+## 8. Optional Online-Only Python Scientific Toolboxes
+- **ADCToolbox (`toolbox-adc`)**:
+  - Upstream: https://github.com/Arcadia-1/ADCToolbox (Pinned Release: `v0.9.4`, PyPI `adctoolbox==0.9.4`)
+  - License: MIT License
+  - Notes: Installed on demand only in online mode into an isolated managed Python `venv` under `<prefix>/engines/toolbox-adc/venv/` (together with its official `adctoolbox-user-guide` Agent Skill); never bundled in PlainAnalog `-core` or `-full` offline bundles. Scientific Python dependencies (`numpy`, `scipy`, `matplotlib`) remain governed by their respective upstream BSD/PSF licenses.
+
+## 9. External `Compatible` Tools (`compatible.json`)
+- External tools listed in `compatible.json` (such as `Analog Canvas`, `AGPL-3.0-only`, https://github.com/cascode-ai/analog-canvas) are **never bundled or redistributed** in PlainAnalog `-core` or `-full` offline bundles; they remain independent upstream projects verified only for plain-text format interoperability.

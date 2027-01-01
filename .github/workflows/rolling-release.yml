@@ -41,6 +41,7 @@ jobs:
       should_release: ${{ steps.sync.outputs.should_release }}
       next_version: ${{ steps.sync.outputs.next_version }}
       next_tag: ${{ steps.sync.outputs.next_tag }}
+      base_sha: ${{ steps.sync.outputs.base_sha }}
     steps:
       - name: Checkout repository (full tags for SemVer collision guard)
         uses: actions/checkout@v4
@@ -78,6 +79,10 @@ jobs:
           python3 scripts/sync_upstream.py "${SYNC_ARGS[@]}" > "${RUNNER_TEMP}/sync-report.json"
           cat "${RUNNER_TEMP}/sync-summary.md" >> "${GITHUB_STEP_SUMMARY}"
           cat "${RUNNER_TEMP}/sync-report.json"
+
+          BASE_SHA="$(git rev-parse HEAD)"
+          echo "base_sha=${BASE_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "Locked rolling-release base commit SHA: ${BASE_SHA}"
 
           python3 - <<'PY'
           import json, os, pathlib
@@ -126,6 +131,7 @@ jobs:
       version: ${{ needs.detect-and-stage.outputs.next_version }}
       include_all_python_wheels: true
       staged_artifact: staged-sync
+      checkout_ref: ${{ needs.detect-and-stage.outputs.base_sha }}
     permissions:
       contents: write
       id-token: write
@@ -139,12 +145,25 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      actions: write
     steps:
       - name: Checkout latest main
         uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
+
+      - name: Verify main HEAD still matches locked build base SHA
+        env:
+          BASE_SHA: ${{ needs.detect-and-stage.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          CUR_SHA="$(git rev-parse HEAD)"
+          if [ "${CUR_SHA}" != "${BASE_SHA}" ]; then
+            echo "ERROR: main advanced during rolling build (expected base_sha=${BASE_SHA}, current main=${CUR_SHA}). Refusing to tag/publish mismatched artifacts; re-run rolling-release.yml on the latest main." >&2
+            exit 1
+          fi
+          echo "Verified main HEAD matches locked build base_sha=${BASE_SHA}"
 
       - name: Apply verified staged sync files onto main
         uses: actions/download-artifact@v4
@@ -222,6 +241,18 @@ jobs:
             --title "PlainAnalog Tools ${NEXT_TAG}" \
             --notes-file "${RUNNER_TEMP}/notes/release-notes.md" \
             --latest
+
+      - name: Dispatch asynchronous external compatibility check (non-blocking)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT_TAG: ${{ needs.detect-and-stage.outputs.next_tag }}
+        run: |
+          set -euo pipefail
+          gh workflow run compat-check.yml \
+            --repo "${GITHUB_REPOSITORY}" \
+            --ref main \
+            -f "release_tag=${NEXT_TAG}"
 
       - name: Prune old rolling releases (keep latest N; never delete milestones)
         env:

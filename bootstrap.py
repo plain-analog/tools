@@ -26,14 +26,17 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = SCRIPT_DIR / "manifest.json"
+DEFAULT_COMPATIBLE = SCRIPT_DIR / "compatible.json"
 DEFAULT_SKILLS_INDEX = SCRIPT_DIR / "skills" / "index.json"
 DEFAULT_PROFILE = "core"
 TOOLBOXES_SCHEMA = "plain-analog-toolboxes/1"
 MANIFEST_SCHEMA = "plain-analog-tools/1"
+COMPATIBLE_SCHEMA = "plain-analog-compatible/1"
+COMPATIBLE_LIST_SCHEMA = "plain-analog-compatible-list/1"
 DOCTOR_SCHEMA = "plain-analog-doctor/1"
 PDK_SCHEMA = "plain-analog-pdk/1"
 SKILLS_SCHEMA = "plain-analog-skills/1"
@@ -2375,7 +2378,9 @@ def resolve_toolbox_and_profile(
     expanded_explicit: List[str] = []
     for tok in tokens:
         if tok.lower() == "all":
-            for tb_id in toolboxes_cfg:
+            for tb_id, tb_spec in toolboxes_cfg.items():
+                if isinstance(tb_spec, dict) and tb_spec.get("online_only"):
+                    continue
                 if tb_id not in expanded_explicit:
                     expanded_explicit.append(tb_id)
         else:
@@ -2526,7 +2531,436 @@ def _estimate_tool_platform_bytes(spec: Dict[str, Any], plat: str, cp: str) -> T
     if isinstance(osdi, dict) and isinstance(osdi.get("size"), int):
         total += osdi["size"]
         avail = True
+    if spec.get("packaging") == "python-venv":
+        avail = True
     return total, avail
+
+
+def parse_min_python(ver_str: str) -> Tuple[int, int]:
+    parts = [int(p) for p in str(ver_str).strip().split(".")[:2]]
+    if len(parts) < 2:
+        raise ValueError(f"Invalid min_python specification: {ver_str!r}")
+    return parts[0], parts[1]
+
+
+def check_selected_min_python(
+    manifest: Dict[str, Any],
+    eff_toolboxes: Optional[Sequence[str]],
+    selected_tools: Optional[Sequence[str]],
+    current_version: Optional[Tuple[int, int]] = None,
+) -> None:
+    """Enforce min_python only when a selected toolbox or tool requires a newer Python."""
+    cur = current_version or (sys.version_info.major, sys.version_info.minor)
+    tb_cfg = manifest.get("toolboxes") or {}
+    tools_cfg = manifest.get("tools") or {}
+    for tb_id in eff_toolboxes or []:
+        tb_spec = tb_cfg.get(tb_id)
+        if isinstance(tb_spec, dict) and tb_spec.get("min_python"):
+            req = parse_min_python(str(tb_spec["min_python"]))
+            if cur < req:
+                raise RuntimeError(
+                    f"Toolbox '{tb_id}' requires Python >= {req[0]}.{req[1]}, "
+                    f"but current interpreter is Python {cur[0]}.{cur[1]}. "
+                    f"Re-run with Python {req[0]}.{req[1]}+ or omit '--toolbox {tb_id}'."
+                )
+    for tid in selected_tools or []:
+        tspec = tools_cfg.get(tid)
+        if isinstance(tspec, dict) and tspec.get("min_python"):
+            req = parse_min_python(str(tspec["min_python"]))
+            if cur < req:
+                raise RuntimeError(
+                    f"Tool '{tid}' requires Python >= {req[0]}.{req[1]}, "
+                    f"but current interpreter is Python {cur[0]}.{cur[1]}."
+                )
+
+
+def check_offline_online_only_guard(
+    manifest: Dict[str, Any],
+    eff_toolboxes: Optional[Sequence[str]],
+    selected_tools: Optional[Sequence[str]],
+) -> None:
+    """Hard-reject online-only toolboxes/tools in offline mode before mutating disk or ledgers."""
+    tb_cfg = manifest.get("toolboxes") or {}
+    tools_cfg = manifest.get("tools") or {}
+    t2tb = tool_to_toolbox_map(manifest)
+    bad_tbs: List[str] = []
+    for tb_id in eff_toolboxes or []:
+        tb_spec = tb_cfg.get(tb_id)
+        if isinstance(tb_spec, dict) and tb_spec.get("online_only"):
+            if tb_id not in bad_tbs:
+                bad_tbs.append(tb_id)
+    for tid in selected_tools or []:
+        tspec = tools_cfg.get(tid)
+        if isinstance(tspec, dict) and tspec.get("online_only"):
+            owner = t2tb.get(tid) or tid
+            if owner not in bad_tbs:
+                bad_tbs.append(owner)
+    if bad_tbs:
+        names = ", ".join(bad_tbs)
+        raise RuntimeError(
+            f"Online-only toolbox(es) [{names}] are never bundled in offline bundles and cannot be "
+            f"installed in '--mode offline'. Install or upgrade them online via "
+            f"'--mode online --toolbox {','.join(bad_tbs)}' (requires network access)."
+        )
+
+
+def venv_python_path(venv_dir: Path, plat: str) -> Path:
+    if is_windows_platform(plat):
+        return venv_dir / "Scripts" / "python.exe"
+    return venv_dir / "bin" / "python"
+
+
+def install_venv_wrapper(prefix: Path, venv_name: str, wrapper_name: str, plat: str) -> Path:
+    bin_dir = prefix / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    posix_path = bin_dir / wrapper_name
+    posix_content = (
+        "#!/usr/bin/env sh\n"
+        f"# PlainAnalog managed Python venv launcher for {venv_name}\n"
+        'SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"\n'
+        'PREFIX="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)"\n'
+        f'exec "${{PREFIX}}/engines/{venv_name}/venv/bin/python" "$@"\n'
+    )
+    _write_text(posix_path, posix_content, newline="\n")
+    mark_executable(posix_path)
+    if is_windows_platform(plat):
+        cmd_path = bin_dir / f"{wrapper_name}.cmd"
+        cmd_content = (
+            "@echo off\r\n"
+            "setlocal\r\n"
+            f'"%~dp0..\\engines\\{venv_name}\\venv\\Scripts\\python.exe" %*\r\n'
+            "exit /b %ERRORLEVEL%\r\n"
+        )
+        _write_text(cmd_path, cmd_content, newline="")
+        return cmd_path
+    return posix_path
+
+
+def install_python_venv_tool(
+    tid: str,
+    spec: Dict[str, Any],
+    prefix: Path,
+    plat: str,
+    cache_dir: Path,
+    quiet: bool,
+) -> Dict[str, Any]:
+    """Create/reuse an isolated managed venv under <prefix>/engines/<venv_name>/venv/ and pip-install pinned packages."""
+    venv_name = str(spec.get("venv_name") or tool_to_toolbox_map({"toolboxes": {}}).get(tid) or tid)
+    pip_packages = [str(p) for p in (spec.get("pip_packages") or []) if str(p).strip()]
+    if not pip_packages:
+        raise RuntimeError(f"Tool '{tid}' uses packaging=python-venv but declares no pip_packages")
+    only_binary = bool(spec.get("pip_only_binary", True))
+
+    venv_dir = prefix / "engines" / venv_name / "venv"
+    venv_py = venv_python_path(venv_dir, plat)
+    if not venv_py.is_file():
+        venv_dir.parent.mkdir(parents=True, exist_ok=True)
+        log_info(f"  [venv] creating managed Python environment -> {venv_dir}", quiet)
+        proc_v = subprocess.run(
+            [sys.executable, "-m", "venv", str(venv_dir)],
+            capture_output=True,
+            text=True,
+        )
+        if proc_v.returncode != 0 or not venv_py.is_file():
+            raise RuntimeError(
+                f"Failed to create managed venv for '{tid}' at {venv_dir}: "
+                f"{(proc_v.stderr or proc_v.stdout).strip()}"
+            )
+
+    pip_cache = cache_dir / "pip"
+    pip_cache.mkdir(parents=True, exist_ok=True)
+    pip_cmd = [
+        str(venv_py),
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--cache-dir",
+        str(pip_cache),
+    ]
+    if only_binary:
+        pip_cmd.append("--only-binary=:all:")
+    pip_cmd.extend(pip_packages)
+
+    log_info(f"  [pip] installing {', '.join(pip_packages)} into {venv_dir}", quiet)
+    proc_p = subprocess.run(pip_cmd, capture_output=True, text=True)
+    if proc_p.returncode != 0:
+        tail = (proc_p.stderr or proc_p.stdout).strip()[-1200:]
+        raise RuntimeError(f"pip install failed for '{tid}' ({', '.join(pip_packages)}):\n{tail}")
+
+    detected_ver: Optional[str] = spec.get("version")
+    ic = spec.get("import_check")
+    if isinstance(ic, dict) and ic.get("module"):
+        mod = str(ic["module"])
+        vattr = str(ic.get("version_attr") or "__version__")
+        probe_code = (
+            f"import importlib, json; m = importlib.import_module({mod!r}); "
+            f"print(json.dumps({{'version': str(getattr(m, {vattr!r}, ''))}}))"
+        )
+        proc_i = subprocess.run([str(venv_py), "-c", probe_code], capture_output=True, text=True, timeout=60)
+        if proc_i.returncode != 0:
+            raise RuntimeError(
+                f"Post-install import check failed for '{tid}' ({mod}): "
+                f"{(proc_i.stderr or proc_i.stdout).strip()}"
+            )
+        try:
+            payload = json.loads(proc_i.stdout.strip().splitlines()[-1])
+            if payload.get("version"):
+                detected_ver = str(payload["version"])
+        except Exception:
+            pass
+
+    wrapper_path: Optional[Path] = None
+    wrapper_name = spec.get("venv_wrapper")
+    if isinstance(wrapper_name, str) and wrapper_name.strip():
+        wrapper_path = install_venv_wrapper(prefix, venv_name, wrapper_name.strip(), plat)
+
+    log_info(
+        f"  [installed] {tid} {detected_ver or spec['version']} -> {venv_dir}"
+        + (f" (launcher: {wrapper_path.name})" if wrapper_path else ""),
+        quiet,
+    )
+    info: Dict[str, Any] = {
+        "version": detected_ver or spec["version"],
+        "source": "pypi-venv",
+        "venv": str(venv_dir),
+        "python": str(venv_py),
+        "pip_packages": pip_packages,
+    }
+    if wrapper_path is not None:
+        info["wrapper"] = str(wrapper_path)
+    return info
+
+
+def probe_python_venv_tool(
+    tid: str,
+    spec: Dict[str, Any],
+    prefix: Path,
+    plat: str,
+    toolbox_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Probe a managed Python venv tool for `doctor --json`."""
+    venv_name = str(spec.get("venv_name") or toolbox_id or tid)
+    venv_dir = prefix / "engines" / venv_name / "venv"
+    venv_py = venv_python_path(venv_dir, plat)
+    expected_ver = spec.get("version")
+    required = bool(spec.get("required", False))
+    m_status = spec.get("status", "available")
+    details: Dict[str, Any] = {
+        "venv": str(venv_dir),
+        "toolbox": toolbox_id,
+        "online_only": bool(spec.get("online_only", False)),
+    }
+    wrapper_name = spec.get("venv_wrapper")
+    wrapper_path: Optional[Path] = None
+    if isinstance(wrapper_name, str) and wrapper_name.strip():
+        cand = prefix / "bin" / (f"{wrapper_name}.cmd" if is_windows_platform(plat) else wrapper_name)
+        if cand.is_file():
+            wrapper_path = cand
+            details["wrapper"] = str(cand)
+        else:
+            details["wrapper_missing"] = str(cand)
+
+    if not venv_py.is_file():
+        return {
+            "status": "missing",
+            "required": required,
+            "manifest_status": m_status,
+            "source": "none",
+            "path": None,
+            "version": None,
+            "expected_version": expected_ver,
+            "details": details,
+        }
+
+    ic = spec.get("import_check") or {}
+    mod = str(ic.get("module") or tid)
+    vattr = str(ic.get("version_attr") or "__version__")
+    details["module"] = mod
+    probe_code = (
+        f"import importlib, json; m = importlib.import_module({mod!r}); "
+        f"print(json.dumps({{'version': str(getattr(m, {vattr!r}, '')), 'file': str(getattr(m, '__file__', ''))}}))"
+    )
+    rc, out, err = run_cmd([str(venv_py), "-c", probe_code], timeout=30)
+    if rc != 0:
+        details["returncode"] = rc
+        details["stderr"] = (err or out)[:400]
+        return {
+            "status": "error",
+            "required": required,
+            "manifest_status": m_status,
+            "source": "python_env",
+            "path": str(venv_py),
+            "version": None,
+            "expected_version": expected_ver,
+            "details": details,
+        }
+
+    parsed_ver: Optional[str] = None
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                obj = json.loads(line)
+                if obj.get("version"):
+                    parsed_ver = str(obj["version"])
+                if obj.get("file"):
+                    details["module_file"] = str(obj["file"])
+                break
+            except json.JSONDecodeError:
+                pass
+    return {
+        "status": "ok",
+        "required": required,
+        "manifest_status": m_status,
+        "source": "python_env",
+        "path": str(venv_py),
+        "version": parsed_ver,
+        "expected_version": expected_ver,
+        "details": details,
+    }
+
+
+def load_compatible_catalog(path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    cpath = path or DEFAULT_COMPATIBLE
+    if not cpath.is_file():
+        return None
+    return json.loads(cpath.read_text(encoding="utf-8"))
+
+
+def verify_compatible_data(
+    compatible: Dict[str, Any],
+    repo_root: Optional[Path] = None,
+    valid_platforms: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Static offline validation of compatible.json (never downloads external tools)."""
+    errors: List[str] = []
+    warnings: List[str] = []
+    allowed_top = {"schema", "tools"}
+    allowed_entry = {
+        "name",
+        "domain",
+        "upstream_repo",
+        "homepage",
+        "license",
+        "interop_format",
+        "use_when",
+        "install_hint",
+        "platforms",
+        "interop_test",
+        "status",
+        "verified_against",
+        "notes",
+    }
+    plat_set = set(valid_platforms or ("windows-x86_64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64"))
+
+    if not isinstance(compatible, dict):
+        return {"ok": False, "compatible_count": 0, "errors": ["compatible.json root must be an object"], "warnings": []}
+
+    extra_top = set(compatible.keys()) - allowed_top
+    if extra_top:
+        errors.append(f"compatible.json: unexpected top-level keys: {sorted(extra_top)}")
+    if compatible.get("schema") != COMPATIBLE_SCHEMA:
+        errors.append(f"compatible.json: expected schema {COMPATIBLE_SCHEMA!r}, got {compatible.get('schema')!r}")
+
+    tools = compatible.get("tools")
+    if not isinstance(tools, dict):
+        errors.append("compatible.json: 'tools' must be an object")
+        tools = {}
+
+    check_interop_files = bool(repo_root and (repo_root / "interop").is_dir())
+    for tid, spec in tools.items():
+        if not isinstance(spec, dict):
+            errors.append(f"compatible.tools.{tid}: must be an object")
+            continue
+        extra_keys = set(spec.keys()) - allowed_entry
+        if extra_keys:
+            errors.append(f"compatible.tools.{tid}: unexpected keys: {sorted(extra_keys)}")
+        for req in ("name", "domain", "upstream_repo", "homepage", "license", "interop_format", "use_when", "install_hint", "interop_test"):
+            val = spec.get(req)
+            if not isinstance(val, str) or not val.strip():
+                errors.append(f"compatible.tools.{tid}.{req} must be a non-empty string")
+        hp = spec.get("homepage")
+        if isinstance(hp, str) and not hp.startswith("https://"):
+            errors.append(f"compatible.tools.{tid}.homepage must start with https://")
+        ur = spec.get("upstream_repo")
+        if isinstance(ur, str) and not re.match(r"^[^/\s]+/[^/\s]+$", ur):
+            errors.append(f"compatible.tools.{tid}.upstream_repo must be 'owner/repo', got {ur!r}")
+        if spec.get("status") not in ("verified", "needs-recheck", "candidate"):
+            errors.append(f"compatible.tools.{tid}.status invalid: {spec.get('status')!r}")
+        plats = spec.get("platforms")
+        if not isinstance(plats, list) or not plats:
+            errors.append(f"compatible.tools.{tid}.platforms must be a non-empty list")
+        else:
+            for p in plats:
+                if p not in plat_set:
+                    errors.append(f"compatible.tools.{tid}.platforms contains unknown platform {p!r}")
+        itest = spec.get("interop_test")
+        if isinstance(itest, str):
+            if not itest.startswith("interop/"):
+                errors.append(f"compatible.tools.{tid}.interop_test must reside under 'interop/' (got {itest!r})")
+            elif check_interop_files and repo_root is not None and not (repo_root / itest).is_file():
+                errors.append(f"compatible.tools.{tid}.interop_test not found at {repo_root / itest}")
+        va = spec.get("verified_against")
+        if not isinstance(va, dict):
+            errors.append(f"compatible.tools.{tid}.verified_against must be an object")
+        else:
+            extra_va = set(va.keys()) - {"plain_analog_release", "upstream_ref"}
+            if extra_va:
+                errors.append(f"compatible.tools.{tid}.verified_against has unexpected keys: {sorted(extra_va)}")
+            for rk in ("plain_analog_release", "upstream_ref"):
+                if not isinstance(va.get(rk), str) or not va[rk].strip():
+                    errors.append(f"compatible.tools.{tid}.verified_against.{rk} must be a non-empty string")
+
+    return {
+        "ok": len(errors) == 0,
+        "compatible_count": len(tools),
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
+def cmd_list_compatible(compatible: Dict[str, Any]) -> Dict[str, Any]:
+    tools_out: List[Dict[str, Any]] = []
+    for tid, spec in (compatible.get("tools") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        tools_out.append({
+            "id": tid,
+            "bundled": False,
+            "distribution_tier": "External · Not bundled in core/full",
+            **spec,
+        })
+    return {
+        "schema": COMPATIBLE_LIST_SCHEMA,
+        "catalog_schema": compatible.get("schema"),
+        "ok": True,
+        "bundled": False,
+        "note": "External · Not bundled in core/full. Install on demand from upstream only when explicitly needed.",
+        "tools": tools_out,
+    }
+
+
+def print_compatible_human(payload: Dict[str, Any]) -> None:
+    print("PlainAnalog Compatible External Tools (External · Not bundled in core/full)")
+    print("These tools are verified for format interoperability but are NEVER bundled in -core or -full offline bundles.")
+    tools = payload.get("tools") or []
+    if not tools:
+        print("\n  (no external compatible tools registered)")
+        return
+    print("")
+    for item in tools:
+        va = item.get("verified_against") or {}
+        plats = ", ".join(item.get("platforms") or [])
+        print(
+            f"  - {item['id']} ({item['name']}) [{item['status']}] "
+            f"— domain={item['domain']}, interop={item['interop_format']}, license={item['license']}"
+        )
+        print(f"      Tier        : External · Not bundled in core/full")
+        print(f"      Use when    : {item['use_when']}")
+        print(f"      Upstream    : {item['homepage']} ({item['upstream_repo']} @ {va.get('upstream_ref', '?')})")
+        print(f"      Verified vs : {va.get('plain_analog_release', '?')} (platforms: {plats})")
+        print(f"      Install     : {item['install_hint']}")
 
 
 def cmd_list_toolboxes(
@@ -2562,6 +2996,8 @@ def cmd_list_toolboxes(
             "name": tb_spec.get("name", tb_id),
             "description": tb_spec.get("description", ""),
             "required": bool(tb_spec.get("required", False)),
+            "online_only": bool(tb_spec.get("online_only", False)),
+            "min_python": tb_spec.get("min_python"),
             "tools": tids,
             "in_profiles": in_profs,
             "approx_download_bytes": approx_bytes,
@@ -2619,10 +3055,14 @@ def print_toolboxes_human(payload: Dict[str, Any]) -> None:
     )
     print("\nToolboxes:")
     for tb in payload["toolboxes"]:
-        req_tag = " [required]" if tb["required"] else ""
-        profs = ",".join(tb["in_profiles"]) or "optional"
-        sz = f"~{tb['approx_download_mb']:.1f} MiB" if tb["approx_download_bytes"] > 0 else "n/a on host"
-        print(f"  - {tb['id']:12s}{req_tag:11s} ({profs:9s}, {sz:12s}) tools={','.join(tb['tools'])}")
+        req_tag = " [required]" if tb["required"] else (" [online-only]" if tb.get("online_only") else "")
+        profs = ",".join(tb["in_profiles"]) or ("online-only" if tb.get("online_only") else "optional")
+        if tb.get("online_only"):
+            py_s = f"py>={tb['min_python']}" if tb.get("min_python") else "PyPI venv"
+            sz = f"venv ({py_s})"
+        else:
+            sz = f"~{tb['approx_download_mb']:.1f} MiB" if tb["approx_download_bytes"] > 0 else "n/a on host"
+        print(f"  - {tb['id']:12s}{req_tag:14s} ({profs:11s}, {sz:14s}) tools={','.join(tb['tools'])}")
         print(f"      {tb['description']}")
     print("\nProfiles:")
     for prof in payload["profiles"]:
@@ -2641,7 +3081,10 @@ def print_toolboxes_human(payload: Dict[str, Any]) -> None:
     print("  python bootstrap.py install --profile core")
     print("  python bootstrap.py install --profile full")
     print("  python bootstrap.py install --toolbox plain-core,remote-eda --pdk none")
+    print("  python bootstrap.py install --toolbox plain-core,toolbox-adc --pdk none")
     print("  python bootstrap.py upgrade --toolbox viewers")
+    print("\nExternal Compatible Tools (External · Not bundled in core/full):")
+    print("  python bootstrap.py list-compatible")
 
 
 # ---------------------------------------------------------------------------
@@ -2653,6 +3096,8 @@ def verify_manifest_data(
     manifest: Dict[str, Any],
     skills_index: Optional[Dict[str, Any]] = None,
     check_urls: bool = False,
+    compatible: Optional[Dict[str, Any]] = None,
+    repo_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     errors: List[str] = []
     warnings: List[str] = []
@@ -2742,6 +3187,10 @@ def verify_manifest_data(
                             errors.append(f"Profile '{prof_name}' references unknown toolbox '{tb_id}'")
                             tb_ok = False
                         elif isinstance(toolboxes[tb_id], dict):
+                            if toolboxes[tb_id].get("online_only"):
+                                errors.append(
+                                    f"Profile '{prof_name}' must not include online_only toolbox '{tb_id}'"
+                                )
                             expanded_set.update(toolboxes[tb_id].get("tools") or [])
                     if tb_ok:
                         declared_set = set(prof.get("tools") or [])
@@ -2788,7 +3237,12 @@ def verify_manifest_data(
                     errors.append(f"tools.{tid}.artifacts.{p_key}: unknown platform")
                 if isinstance(art, dict):
                     _validate_artifact(f"tools.{tid}.artifacts.{p_key}", art)
-            if status == "available" and not artifacts and not tspec.get("python_wheels"):
+            is_venv_pkg = tspec.get("packaging") == "python-venv"
+            if is_venv_pkg:
+                pips = tspec.get("pip_packages")
+                if not isinstance(pips, list) or not pips or not all(isinstance(x, str) and x.strip() for x in pips):
+                    errors.append(f"tools.{tid}: packaging=python-venv requires non-empty pip_packages list")
+            elif status == "available" and not artifacts and not tspec.get("python_wheels"):
                 errors.append(f"tools.{tid}: marked available but defines neither artifacts nor python_wheels")
 
         skill_artifacts = tspec.get("skill_artifacts", {})
@@ -2881,6 +3335,19 @@ def verify_manifest_data(
                 if err_msg:
                     errors.append(err_msg)
 
+    # Statically validate compatible.json when present (never downloads external tools)
+    compatible_count = 0
+    eff_compat = compatible
+    if eff_compat is None and (repo_root or SCRIPT_DIR).joinpath("compatible.json").is_file():
+        eff_compat = load_compatible_catalog((repo_root or SCRIPT_DIR) / "compatible.json")
+    if eff_compat is not None:
+        c_res = verify_compatible_data(
+            eff_compat, repo_root=repo_root or SCRIPT_DIR, valid_platforms=platforms
+        )
+        compatible_count = c_res["compatible_count"]
+        errors.extend(c_res["errors"])
+        warnings.extend(c_res["warnings"])
+
     return {
         "schema": "plain-analog-manifest-verify/1",
         "ok": len(errors) == 0,
@@ -2890,6 +3357,7 @@ def verify_manifest_data(
         "tool_count": len(tools),
         "pdk_count": len(pdks),
         "skill_count": skill_count,
+        "compatible_count": compatible_count,
         "verified_artifact_entries": checked_artifacts,
         "checked_urls": checked_urls,
         "warnings": warnings,
@@ -2952,6 +3420,10 @@ def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
         for p in platforms:
             if spec["status"] == "upcoming":
                 cells.append("Upcoming (`--local-bin`)")
+            elif spec.get("packaging") == "python-venv":
+                mp = spec.get("min_python")
+                py_note = f", Python >={mp}" if mp else ""
+                cells.append(f"Online venv (PyPI{py_note})")
             elif p in wheels and wheels[p]:
                 tags = sorted(wheels[p].keys())
                 if p in eng_arts and eng_arts[p]:
@@ -3001,7 +3473,7 @@ def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
             "|---|---|---|---|",
         ])
         for tb_id, tb_spec in toolboxes.items():
-            req_s = "Yes" if tb_spec.get("required") else "Optional"
+            req_s = "Yes" if tb_spec.get("required") else ("Optional (online-only)" if tb_spec.get("online_only") else "Optional")
             tlist = ", ".join(f"`{t}`" for t in tb_spec.get("tools") or [])
             lines.append(f"| `{tb_id}` | {req_s} | {tlist} | {tb_spec.get('description', '')} |")
 
@@ -3036,6 +3508,9 @@ def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
         "- **`pa-verify` (Headless Physical Verification CLI, runtime `"
         + str(tools.get("pa-verify", {}).get("version", "0.30.14"))
         + "`)**: Read-only DRC/LVS/2.5D-PEX CLI (`pa-verify drc|lvs|pex|self-test|version`) powered by unmodified official zero-dependency PyPI `klayout` wheels (`GPL-3.0-or-later`, 13–28 MiB) plus the auto-tracked Qt-less headless `pv-engine` (`strmrun` + bundled Ruby) encapsulated under `<prefix>/engines/pv-runtime/`. Layout authoring uses Laylark 0.2 (`laylark`); verification engines remain swappable with external tools such as Magic/Netgen or commercial verifiers.",
+        "- **`toolbox-adc` (`adctoolbox` `"
+        + str(tools.get("adctoolbox", {}).get("version", "0.9.4"))
+        + "`, optional online-only)**: Installed on demand into an isolated managed Python `venv` under `<prefix>/engines/toolbox-adc/venv/` via `pip --only-binary=:all:` (requires `Python >= 3.10`; exposed via `<prefix>/bin/pa-adc-python` and paired with the upstream `adctoolbox-user-guide` skill). Never bundled in `-core` or `-full` offline archives.",
         "",
     ])
     return "\n".join(lines)
@@ -3428,6 +3903,15 @@ def run_doctor(
                         warnings.append(msg)
                 elif sr.get("installed") and not sr.get("ok"):
                     errors.append("pa-verify headless Ruby engine (pv-engine/strmrun) failed health probe")
+            continue
+
+        if spec.get("packaging") == "python-venv":
+            entry = probe_python_venv_tool(tid, spec, prefix, plat, toolbox_id=t2tb.get(tid))
+            tools_report[tid] = entry
+            if entry["status"] != "ok":
+                errors.append(
+                    f"Selected Python venv tool '{tid}' is {entry['status']} under {entry['details'].get('venv')}"
+                )
             continue
 
         vc = spec.get("version_check") or {}
@@ -3973,6 +4457,9 @@ def cmd_install_online(
         if extra_t in manifest["tools"] and extra_t not in selected_tools:
             selected_tools.append(extra_t)
 
+    # Enforce min_python only when a selected toolbox or tool requires a newer Python
+    check_selected_min_python(manifest, eff_toolboxes, selected_tools)
+
     selected_pdks: List[str] = _resolve_pdk_selection(manifest, eff_pdk_profile, requested_pdks, bundled_ids=None)
     for extra_p in local_pdks:
         if extra_p not in selected_pdks:
@@ -4170,6 +4657,17 @@ def cmd_install_online(
                 )
                 vdir = install_viewer_artifact(tid, art, arc, prefix, quiet)
                 installed_tools[tid] = {"version": spec["version"], "path": str(vdir), "sha256": art["sha256"]}
+            continue
+
+        if spec.get("packaging") == "python-venv":
+            actions.append({
+                "tool": tid,
+                "action": "install_python_venv",
+                "venv_name": spec.get("venv_name") or tid,
+                "pip_packages": list(spec.get("pip_packages") or []),
+            })
+            if not dry_run:
+                installed_tools[tid] = install_python_venv_tool(tid, spec, prefix, plat, cache_dir, quiet)
             continue
 
         art = spec.get("artifacts", {}).get(plat)
@@ -4430,6 +4928,9 @@ def cmd_install_offline(
         for extra_t in local_bins:
             if extra_t in manifest["tools"] and extra_t not in selected_tools:
                 selected_tools.append(extra_t)
+
+    # Hard offline rejection: never create prefix or fake installed.json for online-only toolboxes
+    check_offline_online_only_guard(manifest, eff_toolboxes, selected_tools)
 
     tag = " (auto-detected self-bundle)" if auto_detected else ""
     log_info(f"PlainAnalog offline install{tag} <- bundle={bundle_path} -> prefix={prefix}", quiet)
@@ -4778,6 +5279,7 @@ def copy_lite_files(repo_root: Path, dest_dir: Path) -> None:
         "COMPATIBILITY.md",
         "INSTALL_FOR_AGENTS.md",
         "manifest.json",
+        "compatible.json",
         "bootstrap.py",
         "install.sh",
         "install.ps1",
@@ -5012,8 +5514,12 @@ def cmd_bundle(
                     pv_bundle_info["pv_engine"] = eng_arc.name
                 bundled_tools["pa-verify"] = pv_bundle_info
 
-            # Stage verified skills inside the offline bundle
+            # Stage verified offline skills inside the offline bundle (excluding online_only toolbox skills)
             if include_skills:
+                offline_bundle_tools = [
+                    tid for tid, tspec in (manifest.get("tools") or {}).items()
+                    if not (isinstance(tspec, dict) and tspec.get("online_only"))
+                ]
                 sres = install_skills_into_prefix(
                     skills_index=skills_index,
                     prefix=stage,
@@ -5025,6 +5531,7 @@ def cmd_bundle(
                     cache_dir=cache_dir,
                     dry_run=False,
                     quiet=quiet,
+                    selected_tools=offline_bundle_tools,
                 )
                 bundled_skills = sres.get("installed_skills", {})
                 dep_f = stage / "skills" / "deployed.json"
@@ -5284,6 +5791,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_lt.add_argument("--platform", help="Optional target platform override for download size estimates")
     p_lt.add_argument("--json", action="store_true", dest="as_json", help="Emit plain-analog-toolboxes/1 JSON")
 
+    # list-compatible
+    p_lc = sub.add_parser(
+        "list-compatible",
+        help="List verified external compatible tools (External · Not bundled in core/full)",
+    )
+    p_lc.add_argument("--compatible", type=Path, help="Optional path to compatible.json")
+    p_lc.add_argument("--json", action="store_true", dest="as_json", help="Emit plain-analog-compatible-list/1 JSON")
+
     # install-skills
     p_sk = sub.add_parser("install-skills", help="Fetch, verify, install, and sync PlainAnalog agent skills")
     p_sk.add_argument("--mode", choices=["auto", "online", "offline"], default="auto")
@@ -5389,8 +5904,34 @@ def main(argv: Optional[List[str]] = None) -> int:
             print_toolboxes_human(payload)
         return 0
 
+    if args.command == "list-compatible":
+        compat_path = args.compatible or (args.manifest.parent / "compatible.json")
+        compat = load_compatible_catalog(compat_path)
+        if compat is None:
+            print(f"error: compatible catalog not found at {compat_path}", file=sys.stderr)
+            return 1
+        c_check = verify_compatible_data(compat, repo_root=compat_path.parent)
+        if not c_check["ok"]:
+            for e in c_check["errors"]:
+                print(f"error: {e}", file=sys.stderr)
+            return 1
+        payload = cmd_list_compatible(compat)
+        if args.as_json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print_compatible_human(payload)
+        return 0
+
     if args.command == "verify-manifest":
-        res = verify_manifest_data(manifest, skills_index=skills_index, check_urls=args.check_urls)
+        compat_path = args.manifest.parent / "compatible.json"
+        compat = load_compatible_catalog(compat_path)
+        res = verify_manifest_data(
+            manifest,
+            skills_index=skills_index,
+            check_urls=args.check_urls,
+            compatible=compat,
+            repo_root=args.manifest.parent,
+        )
         if args.as_json:
             print(json.dumps(res, indent=2))
         else:
