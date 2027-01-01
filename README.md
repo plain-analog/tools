@@ -8,18 +8,37 @@ This repository contains **zero tool source code and zero checked-in binaries**.
 
 ## Quick Start (One Command)
 
-Run the installer from either a cloned Lite repo (online SHA-256 download) **or** an extracted Full Offline Bundle (automatically detected — zero extra flags needed):
+Run the installer from either a cloned Lite repo (online SHA-256 download) **or** an extracted Core/Full Offline Bundle (automatically detected — zero extra flags needed):
 
 ```bash
-# Linux / macOS (auto-detects offline bundle vs. online; installs tools + engines + skills + PATH)
+# Linux / macOS (auto-detects offline bundle vs. online; defaults to --profile core)
 ./install.sh
 . "$HOME/.plain-analog/env.sh"     # activate immediately in current shell (new shells inherit PATH)
 ```
 
 ```powershell
-# Windows PowerShell 5.1+ (auto-detects offline bundle vs. online; configures User PATH by default)
+# Windows PowerShell 5.1+ (auto-detects offline bundle vs. online; defaults to -Profile core)
 .\install.ps1
 . "$env:USERPROFILE\.plain-analog\env.ps1"   # activate immediately in current PowerShell window
+```
+
+Need only a lightweight subset (for example plain-text core + remote EDA scheduler without local engines or open PDKs), or want desktop viewers too?
+
+```bash
+# Inspect all toolboxes, profiles, and open PDK packs
+python3 bootstrap.py list-toolboxes
+
+# Lightweight remote-only install (plain-core + seancer, zero open PDKs)
+./install.sh --toolbox plain-core,remote-eda --pdk none
+
+# Full distribution (adds TOA, RNL & Laylark Desktop Viewers + sky130A & gf180mcuD)
+./install.sh --profile full
+```
+
+```powershell
+# PowerShell equivalents
+.\install.ps1 -Toolbox plain-core,remote-eda -Pdk none
+.\install.ps1 -Profile full
 ```
 
 Verify your installation:
@@ -34,41 +53,66 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
 
 ---
 
+## Modular Toolboxes & Profiles
+
+`manifest.json` organizes the distribution into **5 atomic toolboxes** and **2 preset profiles** (plus `minimal` as a compatibility alias for `core`):
+
+| Toolbox | Required | Included Tools | Role |
+|---|---|---|---|
+| **`plain-core`** | **Yes** (always auto-included) | `toa`, `rnl`, `laylark` | Plain-text circuit object model, schematics, and procedural layouts |
+| **`open-sim`** | Optional | `ngspice` | Minimal headless SPICE simulator (XSPICE + OSDI) |
+| **`open-pv`** | Optional | `pa-verify` | Local read-only headless DRC, LVS, and 2.5D RC PEX |
+| **`remote-eda`** | Optional | `seancer` | Lightweight remote EDA job scheduler CLI |
+| **`viewers`** | Optional | `toa-viewer`, `rnl-viewer`, `laylark-viewer` | Optional portable desktop viewers |
+
+- **`--profile core`** *(default; `--profile minimal` is a compatibility alias)*: installs `plain-core`, `open-sim`, `open-pv`, `remote-eda`, and default `mock180` PDK — 100% headless, zero GUI binaries.
+- **`--profile full`**: adds `viewers` plus `sky130A` and `gf180mcuD` complete open foundry packs (`mock180`, `sky130A`, `gf180mcuD`).
+- **`--toolbox <ids>`**: installs only the selected toolboxes (auto-enforcing required `plain-core`). Combine with `--profile <p>` to overlay extra toolboxes (e.g. `--profile core --toolbox viewers`), or pass `upgrade --toolbox <id>` later to incrementally expand an existing prefix. Tool-bound skills follow your selected tools (`plain-analog` always installs unless `--no-skills`).
+
+---
+
 ## What Is Included
 
 1. **Plain-Text Core Point Tools (All Public MIT Releases Live)**
-   - **`toa`** ([`true-openaccess/toa`](https://github.com/true-openaccess/toa) `v0.3.3`, optional `viewer-v0.1.2`) — circuit object model (`ifc`, `ckt`, `tbn`, `tpl`, `lay`, `evd`, `adp`, `lib`, `doc`), sealing, netlist assembly, and evidence ledger.
-   - **`rnl`** ([`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) `core-v0.7.0`, optional `viewer-v0.7.1`) — plain-text schematic records embedded inside SPICE/Spectre netlists.
-   - **`laylark`** ([`layout-lark/laylark`](https://layout-lark.github.io/laylark) `core-v0.2.2`, optional `viewer-v0.2.2`) — plain-text procedural AMS layout generator (`.lyk` -> GDSII) with design-intent assertions.
-   - **`seancer`** ([`many-question/seancer`](https://many-question.github.io/seancer/) `client/v0.4.1`) — lightweight (~5.7 MB) remote EDA job scheduler CLI installed across all 5 platforms; remote server use remains optional for local open-only flows.
+   - **`toa`** ([`true-openaccess/toa`](https://github.com/true-openaccess/toa) `v0.3.4`, optional `viewer-v0.1.4`) — circuit object model (`ifc`, `ckt`, `tbn`, `tpl`, `lay`, `evd`, `adp`, `lib`, `doc`), sealing, netlist assembly, and evidence ledger.
+   - **`rnl`** ([`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) `core-v0.7.1`, optional `viewer-v0.7.2`) — plain-text schematic records embedded inside SPICE/Spectre netlists.
+   - **`laylark`** ([`layout-lark/laylark`](https://layout-lark.github.io/laylark) `core-v0.2.4`, optional `viewer-v0.2.4`) — plain-text procedural AMS layout generator (`.lyk` -> GDSII) with design-intent assertions.
+   - **`seancer`** ([`many-question/seancer`](https://many-question.github.io/seancer/) `client/v0.4.2`) — lightweight (~5.7 MB) remote EDA job scheduler CLI installed across all 5 platforms; remote server use remains optional for local open-only flows.
 2. **Minimal Core Open Execution Engines** (stripped of GUI/manual/example bloat; see `THIRD-PARTY-LICENSES.txt`)
    - **`ngspice` (`47`)** — minimal headless SPICE simulator (`ngspice` + `spinit` + XSPICE `*.cm` code models + OSDI `*.osdi` compact models, ~19 MiB uncompressed on Windows).
    - **`pa-verify` (Headless Physical Verification CLI, runtime `0.30.14`)** — unified cross-platform read-only physical verification CLI (`pa-verify drc|lvs|pex|self-test|version`) encapsulating pinned PyPI `klayout.db`/`klayout.pex` wheels (for Python-deck PDKs `mock180`–`mock28` and declarative 2.5D RC parasitic extraction) plus an auto-tracked Qt-less headless `pv-engine` (`strmrun` + bundled Ruby, `GPL-3.0-or-later`) for open foundry Ruby DRC/LVS decks (`sky130A`, `gf180mcuD`, etc.), while remaining cleanly swappable with external verifiers.
 3. **Version-Locked AI Agent Skills** (`skills/`)
-   - Ships the master [`plain-analog`](skills/plain-analog/SKILL.md) workflow skill plus verified upstream **`toa`** (`v0.3.3`), **`rnl`** (`core-v0.7.0`), **`laylark`** (`core-v0.2.2`), and **`seancer-client`** (`client/v0.4.1`, indexed as `seancer`) skills — all 5 install online automatically with zero overrides.
+   - Ships the master [`plain-analog`](skills/plain-analog/SKILL.md) workflow skill plus verified upstream **`toa`** (`v0.3.4`), **`rnl`** (`core-v0.7.1`), **`laylark`** (`core-v0.2.4`), and **`seancer-client`** (`client/v0.4.2`, indexed as `seancer`) skills — installed automatically alongside their matching toolboxes with zero overrides.
    - Automatically installs skills into `<prefix>/skills/<name>/` and safely syncs into already-existing coding agent harnesses (`~/.codex/skills`, `~/.claude/skills`, `~/.agents/skills`) by default without overwriting unrelated user skills. Passing `--skills-dir <dir>` without `--skills-target` syncs only to `<dir>` (pass `--skills-target auto` as well to sync both).
-4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.2.2`)**
-   - Default synthetic reference PDK: **`mock180`** (1P4M, 180 nm, 1.8 V, MIT via `ted-team/openpdk`), installed automatically in `minimal`.
-   - All **8 complete open PDKs** (`mock180`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`, MIT; plus `sky130A` and `gf180mcuD`, Apache-2.0 with pre-bundled verified SPICE models) are pre-bundled inside every Full Offline Bundle for 100% air-gapped offline installation via `--profile minimal`, `--profile full`, `--pdk <ids>`, or `--pdk all`.
+4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.3.0`)**
+   - Default synthetic reference PDK: **`mock180`** (1P4M, 180 nm, 1.8 V, MIT via `ted-team/openpdk`), installed automatically in `core`.
+   - All **8 complete open PDKs** (`mock180`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`, MIT; plus `sky130A` and `gf180mcuD`, Apache-2.0 with pre-bundled verified SPICE models) are pre-bundled inside every Core and Full Offline Bundle for 100% air-gapped offline installation via `--profile core`, `--profile full`, `--pdk <ids>`, `--pdk all`, or `--pdk none`.
 
 ---
 
-## Dual Editions
+## Release Bundle Tiers
 
-| Edition | Artifact | How to Install |
+| Edition / Tier | Artifact | How to Install |
 |---|---|---|
-| **Lite Edition** | This Git repo or `plainanalog-tools-<ver>-lite.zip` | Run `./install.sh` or `.\install.ps1` — downloads pinned upstream archives and verifies SHA-256 digests. |
-| **Full Offline Bundles** | `plainanalog-tools-<ver>-<platform>.{zip,tar.gz}` (GitHub Releases) | Extract archive and run `./install.sh` or `.\install.ps1` directly inside the extracted folder — auto-detects the local bundle, verifies `BUNDLE-SHA256SUMS`, and ships all 8 complete open PDKs (`mock180`–`mock28`, `sky130A`, `gf180mcuD` with verified SPICE models) plus optional TOA, RNL & Laylark Desktop Viewers (installed when `--profile full` is selected) for 100% air-gapped offline installation. |
+| **Lite Edition** | This Git repo or `plainanalog-tools-<ver>-lite.zip` | Run `./install.sh` or `.\install.ps1` — downloads only your selected toolboxes online and verifies SHA-256 digests. |
+| **Core Offline Bundle** | `plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}` (GitHub Releases) | Headless air-gapped bundle containing `plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, and all 8 complete open PDKs (`mock180`–`mock28`, `sky130A`, `gf180mcuD`) with **zero desktop viewers** (dramatically smaller than `-full`). Extract and run `./install.sh` or `.\install.ps1`. |
+| **Full Offline Bundle** | `plainanalog-tools-<ver>-<platform>-full.{zip,tar.gz}` (GitHub Releases) | Everything in Core Offline **plus** platform desktop viewers (`toa-viewer`, `rnl-viewer`, `laylark-viewer`, installed when `--profile full` or `--toolbox viewers` is requested). Omitted on `linux-aarch64` while upstream desktop viewers are unavailable. |
 
-### Selecting Extra Open PDKs or Custom Local Overrides
+### Selecting Toolboxes, Extra Open PDKs, or Custom Local Overrides
 
-All 4 core tools (`toa`, `rnl`, `laylark`, `seancer`), both minimal engines (`ngspice`, `pa-verify`), all 5 skills, and the default `mock180` PDK install out of the box with zero overrides. You can select extra open PDKs (online or 100% offline from a Full Offline Bundle) or mount a local checkout:
+All 4 core tools (`toa`, `rnl`, `laylark`, `seancer`), both minimal engines (`ngspice`, `pa-verify`), all 5 skills, and the default `mock180` PDK install out of the box with zero overrides. You can pick exact toolboxes or open PDKs (online or 100% offline from a Core/Full Offline Bundle) or mount a local checkout:
 
 ```bash
+# Lightweight remote-server-only setup (plain-core + seancer, zero open PDKs)
+python3 bootstrap.py install --toolbox plain-core,remote-eda --pdk none
+
+# Headless core + desktop viewers while keeping mock180 only
+python3 bootstrap.py install --profile core --toolbox viewers
+
 # Install mock180 + sky130A + gf180mcuD complete packs (or use --profile full)
 python3 bootstrap.py install --pdk mock180,sky130A,gf180mcuD
 
-# Install all 8 complete open PDKs (online or offline from a Full Offline Bundle)
+# Install all 8 complete open PDKs (online or offline from a Core/Full Offline Bundle)
 python3 bootstrap.py install --pdk all
 
 # Mount a custom local PDK directory during development
@@ -96,37 +140,41 @@ Default prefix is `~/.plain-analog` (override via `PLAIN_ANALOG_HOME` or `--pref
 
 ## CLI Reference (`bootstrap.py`)
 
-- `python3 bootstrap.py verify-manifest [--check-urls] [--json]` — validate `manifest.json` and `skills/index.json` SHA-256 digests.
-- `python3 bootstrap.py install [--mode auto|online|offline] [--bundle PATH] [--profile minimal|full] [--no-path] [--no-skills] [--skills-target auto|none|codex|claude|agents|project] [--skills-dir DIR] [--dry-run] [--quiet] [--json]` — full turnkey install.
-- `python3 bootstrap.py upgrade [--prefix DIR] [--profile minimal|full] [--bundle PATH] [--no-path] [--skills-target ...] [--skills-dir DIR] [--dry-run] [--quiet] [--json]` — in-place upgrade reusing `<prefix>/.cache` (SHA-256 verified), preserving the prior profile from `<prefix>/installed.json`, cleanly replacing upgraded viewers and PDKs, and refreshing previously recorded managed targets in `<prefix>/skills/deployed.json`.
+- `python3 bootstrap.py list-toolboxes [--platform TARGET] [--json]` — inspect all 5 atomic toolboxes, preset profiles (`core`, `full`, `minimal` alias), platform download estimates, and open PDK packs.
+- `python3 bootstrap.py verify-manifest [--check-urls] [--json]` — validate `manifest.json` (`toolboxes`, `profiles`, artifacts) and `skills/index.json` SHA-256 digests.
+- `python3 bootstrap.py install [--mode auto|online|offline] [--bundle PATH] [--profile core|full|minimal] [--toolbox IDS|all] [--pdk IDS|all|none] [--no-path] [--no-skills] [--skills-target auto|none|codex|claude|agents|project] [--skills-dir DIR] [--dry-run] [--quiet] [--json]` — full or modular turnkey install (`--profile core` by default when `--toolbox` is omitted; `--profile minimal` is a compatibility alias).
+- `python3 bootstrap.py upgrade [--prefix DIR] [--profile core|full|minimal] [--toolbox IDS|all] [--pdk IDS|all|none] [--bundle PATH] [--no-path] [--skills-target ...] [--skills-dir DIR] [--dry-run] [--quiet] [--json]` — in-place upgrade reusing `<prefix>/.cache` (SHA-256 verified), preserving the prior profile/toolboxes from `<prefix>/installed.json` (or incrementally adding `--toolbox`), cleanly replacing upgraded viewers and PDKs, and refreshing previously recorded managed targets in `<prefix>/skills/deployed.json`.
 - `python3 bootstrap.py install-skills [--skills-target ...] [--skills-dir DIR] [--local-skill NAME=PATH] [--json]` — install/verify skills and sync to coding-agent harnesses.
-- `python3 bootstrap.py doctor [--prefix DIR] [--strict] [--ignore-skills] [--json]` — verify tools, engines, skills, and PDKs (`plain-analog-doctor/1`; automatically marks skills `"skipped"` when the prefix was installed with `--no-skills`, unless `--strict` is set without `--ignore-skills`).
+- `python3 bootstrap.py doctor [--prefix DIR] [--strict] [--ignore-skills] [--json]` — verify tools, engines, skills, and PDKs (`plain-analog-doctor/1`; marks unselected optional toolboxes, their tool-bound skills, and unselected PDKs as `"skipped"` cleanly even under `--strict`).
 - `python3 bootstrap.py env [--prefix DIR] [--remove] [--shell-profile PATH] [--json]` — apply or cleanly revert PATH / shell profile configuration.
 - `python3 bootstrap.py uninstall [--prefix DIR] [--keep-path] [--dry-run] [--json]` — cleanly remove prefix, managed deployed skills, and PATH entries.
 - `python3 bootstrap.py render-compat [--check]` — regenerate (or verify) `COMPATIBILITY.md` from `manifest.json`.
-- `python3 bootstrap.py bundle --platform <target> --out <dir>` — build Lite Edition and self-installing Full Offline Bundle + `SHA256SUMS`.
+- `python3 bootstrap.py bundle --platform <target> [--tier core|full|both] --out <dir>` — build Lite Edition and self-installing Core (`-core`) and/or Full (`-full`) Offline Bundles + `SHA256SUMS`.
 - `python3 scripts/sync_upstream.py [--check | --apply | --prune-rolling] [--json]` — audit/sync pinned upstream releases into `manifest.json`, `skills/index.json`, and `COMPATIBILITY.md`, or prune old dated rolling releases.
 
 ## Upgrading In Place
 
-To pick up newer pinned tool, engine, skill, or PDK releases without reinstalling from scratch, use `bootstrap.py upgrade`:
+To pick up newer pinned tool, engine, skill, or PDK releases without reinstalling from scratch (or to incrementally add another toolbox such as `viewers` or `open-sim` + `open-pv`), use `bootstrap.py upgrade`:
 
 ```bash
 # Online rolling upgrade from a cloned tools repo
 git -C /path/to/plain-analog-tools pull --ff-only
 python3 /path/to/plain-analog-tools/bootstrap.py upgrade --json
 
-# Offline upgrade from a newer Full Offline Bundle archive or extracted folder
-python3 bootstrap.py upgrade --bundle /path/to/plainanalog-tools-<ver>-<platform>.tar.gz --json
+# Incrementally add desktop viewers to an existing prefix
+python3 /path/to/plain-analog-tools/bootstrap.py upgrade --toolbox viewers --json
+
+# Offline upgrade from a newer Core or Full Offline Bundle archive or extracted folder
+python3 bootstrap.py upgrade --bundle /path/to/plainanalog-tools-<ver>-<platform>-core.tar.gz --json
 ```
 
 - **SHA-256 Cache Reuse**: Unchanged archives already present in `<prefix>/.cache` are verified by filename + SHA-256 and reused without re-downloading.
-- **Profile & Skill Target Preservation**: Reads `<prefix>/installed.json` to preserve your prior `--profile` (`minimal` or `full`, defaulting to `minimal`) and reads `<prefix>/skills/deployed.json` to refresh only previously recorded managed skill target directories (skipping deleted or unmanaged directories without creating new targets).
+- **Profile, Toolbox & Skill Target Preservation**: Reads `<prefix>/installed.json` to preserve your prior `profile`, `toolboxes`, and `--pdk none` choice (mapping legacy `minimal` seamlessly to `core`), incrementally appends `--toolbox` when passed without `--profile`, and reads `<prefix>/skills/deployed.json` to refresh only previously recorded managed skill target directories (skipping deleted or unmanaged directories without creating new targets).
 - **Clean In-Place Replacement**: Upgraded viewers (`engines/<viewer>/`) and PDKs (`pdks/<id>/`) are staged and swapped cleanly so stale versioned executables or deleted files from older releases never linger, while failed downloads/extractions leave the prior installation intact.
 
 ## Rolling Auto-Releases & Cryptographic Verification
 
-`.github/workflows/build-pv-engine.yml` tracks upstream `KLayout/klayout` stable releases daily (`01:00 UTC`), building, smoke-testing, signing, and publishing `pv-engine-vX.Y.Z` across all 5 OS platforms only when a new upstream KLayout version appears. `.github/workflows/rolling-release.yml` audits all tracked upstream releases daily (`03:00 UTC`) and only promotes `pa-verify` once both PyPI `klayout==X.Y.Z` wheels and all 5 OS `pv-engine-vX.Y.Z` assets are verified. When no upstream version has changed, all build and release jobs are skipped. When a new stable upstream release is detected and passes completeness and checksum checks, CI stages updated manifests while keeping the base SemVer unchanged (e.g., `0.1.0`), builds and smoke-tests all 5 OS Full Offline Bundles **before** committing to `main`, then atomically commits, publishes a dated rolling release (`v<base>-YYYYMMDD`, or `v<base>-YYYYMMDD.2` for same-day rebuilds) marked as `--latest`, signs it, and prunes older dated rolling releases to keep only the **latest 3 rolling releases** (milestone releases such as `v0.1.0` and `v0.2.0` and `pv-engine-v*` engine releases are kept permanently).
+`.github/workflows/build-pv-engine.yml` tracks upstream `KLayout/klayout` stable releases daily (`01:00 UTC`), building, smoke-testing, signing, and publishing `pv-engine-vX.Y.Z` across all 5 OS platforms only when a new upstream KLayout version appears. `.github/workflows/rolling-release.yml` audits all tracked upstream releases daily (`03:00 UTC`) and only promotes `pa-verify` once both PyPI `klayout==X.Y.Z` wheels and all 5 OS `pv-engine-vX.Y.Z` assets are verified. When no upstream version has changed, all build and release jobs are skipped. When a new stable upstream release is detected and passes completeness and checksum checks, CI stages updated manifests while keeping the base SemVer unchanged (e.g., `0.1.0`), builds and smoke-tests all 5 OS Core (`-core`) and Full (`-full`) Offline Bundles **before** committing to `main`, then atomically commits, publishes a dated rolling release (`v<base>-YYYYMMDD`, or `v<base>-YYYYMMDD.2` for same-day rebuilds) marked as `--latest`, signs it, and prunes older dated rolling releases to keep only the **latest 3 rolling releases** (milestone releases such as `v0.1.0` and `v0.2.0` and `pv-engine-v*` engine releases are kept permanently).
 
 Every release (`v0.1.0-YYYYMMDD` rolling builds and manual `vX.Y.Z` milestone releases) publishes `SHA256SUMS`, a keyless Sigstore Cosign bundle (`SHA256SUMS.sigstore.json`), and GitHub SLSA Build Provenance Attestations:
 
@@ -142,7 +190,7 @@ cosign verify-blob \
   SHA256SUMS
 
 # 3. Verify GitHub SLSA Build Provenance Attestation
-gh attestation verify plainanalog-tools-<ver>-<platform>.tar.gz --repo plain-analog/tools
+gh attestation verify plainanalog-tools-<ver>-<platform>-core.tar.gz --repo plain-analog/tools
 ```
 
 ## Documentation

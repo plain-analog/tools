@@ -36,7 +36,15 @@ def _make_zip(path: Path, files: dict[str, str]) -> Path:
     return path
 
 
-def _write_bundle_dir(bundle_dir: Path, pdk_version: str, pdk_files: dict[str, str], skill_body: str) -> Path:
+def _write_bundle_dir(
+    bundle_dir: Path,
+    pdk_version: str,
+    pdk_files: dict[str, str],
+    skill_body: str,
+    *,
+    include_viewers: bool = False,
+    tier: str | None = None,
+) -> Path:
     """Create a minimal valid self-contained offline bundle directory with BUNDLE-SHA256SUMS."""
     bundle_dir.mkdir(parents=True, exist_ok=True)
     pdk_dir = bundle_dir / "pdks" / "mock180"
@@ -49,6 +57,16 @@ def _write_bundle_dir(bundle_dir: Path, pdk_version: str, pdk_files: dict[str, s
         fp = pdk_dir / rel
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(content, encoding="utf-8")
+
+    if include_viewers:
+        for vid, fname in (
+            ("toa-viewer", "TOA-Viewer-test.bin"),
+            ("rnl-viewer", "RNL-Viewer-test.bin"),
+            ("laylark-viewer", "Laylark-Viewer-test.bin"),
+        ):
+            vdir = bundle_dir / "engines" / "viewers" / vid
+            vdir.mkdir(parents=True, exist_ok=True)
+            (vdir / fname).write_bytes(f"stub-{vid}\n".encode("utf-8"))
 
     sk_dir = bundle_dir / "skills" / "plain-analog"
     sk_dir.mkdir(parents=True, exist_ok=True)
@@ -73,12 +91,20 @@ def _write_bundle_dir(bundle_dir: Path, pdk_version: str, pdk_files: dict[str, s
         + "\n",
         encoding="utf-8",
     )
+    eff_tier = tier or ("full" if include_viewers else "core")
     (bundle_dir / "bundle-meta.json").write_text(
         json.dumps(
             {
                 "schema": "plain-analog-bundle/1",
                 "version": f"0.1.0-test-{pdk_version}",
                 "platform": bootstrap.detect_platform(),
+                "tier": eff_tier,
+                "include_viewers": include_viewers,
+                "bundled_toolboxes": (
+                    ["plain-core", "open-sim", "open-pv", "remote-eda", "viewers"]
+                    if include_viewers
+                    else ["plain-core", "open-sim", "open-pv", "remote-eda"]
+                ),
             },
             indent=2,
         )
@@ -338,12 +364,13 @@ class UpgradeSubcommandTests(unittest.TestCase):
         self.assertEqual(upg["skills_targets"], ["none"])
         self.assertEqual(upg["skills_dirs"], [managed_dir.resolve()])
 
-        # Run real `bootstrap.py upgrade` CLI against a newer offline bundle with --no-path
+        # Run real `bootstrap.py upgrade` CLI against a newer '-full' offline bundle with --no-path
         bundle_dir = _write_bundle_dir(
             self.root / "new-bundle",
             pdk_version="0.2.1",
             pdk_files={"notes.txt": "fresh-bundle\n"},
             skill_body="---\nname: plain-analog\n---\n# NEW-UPGRADED-SKILL\n",
+            include_viewers=True,
         )
         proc = subprocess.run(
             [
@@ -412,7 +439,7 @@ class UpgradeSubcommandTests(unittest.TestCase):
         self.assertIn("rnl-viewer", action_tools)
         self.assertIn("laylark-viewer", action_tools)
 
-        # Explicit --profile minimal overrides prior profile
+        # Explicit --profile minimal overrides prior profile (compatibility alias of 'core')
         proc_min = subprocess.run(
             [
                 sys.executable,
@@ -433,14 +460,14 @@ class UpgradeSubcommandTests(unittest.TestCase):
         )
         p_min = json.loads(proc_min.stdout)
         self.assertTrue(p_min["ok"])
-        self.assertEqual(p_min["profile"], "minimal")
-        self.assertEqual(p_min["upgrade"]["profile"], "minimal")
+        self.assertEqual(p_min["profile"], "core")
+        self.assertEqual(p_min["upgrade"]["profile"], "core")
         min_tools = {a.get("tool") for a in p_min.get("actions", []) if "tool" in a}
         self.assertNotIn("toa-viewer", min_tools)
         self.assertNotIn("rnl-viewer", min_tools)
         self.assertNotIn("laylark-viewer", min_tools)
 
-        # Without installed.json, upgrade defaults cleanly to minimal
+        # Without installed.json, upgrade defaults cleanly to core
         fresh_prefix = self.root / "fresh-prefix"
         proc_fresh = subprocess.run(
             [
@@ -460,7 +487,7 @@ class UpgradeSubcommandTests(unittest.TestCase):
         )
         p_fresh = json.loads(proc_fresh.stdout)
         self.assertTrue(p_fresh["ok"])
-        self.assertEqual(p_fresh["profile"], "minimal")
+        self.assertEqual(p_fresh["profile"], "core")
         self.assertFalse(p_fresh["upgrade"]["preserved_from_ledger"])
 
 
@@ -964,7 +991,7 @@ class BundleAllPdksAndOfflineSelectionTests(unittest.TestCase):
         offline_art = [a for a in res["artifacts"] if a["kind"] == "offline-bundle"][0]
         with tarfile.open(offline_art["path"], "r:gz") as tf:
             names = set(tf.getnames())
-        root_prefix = "plainanalog-tools-0.1.0-test-linux-x86_64"
+        root_prefix = "plainanalog-tools-0.1.0-test-linux-x86_64-full"
         for pid in ("mock180", "mock28", "sky130A", "gf180mcuD"):
             self.assertIn(f"{root_prefix}/pdks/{pid}/pdk.json", names)
             self.assertIn(f"{root_prefix}/pdks/{pid}/frontend/models/models.lib", names)
@@ -999,12 +1026,13 @@ class BundleAllPdksAndOfflineSelectionTests(unittest.TestCase):
         all_pdks = list(manifest["pdks"].keys())
         self.assertEqual(len(all_pdks), 8)
 
-        # Build a self-contained offline bundle dir holding all 8 complete PDKs
+        # Build a self-contained '-full' offline bundle dir holding all 8 complete PDKs + viewer stubs
         bundle_dir = _write_bundle_dir(
             self.root / "all-8-bundle",
             pdk_version="0.2.2",
             pdk_files={"frontend/models/models.lib": "* mock180\n"},
             skill_body="---\nname: plain-analog\n---\n# ok\n",
+            include_viewers=True,
         )
         for pid in all_pdks:
             pdir = bundle_dir / "pdks" / pid
@@ -1217,7 +1245,7 @@ class BundleAllPdksAndOfflineSelectionTests(unittest.TestCase):
         self.assertTrue(r_min["ok"])
         self.assertFalse((p_min / "engines" / "toa-viewer").exists())
         doc_min = bootstrap.run_doctor(fake_manifest, p_min, strict=False, skills_index=fake_skills, ignore_skills=True)
-        self.assertEqual(doc_min["tools"]["toa-viewer"]["status"], "optional_missing")
+        self.assertEqual(doc_min["tools"]["toa-viewer"]["status"], "skipped")
 
         p_full = self.root / "prefix-offline-full"
         r_full = bootstrap.cmd_install_offline(
@@ -1506,6 +1534,404 @@ class PdkToaSourceListAggregationTests(unittest.TestCase):
         on_lines = online_agg.read_text(encoding="utf-8").splitlines()
         self.assertEqual(on_lines[0], '{"toa":"source/2"}')
         self.assertEqual(json.loads(on_lines[1])["sources"], [{"local": f"mock180/toa/{h_mock_v2}"}])
+
+
+class ModularToolboxesAndTwoTierBundleTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory(prefix="pa-toolboxes-test-")
+        self.root = Path(self._td.name).resolve()
+        self.manifest = bootstrap.load_manifest(bootstrap.DEFAULT_MANIFEST)
+        self.skills_idx = bootstrap.load_skills_index()
+
+    def tearDown(self) -> None:
+        self._td.cleanup()
+
+    def test_verify_manifest_checks_toolboxes_and_profile_unions(self) -> None:
+        import copy
+
+        ok_res = bootstrap.verify_manifest_data(self.manifest, skills_index=self.skills_idx, check_urls=False)
+        self.assertTrue(ok_res["ok"], ok_res["errors"])
+        self.assertEqual(ok_res["toolbox_count"], 5)
+        self.assertEqual(ok_res["warnings"], [])
+
+        # Unknown tool inside a toolbox must fail verify-manifest
+        bad_unknown = copy.deepcopy(self.manifest)
+        bad_unknown["toolboxes"]["remote-eda"]["tools"].append("ghost-tool")
+        res_unknown = bootstrap.verify_manifest_data(bad_unknown, skills_index=self.skills_idx, check_urls=False)
+        self.assertFalse(res_unknown["ok"])
+        self.assertTrue(any("ghost-tool" in e for e in res_unknown["errors"]))
+
+        # Tool not belonging to any toolbox must fail verify-manifest
+        bad_orphan = copy.deepcopy(self.manifest)
+        bad_orphan["toolboxes"]["remote-eda"]["tools"] = []
+        bad_orphan["profiles"]["core"]["tools"] = [t for t in bad_orphan["profiles"]["core"]["tools"] if t != "seancer"]
+        bad_orphan["profiles"]["full"]["tools"] = [t for t in bad_orphan["profiles"]["full"]["tools"] if t != "seancer"]
+        bad_orphan["profiles"]["minimal"]["tools"] = [t for t in bad_orphan["profiles"]["minimal"]["tools"] if t != "seancer"]
+        res_orphan = bootstrap.verify_manifest_data(bad_orphan, skills_index=self.skills_idx, check_urls=False)
+        self.assertFalse(res_orphan["ok"])
+        self.assertTrue(any("seancer" in e and "not assigned to any toolbox" in e for e in res_orphan["errors"]))
+
+        # Profile tools diverging from union of profile toolboxes must fail verify-manifest
+        bad_union = copy.deepcopy(self.manifest)
+        bad_union["profiles"]["core"]["tools"] = ["toa", "rnl", "laylark"]
+        res_union = bootstrap.verify_manifest_data(bad_union, skills_index=self.skills_idx, check_urls=False)
+        self.assertFalse(res_union["ok"])
+        self.assertTrue(any("Profile 'core'.tools" in e and "does not match" in e for e in res_union["errors"]))
+
+    def test_list_toolboxes_cli_json_output(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-B", str(REPO_ROOT / "bootstrap.py"), "list-toolboxes", "--json"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        data = json.loads(proc.stdout)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["schema"], "plain-analog-toolboxes/1")
+        self.assertEqual(data["default_profile"], "core")
+        tb_ids = [t["id"] for t in data["toolboxes"]]
+        self.assertEqual(tb_ids, ["plain-core", "open-sim", "open-pv", "remote-eda", "viewers"])
+        self.assertTrue(data["toolboxes"][0]["required"])
+        profiles_by_id = {p["id"]: p for p in data["profiles"]}
+        self.assertEqual(profiles_by_id["minimal"]["alias_of"], "core")
+        self.assertEqual(len(data["pdks"]), 8)
+
+    def test_toolbox_resolution_auto_core_overlay_pdk_none_and_incremental_upgrade(self) -> None:
+        # 1. --toolbox remote-eda auto-enforces required plain-core
+        plan_re = bootstrap.resolve_toolbox_and_profile(
+            self.manifest, explicit_profile=None, explicit_toolboxes=["remote-eda"], is_upgrade=False, quiet=True
+        )
+        self.assertEqual(plan_re["profile"], "custom")
+        self.assertEqual(plan_re["toolboxes"], ["plain-core", "remote-eda"])
+        self.assertEqual(plan_re["auto_added_required"], ["plain-core"])
+
+        # 2. --toolbox all selects all 5 toolboxes
+        plan_all = bootstrap.resolve_toolbox_and_profile(
+            self.manifest, explicit_profile=None, explicit_toolboxes=["all"], is_upgrade=False, quiet=True
+        )
+        self.assertEqual(plan_all["toolboxes"], ["plain-core", "open-sim", "open-pv", "remote-eda", "viewers"])
+
+        # 3. --profile core --toolbox viewers overlays viewers while keeping core PDKs (mock180 only)
+        plan_ov = bootstrap.resolve_toolbox_and_profile(
+            self.manifest, explicit_profile="core", explicit_toolboxes=["viewers"], is_upgrade=False, quiet=True
+        )
+        self.assertEqual(plan_ov["profile"], "custom")
+        self.assertEqual(plan_ov["pdk_base_profile"], "core")
+        self.assertEqual(plan_ov["toolboxes"], ["plain-core", "open-sim", "open-pv", "remote-eda", "viewers"])
+        self.assertEqual(bootstrap._resolve_pdk_selection(self.manifest, plan_ov["pdk_base_profile"], []), ["mock180"])
+
+        # 4. --pdk none yields [] and combining none with another PDK errors
+        self.assertEqual(bootstrap._resolve_pdk_selection(self.manifest, "core", ["none"]), [])
+        with self.assertRaises(RuntimeError):
+            bootstrap._resolve_pdk_selection(self.manifest, "core", ["none", "mock180"])
+
+        # 5. Upgrade on legacy installed.json (no 'toolboxes', profile='minimal') maps to core smoothly
+        leg_prefix = self.root / "legacy-min-prefix"
+        bootstrap.write_installed_ledger(
+            leg_prefix,
+            {
+                "schema": "plain-analog-install/1",
+                "ok": True,
+                "profile": "minimal",
+                "skills_installed": True,
+                "path_config": {"action": "skipped"},
+            },
+        )
+        upg_leg = bootstrap.resolve_upgrade_options(
+            leg_prefix,
+            self.manifest,
+            explicit_profile=None,
+            explicit_pdk="",
+            explicit_skills_targets=[],
+            explicit_skills_dirs=[],
+            explicit_skip_skills=False,
+            explicit_no_path=True,
+            explicit_shell_profile=None,
+            local_skills={},
+            quiet=True,
+        )
+        self.assertEqual(upg_leg["profile"], "core")
+        self.assertEqual(upg_leg["toolboxes"], ["plain-core", "open-sim", "open-pv", "remote-eda"])
+
+        # 6. Incremental upgrade --toolbox open-sim,open-pv on custom plain-core,remote-eda (--pdk none) prefix
+        cust_prefix = self.root / "custom-prefix"
+        bootstrap.write_installed_ledger(
+            cust_prefix,
+            {
+                "schema": "plain-analog-install/1",
+                "ok": True,
+                "profile": "custom",
+                "toolboxes": ["plain-core", "remote-eda"],
+                "pdks_selected": [],
+                "installed_pdks": {},
+                "skills_installed": True,
+                "path_config": {"action": "skipped"},
+            },
+        )
+        upg_inc = bootstrap.resolve_upgrade_options(
+            cust_prefix,
+            self.manifest,
+            explicit_profile=None,
+            explicit_pdk="",
+            explicit_skills_targets=[],
+            explicit_skills_dirs=[],
+            explicit_skip_skills=False,
+            explicit_no_path=True,
+            explicit_shell_profile=None,
+            local_skills={},
+            explicit_toolboxes=["open-sim,open-pv"],
+            quiet=True,
+        )
+        self.assertEqual(upg_inc["profile"], "custom")
+        self.assertEqual(upg_inc["toolboxes"], ["plain-core", "open-sim", "open-pv", "remote-eda"])
+        self.assertEqual(upg_inc["requested_pdks"], ["none"])
+
+    def test_doctor_strict_skips_unselected_toolboxes_skills_and_pdks_schema_valid(self) -> None:
+        prefix = self.root / "plain-core-only"
+        bootstrap.write_installed_ledger(
+            prefix,
+            {
+                "schema": "plain-analog-install/1",
+                "ok": True,
+                "profile": "custom",
+                "toolboxes": ["plain-core"],
+                "pdks_selected": [],
+                "installed_pdks": {},
+                "skills_installed": True,
+                "path_config": {"action": "skipped"},
+            },
+        )
+        # Seed only plain-core skills (plain-analog, toa, rnl, laylark — intentionally NO seancer-client)
+        for sname in ("plain-analog", "toa", "rnl", "laylark"):
+            sdir = prefix / "skills" / sname
+            sdir.mkdir(parents=True, exist_ok=True)
+            (sdir / "SKILL.md").write_text(f"---\nname: {sname}\n---\n", encoding="utf-8")
+
+        def _fake_find(bin_name, pfx, plat):
+            if bin_name in ("toa", "rnl", "laylark"):
+                return (pfx / "bin" / bin_name, "prefix")
+            return (None, "none")
+
+        def _fake_run(cmd, timeout=20, env=None):
+            exe_name = Path(cmd[0]).name
+            if exe_name == "toa":
+                return (
+                    0,
+                    json.dumps({"kind": "version", "version": "0.3.4", "toa": "0.3", "tools": [{"prefix": f"t{i}"} for i in range(9)]}),
+                    "",
+                )
+            if exe_name == "rnl":
+                return (0, "rnl 0.7.1", "")
+            if exe_name == "laylark":
+                return (0, "laylark 0.2.4 (language 0.2)", "")
+            return (1, "", "unexpected tool")
+
+        with (
+            mock.patch.object(bootstrap, "find_tool_binary", side_effect=_fake_find),
+            mock.patch.object(bootstrap, "run_cmd", side_effect=_fake_run),
+        ):
+            rep = bootstrap.run_doctor(self.manifest, prefix, strict=True, skills_index=self.skills_idx)
+
+        self.assertTrue(rep["ok"], f"Unexpected doctor errors: {rep['errors']}")
+        self.assertEqual(rep["profile"], "custom")
+        self.assertEqual(rep["toolboxes"], ["plain-core"])
+        for tid in ("toa", "rnl", "laylark"):
+            self.assertEqual(rep["tools"][tid]["status"], "ok")
+        for tid in ("ngspice", "pa-verify", "seancer", "toa-viewer", "rnl-viewer", "laylark-viewer"):
+            self.assertEqual(rep["tools"][tid]["status"], "skipped")
+        for sid in ("plain-analog", "toa", "rnl", "laylark"):
+            self.assertEqual(rep["skills"][sid]["status"], "ok")
+        self.assertEqual(rep["skills"]["seancer"]["status"], "skipped")
+        self.assertEqual(rep["pdks"]["mock180"]["status"], "skipped")
+
+        try:
+            import jsonschema  # type: ignore
+
+            schema = json.loads((REPO_ROOT / "schemas" / "doctor-v1.schema.json").read_text(encoding="utf-8"))
+            jsonschema.validate(instance=rep, schema=schema)
+        except ImportError:
+            pass
+
+    def test_two_tier_bundle_reuses_cache_skips_arm64_full_and_core_rejects_full_offline(self) -> None:
+        plat = bootstrap.detect_platform()
+        dl = self.root / "tier_dl"
+        dl.mkdir(parents=True, exist_ok=True)
+        url_map: dict[str, Path] = {}
+        dl_counts: dict[str, int] = {}
+
+        # Create synthetic toa binary + 3 viewers on host plat, plus 0 viewers on linux-aarch64
+        toa_arc = _make_zip(dl / "toa-test.zip", {"toa": "toa-stub", "toa.exe": "toa-stub"})
+        toa_url = "https://example.invalid/toa-test.zip"
+        url_map[toa_url] = toa_arc
+
+        tools_cfg: dict[str, dict] = {
+            "toa": {
+                "name": "toa",
+                "role": "core",
+                "category": "plain-text-core",
+                "status": "available",
+                "required": True,
+                "license": "MIT",
+                "version": "0.3.4",
+                "binaries": ["toa"],
+                "artifacts": {
+                    plat: {
+                        "url": toa_url,
+                        "filename": toa_arc.name,
+                        "archive_type": "zip",
+                        "size": toa_arc.stat().st_size,
+                        "sha256": _sha256_bytes(toa_arc.read_bytes()),
+                    },
+                    "linux-aarch64": {
+                        "url": toa_url,
+                        "filename": toa_arc.name,
+                        "archive_type": "zip",
+                        "size": toa_arc.stat().st_size,
+                        "sha256": _sha256_bytes(toa_arc.read_bytes()),
+                    },
+                },
+            },
+            "rnl": {"status": "upcoming", "version": "0.0.0", "artifacts": {}},
+            "laylark": {"status": "upcoming", "version": "0.0.0", "artifacts": {}},
+            "seancer": {"status": "upcoming", "version": "0.0.0", "artifacts": {}},
+        }
+        for vid in ("toa-viewer", "rnl-viewer", "laylark-viewer"):
+            vfile = dl / f"{vid}-test.bin"
+            vfile.write_bytes(f"viewer-{vid}".encode("utf-8"))
+            vurl = f"https://example.invalid/{vfile.name}"
+            url_map[vurl] = vfile
+            tools_cfg[vid] = {
+                "name": vid,
+                "role": "viewer",
+                "category": "viewer",
+                "status": "available",
+                "required": False,
+                "optional": True,
+                "license": "MIT",
+                "version": "0.1.0",
+                "artifacts": {
+                    plat: {
+                        "url": vurl,
+                        "filename": vfile.name,
+                        "archive_type": "raw",
+                        "size": vfile.stat().st_size,
+                        "sha256": _sha256_bytes(vfile.read_bytes()),
+                    }
+                },
+            }
+
+        fake_manifest = {
+            "schema": "plain-analog-tools/1",
+            "distribution": {"name": "plain-analog-tools", "version": "0.1.0"},
+            "platforms": list({plat, "linux-aarch64"}),
+            "toolboxes": {
+                "plain-core": {"name": "Core", "description": "Core", "required": True, "tools": ["toa"]},
+                "viewers": {
+                    "name": "Viewers",
+                    "description": "Viewers",
+                    "required": False,
+                    "tools": ["toa-viewer", "rnl-viewer", "laylark-viewer"],
+                },
+            },
+            "profiles": {
+                "core": {"toolboxes": ["plain-core"], "tools": ["toa"], "pdks": []},
+                "full": {
+                    "toolboxes": ["plain-core", "viewers"],
+                    "tools": ["toa", "toa-viewer", "rnl-viewer", "laylark-viewer"],
+                    "pdks": [],
+                },
+            },
+            "tools": tools_cfg,
+            "pdks": {},
+        }
+        fake_skills = {"schema": "plain-analog-skills/1", "skills": {}}
+
+        def _counting_dl(url, sha256, cache_dir, filename, quiet=False, expected_size=None):
+            dl_counts[url] = dl_counts.get(url, 0) + 1
+            return url_map[url]
+
+        # 1. --tier both on host platform emits lite + -core + -full, downloading toa ONLY ONCE
+        out_both = self.root / "dist-both"
+        with mock.patch.object(bootstrap, "download_verified", side_effect=_counting_dl):
+            res_both = bootstrap.cmd_bundle(
+                manifest=fake_manifest,
+                skills_index=fake_skills,
+                target_platform=plat,
+                out_dir=out_both,
+                version_override="0.1.0-t2",
+                include_engines=False,
+                include_viewers=True,
+                include_skills=False,
+                include_default_pdks=False,
+                include_pdks={},
+                local_bins={},
+                local_skills={},
+                python_tags=None,
+                lite_only=False,
+                quiet=True,
+                tier="both",
+            )
+        self.assertEqual([a["tier"] for a in res_both["artifacts"]], ["lite", "core", "full"])
+        self.assertEqual(dl_counts[toa_url], 1, "Shared non-viewer tool must be downloaded only once for --tier both")
+        core_path = Path([a["path"] for a in res_both["artifacts"] if a["tier"] == "core"][0])
+        full_path = Path([a["path"] for a in res_both["artifacts"] if a["tier"] == "full"][0])
+        self.assertIn(f"-{plat}-core.", core_path.name)
+        self.assertIn(f"-{plat}-full.", full_path.name)
+
+        # 2. Requesting --profile full OR --toolbox viewers against -core bundle MUST fail loudly
+        for bad_kwargs in (
+            {"profile_name": "full", "selected_toolboxes": ["plain-core", "viewers"]},
+            {"profile_name": "custom", "selected_toolboxes": ["plain-core", "viewers"]},
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                bootstrap.cmd_install_offline(
+                    manifest=fake_manifest,
+                    skills_index=fake_skills,
+                    bundle_path=core_path,
+                    auto_detected=False,
+                    prefix=self.root / "pfx-reject",
+                    local_bins={},
+                    local_pdks={},
+                    local_skills={},
+                    skip_skills=True,
+                    skills_targets=["none"],
+                    skills_dirs=[],
+                    configure_path=False,
+                    shell_profile=None,
+                    dry_run=False,
+                    quiet=True,
+                    requested_pdks=[],
+                    **bad_kwargs,
+                )
+            msg = str(ctx.exception)
+            self.assertIn("core", msg.lower())
+            self.assertIn("toa-viewer", msg)
+            self.assertIn("-full", msg)
+
+        # 3. --tier both on viewer-less linux-aarch64 produces lite + -core ONLY and records skipped_tiers
+        out_arm = self.root / "dist-arm64"
+        with mock.patch.object(bootstrap, "download_verified", side_effect=_counting_dl):
+            res_arm = bootstrap.cmd_bundle(
+                manifest=fake_manifest,
+                skills_index=fake_skills,
+                target_platform="linux-aarch64",
+                out_dir=out_arm,
+                version_override="0.1.0-t2",
+                include_engines=False,
+                include_viewers=True,
+                include_skills=False,
+                include_default_pdks=False,
+                include_pdks={},
+                local_bins={},
+                local_skills={},
+                python_tags=None,
+                lite_only=False,
+                quiet=True,
+                tier="both",
+            )
+        self.assertEqual([a["tier"] for a in res_arm["artifacts"]], ["lite", "core"])
+        self.assertTrue(res_arm.get("skipped_tiers"))
+        self.assertEqual(res_arm["skipped_tiers"][0]["tier"], "full")
 
 
 if __name__ == "__main__":

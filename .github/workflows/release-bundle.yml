@@ -175,7 +175,7 @@ jobs:
           )
           PY
 
-      - name: Build Full Offline Bundle (${{ matrix.platform }})
+      - name: Build Core & Full Offline Bundles (${{ matrix.platform }})
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -184,7 +184,7 @@ jobs:
           set -euo pipefail
           PY_BIN="python3"
           command -v python3 >/dev/null 2>&1 || PY_BIN="python"
-          ARGS=(bundle --platform "${{ matrix.platform }}" --out "dist/${{ matrix.platform }}" --include-engines)
+          ARGS=(bundle --platform "${{ matrix.platform }}" --tier both --out "dist/${{ matrix.platform }}" --include-engines)
           if [ -n "${INPUT_VERSION}" ]; then
             ARGS+=(--version "${INPUT_VERSION}")
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
@@ -198,33 +198,113 @@ jobs:
           fi
           "${PY_BIN}" bootstrap.py "${ARGS[@]}" --json
 
-      - name: Offline install (self-detected bundle) and run smoke_test.py
+      - name: Offline install & smoke test (-core and -full bundles)
         shell: bash
         run: |
           set -euo pipefail
           PY_BIN="python3"
           command -v python3 >/dev/null 2>&1 || PY_BIN="python"
-          BUNDLE_FILE="$(ls dist/${{ matrix.platform }}/plainanalog-tools-*-${{ matrix.platform }}.${{ matrix.ext }})"
-          UNPACK_DIR="${RUNNER_TEMP}/pa-bundle-unpacked"
-          TEST_PREFIX="${RUNNER_TEMP}/pa-test-prefix"
-          rm -rf "${UNPACK_DIR}" "${TEST_PREFIX}"
-          mkdir -p "${UNPACK_DIR}"
-          if [ "${{ matrix.ext }}" = "zip" ]; then
-            "${PY_BIN}" -m zipfile -e "${BUNDLE_FILE}" "${UNPACK_DIR}"
-          else
-            tar -xzf "${BUNDLE_FILE}" -C "${UNPACK_DIR}"
+          CORE_BUNDLE="$(ls dist/${{ matrix.platform }}/plainanalog-tools-*-${{ matrix.platform }}-core.${{ matrix.ext }})"
+          FULL_BUNDLE="$(ls dist/${{ matrix.platform }}/plainanalog-tools-*-${{ matrix.platform }}-full.${{ matrix.ext }} 2>/dev/null || true)"
+
+          ARM64_PARTIAL="false"
+          if [ "${{ matrix.platform }}" = "linux-aarch64" ]; then
+            ARM64_PARTIAL="$("${PY_BIN}" -c "import json,pathlib; m=json.loads(pathlib.Path('manifest.json').read_text(encoding='utf-8')); print('false' if ('linux-aarch64' in m['tools']['rnl'].get('artifacts',{}) and 'linux-aarch64' in m['tools']['laylark'].get('artifacts',{})) else 'true')")"
           fi
-          BUNDLE_ROOT="$(find "${UNPACK_DIR}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-          # 1. Verify all 8 available manifest PDKs (and platform desktop viewers) are pre-bundled inside the Full Offline Bundle
-          "${PY_BIN}" - "${BUNDLE_ROOT}" "${{ matrix.platform }}" <<'PY'
+
+          EXPECTED_VIEWERS="$("${PY_BIN}" - "${{ matrix.platform }}" <<'PY'
+          import json, pathlib, sys
+          plat = sys.argv[1]
+          m = json.loads(pathlib.Path("manifest.json").read_text(encoding="utf-8"))
+          vids = [
+              tid for tid, spec in m["tools"].items()
+              if spec.get("category") == "viewer" and spec.get("status") == "available" and plat in (spec.get("artifacts") or {})
+          ]
+          print(len(vids))
+          PY
+          )"
+
+          # === A. Verify -core bundle (headless, zero desktop viewers, all 8 PDKs) ===
+          UNPACK_CORE="${RUNNER_TEMP}/pa-bundle-core"
+          TEST_PREFIX_CORE="${RUNNER_TEMP}/pa-test-prefix-core"
+          rm -rf "${UNPACK_CORE}" "${TEST_PREFIX_CORE}"
+          mkdir -p "${UNPACK_CORE}"
+          if [ "${{ matrix.ext }}" = "zip" ]; then
+            "${PY_BIN}" -m zipfile -e "${CORE_BUNDLE}" "${UNPACK_CORE}"
+          else
+            tar -xzf "${CORE_BUNDLE}" -C "${UNPACK_CORE}"
+          fi
+          CORE_ROOT="$(find "${UNPACK_CORE}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+
+          "${PY_BIN}" - "${CORE_ROOT}" <<'PY'
           import json, pathlib, sys
           broot = pathlib.Path(sys.argv[1])
-          plat = sys.argv[2]
+          meta = json.loads((broot / "bundle-meta.json").read_text(encoding="utf-8"))
+          assert meta.get("tier") == "core", f"Expected tier=core, got {meta.get('tier')}"
+          assert meta.get("include_viewers") is False, f"Expected include_viewers=False in -core bundle"
+          assert not (broot / "engines" / "viewers").exists(), "-core bundle must not contain engines/viewers/"
           m = json.loads((broot / "manifest.json").read_text(encoding="utf-8"))
           expected = [k for k, v in m["pdks"].items() if v.get("status") == "available"]
           present = sorted(d.name for d in (broot / "pdks").iterdir() if d.is_dir() and (d / "pdk.json").is_file())
           missing = [p for p in expected if p not in present]
-          assert not missing, f"Bundle missing expected PDKs: {missing} (present={present})"
+          assert not missing, f"-core bundle missing expected PDKs: {missing} (present={present})"
+          print(f"Verified -core bundle ({len(expected)} PDKs, 0 desktop viewers)")
+          PY
+
+          # Default install inside unpacked -core bundle (--profile core -> mock180, no GUI viewers)
+          "${PY_BIN}" "${CORE_ROOT}/bootstrap.py" install --prefix "${TEST_PREFIX_CORE}" --no-path --skills-target none --json
+          if [ "${ARM64_PARTIAL}" = "true" ]; then
+            "${PY_BIN}" bootstrap.py doctor --prefix "${TEST_PREFIX_CORE}" --json || true
+            "${PY_BIN}" _tests/smoke_test.py --prefix "${TEST_PREFIX_CORE}" --allow-missing-platform-arm64 --json
+          else
+            "${PY_BIN}" bootstrap.py doctor --prefix "${TEST_PREFIX_CORE}" --strict --json
+            "${PY_BIN}" _tests/smoke_test.py --prefix "${TEST_PREFIX_CORE}" --check-no-skills-doctor --json
+          fi
+
+          # On platforms with upstream viewers, requesting --profile full from -core MUST fail loudly
+          if [ "${EXPECTED_VIEWERS}" -gt 0 ]; then
+            if "${PY_BIN}" "${CORE_ROOT}/bootstrap.py" install --prefix "${RUNNER_TEMP}/pa-core-reject-full" --profile full --no-path --skills-target none --json; then
+              echo "error: expected --profile full against -core bundle to fail loudly" >&2
+              exit 1
+            fi
+            echo "Verified -core bundle cleanly rejects --profile full with non-zero exit status"
+          fi
+
+          # === B. Verify -full bundle (when platform has upstream viewers; skipped cleanly otherwise) ===
+          if [ "${EXPECTED_VIEWERS}" -eq 0 ]; then
+            if [ -n "${FULL_BUNDLE}" ]; then
+              echo "error: expected no duplicate -full bundle on ${{ matrix.platform }} with 0 viewers, found ${FULL_BUNDLE}" >&2
+              exit 1
+            fi
+            echo "Verified duplicate -full bundle skipped cleanly on ${{ matrix.platform }} (0 upstream viewers)"
+          else
+            if [ -z "${FULL_BUNDLE}" ]; then
+              echo "error: missing -full bundle on ${{ matrix.platform }} (${EXPECTED_VIEWERS} viewers expected)" >&2
+              exit 1
+            fi
+            UNPACK_FULL="${RUNNER_TEMP}/pa-bundle-full"
+            TEST_PREFIX_FULL="${RUNNER_TEMP}/pa-test-prefix-full"
+            rm -rf "${UNPACK_FULL}" "${TEST_PREFIX_FULL}"
+            mkdir -p "${UNPACK_FULL}"
+            if [ "${{ matrix.ext }}" = "zip" ]; then
+              "${PY_BIN}" -m zipfile -e "${FULL_BUNDLE}" "${UNPACK_FULL}"
+            else
+              tar -xzf "${FULL_BUNDLE}" -C "${UNPACK_FULL}"
+            fi
+            FULL_ROOT="$(find "${UNPACK_FULL}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+
+            "${PY_BIN}" - "${FULL_ROOT}" "${{ matrix.platform }}" <<'PY'
+          import json, pathlib, sys
+          broot = pathlib.Path(sys.argv[1])
+          plat = sys.argv[2]
+          meta = json.loads((broot / "bundle-meta.json").read_text(encoding="utf-8"))
+          assert meta.get("tier") == "full", f"Expected tier=full, got {meta.get('tier')}"
+          assert "viewers" in (meta.get("bundled_toolboxes") or []), f"Expected viewers in bundled_toolboxes: {meta.get('bundled_toolboxes')}"
+          m = json.loads((broot / "manifest.json").read_text(encoding="utf-8"))
+          expected = [k for k, v in m["pdks"].items() if v.get("status") == "available"]
+          present = sorted(d.name for d in (broot / "pdks").iterdir() if d.is_dir() and (d / "pdk.json").is_file())
+          missing = [p for p in expected if p not in present]
+          assert not missing, f"-full bundle missing expected PDKs: {missing} (present={present})"
           expected_viewers = [
               tid for tid, spec in m["tools"].items()
               if spec.get("category") == "viewer" and spec.get("status") == "available" and plat in (spec.get("artifacts") or {})
@@ -232,26 +312,23 @@ jobs:
           for vid in expected_viewers:
               vdir = broot / "engines" / "viewers" / vid
               vfiles = [p for p in vdir.iterdir() if p.is_file()] if vdir.is_dir() else []
-              assert vfiles, f"Bundle missing expected viewer '{vid}' under {vdir}"
-          print(f"Verified all {len(expected)} bundled PDKs and {len(expected_viewers)} viewers ({', '.join(expected_viewers) or 'none on ' + plat})")
+              assert vfiles, f"-full bundle missing expected viewer '{vid}' under {vdir}"
+          print(f"Verified -full bundle ({len(expected)} PDKs and {len(expected_viewers)} viewers: {', '.join(expected_viewers)})")
           PY
-          # 2. Run inside unpacked bundle with default --mode auto (--profile minimal -> mock180, no GUI viewers)
-          "${PY_BIN}" "${BUNDLE_ROOT}/bootstrap.py" install --prefix "${TEST_PREFIX}" --no-path --skills-target none --json
-          ARM64_PARTIAL="false"
-          if [ "${{ matrix.platform }}" = "linux-aarch64" ]; then
-            ARM64_PARTIAL="$("${PY_BIN}" -c "import json,pathlib; m=json.loads(pathlib.Path('manifest.json').read_text(encoding='utf-8')); print('false' if ('linux-aarch64' in m['tools']['rnl'].get('artifacts',{}) and 'linux-aarch64' in m['tools']['laylark'].get('artifacts',{})) else 'true')")"
-          fi
-          if [ "${ARM64_PARTIAL}" = "true" ]; then
-            # Upstream rnl/laylark do not yet publish linux-aarch64; verify toa, seancer, ngspice, pa-verify, mock180, and all 5 skills until upstream adds arm64
-            "${PY_BIN}" bootstrap.py doctor --prefix "${TEST_PREFIX}" --json || true
-            "${PY_BIN}" _tests/smoke_test.py --prefix "${TEST_PREFIX}" --allow-missing-platform-arm64 --json
-          else
-            "${PY_BIN}" bootstrap.py doctor --prefix "${TEST_PREFIX}" --strict --json
-            "${PY_BIN}" _tests/smoke_test.py --prefix "${TEST_PREFIX}" --check-no-skills-doctor --json
-          fi
-          # 3. Verify 100% offline --profile full install (toa/rnl/laylark viewers + sky130A + gf180mcuD with bundled SPICE models and 0 doctor warnings)
-          "${PY_BIN}" "${BUNDLE_ROOT}/bootstrap.py" install --prefix "${TEST_PREFIX}" --profile full --no-path --skills-target none --json
-          "${PY_BIN}" - "${TEST_PREFIX}" "${ARM64_PARTIAL}" "${{ matrix.platform }}" <<'PY'
+
+            # 1. Installing --profile core from -full must NOT stage desktop viewers
+            "${PY_BIN}" "${FULL_ROOT}/bootstrap.py" install --prefix "${TEST_PREFIX_FULL}" --profile core --no-path --skills-target none --json
+            "${PY_BIN}" - "${TEST_PREFIX_FULL}" <<'PY'
+          import pathlib, sys
+          pfx = pathlib.Path(sys.argv[1])
+          for vid in ("toa-viewer", "rnl-viewer", "laylark-viewer"):
+              assert not (pfx / "engines" / vid).exists(), f"--profile core from -full should not install {vid}"
+          print("Verified --profile core from -full bundle installs 0 desktop viewers")
+          PY
+
+            # 2. Installing --profile full from -full stages all viewers + sky130A/gf180mcuD models + viewer env vars
+            "${PY_BIN}" "${FULL_ROOT}/bootstrap.py" install --prefix "${TEST_PREFIX_FULL}" --profile full --no-path --skills-target none --json
+            "${PY_BIN}" - "${TEST_PREFIX_FULL}" "${ARM64_PARTIAL}" "${{ matrix.platform }}" <<'PY'
           import json, pathlib, subprocess, sys
           prefix = pathlib.Path(sys.argv[1])
           arm64_partial = sys.argv[2] == "true"
@@ -262,7 +339,7 @@ jobs:
               files = [p for p in mdir.rglob("*") if p.is_file() and p.name not in (".gitkeep", ".keep")] if mdir.is_dir() else []
               assert files, f"Offline-installed {pid} missing populated frontend/models/ at {mdir}"
           proc = subprocess.run(
-              [sys.executable, "bootstrap.py", "doctor", "--prefix", str(prefix), "--json"],
+              [sys.executable, "bootstrap.py", "doctor", "--prefix", str(prefix), "--strict", "--json"],
               capture_output=True, text=True,
           )
           rep = json.loads(proc.stdout)
@@ -274,18 +351,23 @@ jobs:
           ]
           for vid in expected_viewers:
               assert rep["tools"][vid]["status"] == "ok", f"doctor viewer {vid} not ok: {rep['tools'][vid]}"
+          if plat.startswith(("windows-", "linux-")):
+              env_txt = (prefix / ("env.ps1" if plat.startswith("windows-") else "env.sh")).read_text(encoding="utf-8")
+              for var in ("TOA_VIEWER", "RNL_VIEWER", "LAYLARK_VIEWER"):
+                  assert var in env_txt, f"Expected {var} export in env script on {plat}"
           pdk_warns = [w for w in rep["warnings"] if any(k in w for k in ("sky130A", "gf180mcuD", "frontend/models"))]
           assert not pdk_warns, f"Unexpected PDK/model warnings: {pdk_warns}"
           if not arm64_partial:
               assert rep["ok"] and not rep["warnings"], f"Expected ok=true and 0 warnings, got: ok={rep['ok']} warnings={rep['warnings']}"
-          print(f"Verified offline --profile full installation ({len(expected_viewers)} viewers + sky130A/gf180mcuD models, 0 PDK warnings)")
+          print(f"Verified offline --profile full installation ({len(expected_viewers)} viewers + sky130A/gf180mcuD models, 0 warnings)")
           PY
+          fi
 
       - name: Upload platform bundle artifact
         uses: actions/upload-artifact@v4
         with:
           name: bundle-${{ matrix.platform }}
-          path: dist/${{ matrix.platform }}/plainanalog-tools-*-${{ matrix.platform }}.${{ matrix.ext }}
+          path: dist/${{ matrix.platform }}/plainanalog-tools-*-${{ matrix.platform }}-*.${{ matrix.ext }}
 
   publish-release:
     needs: [validate, build-platform-bundle]
@@ -339,6 +421,14 @@ jobs:
           set -euo pipefail
           VER="${GITHUB_REF_NAME#v}"
           cat > "${RUNNER_TEMP}/verify-notes.md" <<EOF
+          ## Offline Bundle Tiers
+
+          | Tier | Filename Pattern | Contents |
+          |---|---|---|
+          | **Lite** | \`plainanalog-tools-${VER}-lite.zip\` | Scripts, \`manifest.json\`, and \`skills/index.json\` only (online SHA-256 download). |
+          | **Core Offline** | \`plainanalog-tools-${VER}-<platform>-core.{zip,tar.gz}\` | Self-contained headless offline bundle (\`plain-core\`, \`open-sim\`, \`open-pv\`, \`remote-eda\`, all 5 skills, all 8 open PDKs; zero desktop viewers). |
+          | **Full Offline** | \`plainanalog-tools-${VER}-<platform>-full.{zip,tar.gz}\` | Core Offline bundle plus platform desktop viewers (\`toa-viewer\`, \`rnl-viewer\`, \`laylark-viewer\`); omitted on \`linux-aarch64\` while upstream viewers are unavailable. |
+
           ## Cryptographic Verification
 
           Every release publishes \`SHA256SUMS\`, a keyless Sigstore Cosign bundle (\`SHA256SUMS.sigstore.json\`), and GitHub SLSA Build Provenance Attestations.
@@ -355,7 +445,7 @@ jobs:
             SHA256SUMS
 
           # 3. Verify GitHub SLSA Build Provenance Attestation (requires gh CLI)
-          gh attestation verify plainanalog-tools-${VER}-<platform>.tar.gz --repo ${GITHUB_REPOSITORY}
+          gh attestation verify plainanalog-tools-${VER}-<platform>-core.tar.gz --repo ${GITHUB_REPOSITORY}
           \`\`\`
           EOF
           gh release create "${GITHUB_REF_NAME}" release-assets/* \

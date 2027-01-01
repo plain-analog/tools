@@ -4,9 +4,9 @@
 
 - **Manifest Schema**: `plain-analog-tools/1`
 - **Distribution**: `plain-analog-tools` `0.1.0` (`stable`)
-- **Release Tag**: `v0.1.0-20261231`
-- **Build Date**: `2026-12-31`
-- **Updated**: `2026-12-31`
+- **Release Tag**: `v0.1.0-20270101`
+- **Build Date**: `2027-01-01`
+- **Updated**: `2027-01-01`
 - **Default Prefix**: `~/.plain-analog`
 
 ## Core Tools & Minimal Execution Engines
@@ -14,7 +14,7 @@
 | Tool | Category | Version | Format | Status | License | Upstream |
 |---|---|---|---|---|---|---|
 | `toa` | plain-text-core | `0.3.4` | `0.3` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
-| `toa-viewer` | viewer | `0.1.3` | `—` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
+| `toa-viewer` | viewer | `0.1.4` | `—` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
 | `rnl` | plain-text-core | `0.7.1` | `0.4` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
 | `rnl-viewer` | viewer | `0.7.2` | `—` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
 | `laylark` | plain-text-core | `0.2.4` | `0.2` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
@@ -41,7 +41,7 @@
 
 | PDK ID | Default Profile | Version | Status | License | Upstream |
 |---|---|---|---|---|---|
-| `mock180` | Yes (`minimal`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock180` | Yes (`core`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
 | `mock130` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
 | `mock90` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
 | `mock65` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
@@ -50,12 +50,29 @@
 | `sky130A` | Optional (`full`) | `0.3.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
 | `gf180mcuD` | Optional (`full`) | `0.3.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
 
+## Toolboxes
+
+| Toolbox | Required | Tools | Description |
+|---|---|---|---|
+| `plain-core` | Yes | `toa`, `rnl`, `laylark` | Mandatory plain-text foundation: TOA circuit object model, RNL schematic language, and Laylark procedural layout CLI. |
+| `open-sim` | Optional | `ngspice` | Minimal headless ngspice simulator with XSPICE code models and OSDI compact model plugins. |
+| `open-pv` | Optional | `pa-verify` | Local read-only headless physical verification CLI (pa-verify DRC, LVS, and 2.5D RC PEX). |
+| `remote-eda` | Optional | `seancer` | Lightweight Seancer client CLI for offloading simulation and physical verification runs to remote compute servers. |
+| `viewers` | Optional | `toa-viewer`, `rnl-viewer`, `laylark-viewer` | Optional portable desktop viewers for TOA libraries, RNL schematics, and Laylark/GDSII layouts. |
+
 ## Profiles
 
-| Profile | Tools | PDKs |
-|---|---|---|
-| `minimal` | `toa`, `rnl`, `laylark`, `seancer`, `ngspice`, `pa-verify` | `mock180` |
-| `full` | `toa`, `toa-viewer`, `rnl`, `rnl-viewer`, `laylark`, `laylark-viewer`, `seancer`, `ngspice`, `pa-verify` | `mock180`, `sky130A`, `gf180mcuD` |
+| Profile | Toolboxes | Tools | PDKs | Notes |
+|---|---|---|---|---|
+| `core` | `plain-core`, `open-sim`, `open-pv`, `remote-eda` | `toa`, `rnl`, `laylark`, `seancer`, `ngspice`, `pa-verify` | `mock180` | Default profile |
+| `full` | `plain-core`, `open-sim`, `open-pv`, `remote-eda`, `viewers` | `toa`, `toa-viewer`, `rnl`, `rnl-viewer`, `laylark`, `laylark-viewer`, `seancer`, `ngspice`, `pa-verify` | `mock180`, `sky130A`, `gf180mcuD` | Includes desktop viewers & open foundry PDKs |
+| `minimal` | `plain-core`, `open-sim`, `open-pv`, `remote-eda` | `toa`, `rnl`, `laylark`, `seancer`, `ngspice`, `pa-verify` | `mock180` | Alias of `core` |
+
+## Offline Bundle Tiers
+
+- **Lite (`plainanalog-tools-<ver>-lite.zip`)**: Manifest, `bootstrap.py`, installers, and schemas only; downloads verified upstream binaries on demand.
+- **Core Offline Bundle (`plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}`)**: Self-contained headless offline bundle (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, and all 8 complete open PDKs; excludes desktop GUI viewers).
+- **Full Offline Bundle (`plainanalog-tools-<ver>-<platform>-full.{zip,tar.gz}`)**: Everything in `core` plus all platform-available desktop viewers (`toa-viewer`, `rnl-viewer`, `laylark-viewer`) for air-gapped `--profile full` installation (omitted on platforms without upstream desktop viewer builds such as `linux-aarch64`).
 
 ## Minimal Engine Packaging Notes
 

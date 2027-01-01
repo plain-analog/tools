@@ -6,19 +6,20 @@ Zero-human-touch, deterministic bootstrap playbook for AI coding agents setting 
 
 - **Zero pip dependencies**: `bootstrap.py` uses Python 3.9+ standard library only.
 - **Mandatory SHA-256 verification**: Every downloaded upstream tool archive, engine wheel, and skill archive (as well as every file in an offline bundle via `BUNDLE-SHA256SUMS`) is SHA-256 verified before extraction.
-- **Machine-readable output**: Pass `--json` to `verify-manifest`, `install`, `install-skills`, `doctor`, `env`, and `uninstall` to receive clean JSON on `stdout`.
-- **Self-detecting offline bundles**: Default `--mode auto` automatically installs offline when invoked inside an extracted Full Offline Bundle directory, or online when invoked from a Lite/Git checkout.
-- **Zero GUI required**: All minimal-profile tools, engines, and skills run 100% headlessly. Passing `--profile full` optionally adds TOA Viewer, RNL Viewer, and Laylark Viewer under `<prefix>/engines/<viewer>/` alongside `sky130A` and `gf180mcuD`.
+- **Machine-readable output**: Pass `--json` to `list-toolboxes`, `verify-manifest`, `install`, `upgrade`, `install-skills`, `doctor`, `env`, and `uninstall` to receive clean JSON on `stdout`.
+- **Self-detecting offline bundles**: Default `--mode auto` automatically installs offline when invoked inside an extracted Core (`-core`) or Full (`-full`) Offline Bundle directory, or online when invoked from a Lite/Git checkout. Requesting `--profile full` or `--toolbox viewers` against a viewer-less `-core` offline bundle fails loudly with a non-zero exit code instead of half-installing.
+- **Modular toolboxes & zero GUI required by default**: Default `--profile core` (`--profile minimal` is a compatibility alias) runs 100% headlessly (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, `mock180`). Select custom atomic toolboxes with `--toolbox` (always auto-enforcing required `plain-core`) or pass `--profile full` to add TOA Viewer, RNL Viewer, and Laylark Viewer under `<prefix>/engines/<viewer>/` alongside `sky130A` and `gf180mcuD`.
 
 ---
 
-## Step 1: Verify Manifest & Skills Index
+## Step 1: Verify Manifest & Inspect Toolboxes
 
 ```bash
 python3 bootstrap.py verify-manifest --json
+python3 bootstrap.py list-toolboxes --json
 ```
 
-Require `"ok": true` before continuing.
+Require `"ok": true` from `verify-manifest` before continuing. `list-toolboxes --json` emits `plain-analog-toolboxes/1` listing all 5 toolboxes (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, `viewers`), profiles (`core`, `full`, `minimal`), download estimates, and all 8 open PDKs.
 
 ---
 
@@ -30,7 +31,7 @@ Choose a target prefix outside any Git working tree (default `~/.plain-analog`, 
 
 ```bash
 python3 bootstrap.py install \
-  --profile minimal \
+  --profile core \
   --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}" \
   --skills-target auto \
   --json
@@ -38,27 +39,44 @@ python3 bootstrap.py install \
 
 If running in a sandboxed/ephemeral CI container where you should not modify user shell profiles or Windows Registry `Path`, append `--no-path`.
 
-### Option B — Selecting Extra Open PDKs or Custom Local Overrides
+### Option B — Modular Toolboxes, Extra Open PDKs, or Custom Local Overrides
 
-All 4 core point tools (`toa`, `rnl`, `laylark`, `seancer`), both minimal engines (`ngspice`, `pa-verify`), all 5 skills, and the default `mock180` PDK install online with zero overrides. To add extra open PDK packs or test custom local checkouts (`--local-pdk`, `--local-bin`, `--local-skill`):
+Install only the toolboxes you need (required `plain-core` is automatically included; `--pdk none` skips open PDKs), overlay viewers onto `core`, or select extra open PDKs / local overrides (`--local-pdk`, `--local-bin`, `--local-skill`):
 
 ```bash
+# Minimal remote-EDA setup (plain-core + seancer, zero local engines, zero open PDKs)
 python3 bootstrap.py install \
-  --profile minimal \
+  --toolbox plain-core,remote-eda \
+  --pdk none \
+  --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}" \
+  --skills-target auto \
+  --json
+
+# Core headless flow + desktop viewers (keeps mock180 only)
+python3 bootstrap.py install \
+  --profile core \
+  --toolbox viewers \
+  --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}" \
+  --skills-target auto \
+  --json
+
+# Core profile + extra open foundry PDKs
+python3 bootstrap.py install \
+  --profile core \
   --pdk mock180,sky130A,gf180mcuD \
   --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}" \
   --skills-target auto \
   --json
 ```
 
-### Option C — Explicit Offline Bundle Archive
+### Option C — Explicit Offline Bundle Archive (`-core` or `-full`)
 
-Download a platform bundle from [GitHub Releases](https://github.com/plain-analog/tools/releases) (milestone `vX.Y.Z` or latest dated rolling build `vX.Y.Z-YYYYMMDD`) and verify its digest (`sha256sum -c --ignore-missing SHA256SUMS`), optional Sigstore Cosign bundle (`cosign verify-blob --bundle SHA256SUMS.sigstore.json ...`), or GitHub SLSA provenance (`gh attestation verify <archive> --repo plain-analog/tools`) before installing:
+Download a platform bundle from [GitHub Releases](https://github.com/plain-analog/tools/releases) (`-core` for headless installs, or `-full` when desktop viewers are required; milestone `vX.Y.Z` or latest dated rolling build `vX.Y.Z-YYYYMMDD`) and verify its digest (`sha256sum -c --ignore-missing SHA256SUMS`), optional Sigstore Cosign bundle (`cosign verify-blob --bundle SHA256SUMS.sigstore.json ...`), or GitHub SLSA provenance (`gh attestation verify <archive> --repo plain-analog/tools`) before installing:
 
 ```bash
 python3 bootstrap.py install \
   --mode offline \
-  --bundle /path/to/plainanalog-tools-<ver>-<platform>.tar.gz \
+  --bundle /path/to/plainanalog-tools-<ver>-<platform>-core.tar.gz \
   --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}" \
   --skills-target auto \
   --json
@@ -67,7 +85,7 @@ python3 bootstrap.py install \
 ### Dry Run (Zero Writes / Zero Downloads)
 
 ```bash
-python3 bootstrap.py install --profile minimal --dry-run --json
+python3 bootstrap.py install --profile core --dry-run --json
 ```
 
 ---
@@ -122,12 +140,12 @@ python3 bootstrap.py doctor --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}"
 ```
 
 Response conforms to `schemas/doctor-v1.schema.json` (`"schema": "plain-analog-doctor/1"`). Confirm:
-1. `"ok": true`.
-2. `tools.toa.status == "ok"` (`details.subtools_found == 9`), `tools.rnl.status == "ok"`, `tools.laylark.status == "ok"`, `tools.seancer.status == "ok"`.
-3. `tools.ngspice.status == "ok"` (`details.spinit_present == true`, `codemodels_count >= 7`).
-4. `tools["pa-verify"].status == "ok"` (`drc_region_engine`, `lvs_layout_to_netlist`, `lvs_netlist_comparer`, `pex_engine_available` all `true`, plus `strmrun.ok == true` when `pv-engine` is installed).
-5. `skills["plain-analog"].status == "ok"`, `skills.toa.status == "ok"`, `skills.rnl.status == "ok"`, `skills.laylark.status == "ok"`, `skills.seancer.status == "ok"` (`details.install_name == "seancer-client"`), plus expected `deployed_targets` (if the prefix was installed with `--no-skills`, `doctor` automatically marks uninstalled skills `"skipped"` and returns `"ok": true`; pass `--ignore-skills` to force skipping under `--strict`, or run `bootstrap.py install-skills` later to enable skills).
-6. `pdks.mock180.status == "ok"` (`schema == "plain-analog-pdk/1"`).
+1. `"ok": true` (top-level `profile` and `toolboxes` report the installed modular configuration; unselected optional toolboxes, their tool-bound skills, and unselected PDKs report `"status": "skipped"` cleanly even under `--strict`).
+2. `tools.toa.status == "ok"` (`details.subtools_found == 9`), `tools.rnl.status == "ok"`, `tools.laylark.status == "ok"`, and (when `remote-eda` is installed) `tools.seancer.status == "ok"`.
+3. When `open-sim` is installed: `tools.ngspice.status == "ok"` (`details.spinit_present == true`, `codemodels_count >= 7`).
+4. When `open-pv` is installed: `tools["pa-verify"].status == "ok"` (`drc_region_engine`, `lvs_layout_to_netlist`, `lvs_netlist_comparer`, `pex_engine_available` all `true`, plus `strmrun.ok == true` when `pv-engine` is installed).
+5. `skills["plain-analog"].status == "ok"` plus `"ok"` for each skill whose tool is in the installed toolboxes (`toa`, `rnl`, `laylark`, and `seancer` with `details.install_name == "seancer-client"` when `remote-eda` is selected), plus expected `deployed_targets` (if installed with `--no-skills`, `doctor` marks skills `"skipped"` and returns `"ok": true`; pass `--ignore-skills` under `--strict`, or run `bootstrap.py install-skills` later).
+6. Installed PDKs report `"status": "ok"` (`schema == "plain-analog-pdk/1"`), while `mock180` reports `"skipped"` if installed with `--pdk none`.
 
 ---
 
@@ -141,9 +159,9 @@ Verifies manifest integrity, `COMPATIBILITY.md` sync, `doctor --json` schema, al
 
 ---
 
-## Step 7: Upgrading In Place
+## Step 7: Upgrading In Place or Adding Toolboxes
 
-When newer pinned tools, engines, PDKs, or skills are published, upgrade an existing prefix in place without losing your chosen profile or creating unexpected skill targets:
+When newer pinned tools, engines, PDKs, or skills are published — or when expanding a minimal prefix with additional toolboxes — upgrade in place without losing your chosen profile/toolboxes or creating unexpected skill targets:
 
 ```bash
 # Online rolling upgrade (from a cloned plain-analog/tools checkout)
@@ -152,15 +170,22 @@ python3 /path/to/plain-analog-tools/bootstrap.py upgrade \
   --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}" \
   --json
 
-# Offline bundle upgrade
+# Incrementally add extra toolboxes (e.g. open-sim,open-pv or viewers) to an existing prefix
+python3 /path/to/plain-analog-tools/bootstrap.py upgrade \
+  --toolbox viewers \
+  --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}" \
+  --json
+
+# Offline bundle upgrade (-core for headless, or -full when viewers are needed)
 python3 bootstrap.py upgrade \
-  --bundle /path/to/plainanalog-tools-<ver>-<platform>.tar.gz \
+  --bundle /path/to/plainanalog-tools-<ver>-<platform>-core.tar.gz \
   --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}" \
   --json
 ```
 
 - Reuses verified downloads in `<prefix>/.cache` (matched by filename and SHA-256).
-- Preserves your prior `--profile` (`minimal` or `full`) from `<prefix>/installed.json` and prior `--no-path` choice.
+- Preserves your prior `profile` (`core`, `full`, or `custom`; legacy `minimal` maps cleanly to `core`), `toolboxes`, `--pdk none` choice, and `--no-path` setting from `<prefix>/installed.json`.
+- Passing `--toolbox <ids>` without `--profile` during `upgrade` incrementally appends those toolboxes to your existing set.
 - Refreshes only existing managed skill target directories recorded in `<prefix>/skills/deployed.json` (skipping deleted or unmanaged directories).
 - Stages and swaps upgraded viewers (`engines/<viewer>/`) and PDKs (`pdks/<id>/`) cleanly so stale files from previous versions never linger.
 

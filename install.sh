@@ -1,9 +1,15 @@
 #!/usr/bin/env sh
 # One-click PlainAnalog Tools installer for Linux and macOS (POSIX sh).
-# Auto-detects extracted Full Offline Bundles vs. Lite/Git checkouts,
-# installs tools + engines + skills, writes <prefix>/env.sh, and idempotently
-# configures your shell profile (~/.zshrc, ~/.bashrc, or ~/.profile) by default.
-# Pass --no-path to opt out of shell profile modification.
+# Auto-detects extracted Core/Full Offline Bundles vs. Lite/Git checkouts,
+# installs selected toolboxes + engines + skills + PDKs (defaults to --profile core),
+# writes <prefix>/env.sh, and idempotently configures your shell profile
+# (~/.zshrc, ~/.bashrc, or ~/.profile) by default.
+#
+# Common flags passed straight through to bootstrap.py install:
+#   --profile core|full|minimal   Select preset tier (default: core; minimal aliases core)
+#   --toolbox <ids|all>           Select atomic toolboxes (plain-core,open-sim,open-pv,remote-eda,viewers)
+#   --pdk <ids|all|none>          Select open PDK packs or 'none'
+#   --no-path                     Opt out of shell profile modification
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"

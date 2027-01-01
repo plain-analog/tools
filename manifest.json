@@ -4,12 +4,12 @@
     "name": "plain-analog-tools",
     "version": "0.1.0",
     "channel": "stable",
-    "updated_at": "2026-12-31",
+    "updated_at": "2027-01-01",
     "default_prefix": "~/.plain-analog",
     "repository": "https://github.com/plain-analog/tools",
     "license": "MIT",
-    "build_date": "2026-12-31",
-    "release_tag": "v0.1.0-20261231"
+    "build_date": "2027-01-01",
+    "release_tag": "v0.1.0-20270101"
   },
   "platforms": [
     "windows-x86_64",
@@ -18,9 +18,61 @@
     "macos-arm64",
     "macos-x86_64"
   ],
+  "toolboxes": {
+    "plain-core": {
+      "name": "Plain-Text Core",
+      "description": "Mandatory plain-text foundation: TOA circuit object model, RNL schematic language, and Laylark procedural layout CLI.",
+      "required": true,
+      "tools": [
+        "toa",
+        "rnl",
+        "laylark"
+      ]
+    },
+    "open-sim": {
+      "name": "Open SPICE Simulator",
+      "description": "Minimal headless ngspice simulator with XSPICE code models and OSDI compact model plugins.",
+      "required": false,
+      "tools": [
+        "ngspice"
+      ]
+    },
+    "open-pv": {
+      "name": "Open Physical Verification",
+      "description": "Local read-only headless physical verification CLI (pa-verify DRC, LVS, and 2.5D RC PEX).",
+      "required": false,
+      "tools": [
+        "pa-verify"
+      ]
+    },
+    "remote-eda": {
+      "name": "Remote EDA Scheduler",
+      "description": "Lightweight Seancer client CLI for offloading simulation and physical verification runs to remote compute servers.",
+      "required": false,
+      "tools": [
+        "seancer"
+      ]
+    },
+    "viewers": {
+      "name": "Desktop Interactive Viewers",
+      "description": "Optional portable desktop viewers for TOA libraries, RNL schematics, and Laylark/GDSII layouts.",
+      "required": false,
+      "tools": [
+        "toa-viewer",
+        "rnl-viewer",
+        "laylark-viewer"
+      ]
+    }
+  },
   "profiles": {
-    "minimal": {
-      "description": "Headless end-to-end open AMS flow: all four plain-text core CLIs (toa, rnl, laylark, seancer), minimal ngspice simulator, read-only pa-verify physical verification CLI, and the synthetic mock180 reference PDK. Remote server use via seancer remains optional.",
+    "core": {
+      "description": "Default headless end-to-end open AMS flow: plain-core (toa, rnl, laylark), open-sim (ngspice), open-pv (pa-verify), remote-eda (seancer), and the synthetic mock180 reference PDK. Remote server use via seancer remains optional.",
+      "toolboxes": [
+        "plain-core",
+        "open-sim",
+        "open-pv",
+        "remote-eda"
+      ],
       "tools": [
         "toa",
         "rnl",
@@ -34,7 +86,14 @@
       ]
     },
     "full": {
-      "description": "Complete open AMS distribution adding optional TOA, RNL & Laylark Desktop Viewers and open PDK packs (mock180, sky130A, gf180mcuD; plus optional synthetic packs mock130, mock90, mock65, mock40, mock28 via --pdk).",
+      "description": "Complete open AMS distribution adding the desktop viewers toolbox (TOA, RNL & Laylark Desktop Viewers) and open PDK packs (mock180, sky130A, gf180mcuD; plus optional synthetic packs mock130, mock90, mock65, mock40, mock28 via --pdk).",
+      "toolboxes": [
+        "plain-core",
+        "open-sim",
+        "open-pv",
+        "remote-eda",
+        "viewers"
+      ],
       "tools": [
         "toa",
         "toa-viewer",
@@ -50,6 +109,27 @@
         "mock180",
         "sky130A",
         "gf180mcuD"
+      ]
+    },
+    "minimal": {
+      "alias_of": "core",
+      "description": "Compatibility alias of 'core': headless end-to-end open AMS flow (plain-core, open-sim, open-pv, remote-eda) and the synthetic mock180 reference PDK.",
+      "toolboxes": [
+        "plain-core",
+        "open-sim",
+        "open-pv",
+        "remote-eda"
+      ],
+      "tools": [
+        "toa",
+        "rnl",
+        "laylark",
+        "seancer",
+        "ngspice",
+        "pa-verify"
+      ],
+      "pdks": [
+        "mock180"
       ]
     }
   },
@@ -173,39 +253,39 @@
       "license": "MIT",
       "upstream_repo": "true-openaccess/toa",
       "homepage": "https://github.com/true-openaccess/toa",
-      "version": "0.1.3",
-      "release_tag": "viewer-v0.1.3",
-      "checksums_url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.3/SHA256SUMS.txt",
+      "version": "0.1.4",
+      "release_tag": "viewer-v0.1.4",
+      "checksums_url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.4/SHA256SUMS.txt",
       "binaries": [],
       "notes": "Optional desktop GUI artifact included only in the 'full' profile; headless flows do not require it.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.3/TOA-Viewer-0.1.3-windows-x64.exe",
-          "filename": "TOA-Viewer-0.1.3-windows-x64.exe",
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.4/TOA-Viewer-0.1.4-windows-x64.exe",
+          "filename": "TOA-Viewer-0.1.4-windows-x64.exe",
           "archive_type": "raw",
-          "size": 6884352,
-          "sha256": "f34a65f75f21bb469ee732d985aa51195edadba4ea41523f8a186302b03e9d27"
+          "size": 6900736,
+          "sha256": "e02c4e593c4ee9e2591377e70286061be866c03c6a91c5a4c4f72d5d6c0bb0b9"
         },
         "linux-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.3/TOA-Viewer-0.1.3-linux-x86_64.AppImage",
-          "filename": "TOA-Viewer-0.1.3-linux-x86_64.AppImage",
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.4/TOA-Viewer-0.1.4-linux-x86_64.AppImage",
+          "filename": "TOA-Viewer-0.1.4-linux-x86_64.AppImage",
           "archive_type": "raw",
-          "size": 82090488,
-          "sha256": "dc8413bd4df8b7c8a07330b48e6463755d3958eb0c102353a99a2baa3bc71b4e"
+          "size": 82098680,
+          "sha256": "20c8c05384b5f1a1720dbc6c384d4f0543152a9ea7fe6f4fb5e67353d006ccdb"
         },
         "macos-arm64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.3/TOA-Viewer-0.1.3-macos-arm64.dmg",
-          "filename": "TOA-Viewer-0.1.3-macos-arm64.dmg",
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.4/TOA-Viewer-0.1.4-macos-arm64.dmg",
+          "filename": "TOA-Viewer-0.1.4-macos-arm64.dmg",
           "archive_type": "raw",
-          "size": 2897276,
-          "sha256": "0b8d1efd1614c8d24074ad8b08d221949ab561f69ac2667e5eca514c284a9960"
+          "size": 2904416,
+          "sha256": "08e8b27882e21c3bd02042a26ac9da6f62158a0d2f18d7eb29649a1188629238"
         },
         "macos-x86_64": {
-          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.3/TOA-Viewer-0.1.3-macos-x86_64.dmg",
-          "filename": "TOA-Viewer-0.1.3-macos-x86_64.dmg",
+          "url": "https://github.com/true-openaccess/toa/releases/download/viewer-v0.1.4/TOA-Viewer-0.1.4-macos-x86_64.dmg",
+          "filename": "TOA-Viewer-0.1.4-macos-x86_64.dmg",
           "archive_type": "raw",
-          "size": 3202912,
-          "sha256": "13862d1fc097b64e43c512c0c8c302319f1c54652c3d53d127fb73cfd485ad77"
+          "size": 3209784,
+          "sha256": "2e43aafc01d6805d9f4c548497ef7f344e2231803579af389070af2fc18afa53"
         }
       }
     },

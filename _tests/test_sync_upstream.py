@@ -391,7 +391,9 @@ class SyncUpstreamTests(unittest.TestCase):
         notes = sync_upstream.render_release_notes_markdown(report)
         self.assertIn(f"# PlainAnalog Tools v{base_ver}-20261228", notes)
         self.assertIn(f"| `toa` | `{old_toa_tag}` | `{toa_tag}` |", notes)
-        self.assertIn(f"plainanalog-tools-{base_ver}-20261228-<platform>.tar.gz", notes)
+        self.assertIn(f"plainanalog-tools-{base_ver}-20261228-<platform>-core.{{zip,tar.gz}}", notes)
+        self.assertIn(f"plainanalog-tools-{base_ver}-20261228-<platform>-full.{{zip,tar.gz}}", notes)
+        self.assertIn(f"plainanalog-tools-{base_ver}-20261228-<platform>-core.tar.gz", notes)
         self.assertIn("cosign verify-blob", notes)
         self.assertIn("gh attestation verify", notes)
 

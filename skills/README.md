@@ -2,18 +2,18 @@
 
 PlainAnalog provides a deterministic, SHA-256-verified skill suite aligned to the exact tool versions pinned in `manifest.json`:
 
-- The master **`plain-analog`** workflow skill is shipped directly in [skills/plain-analog/SKILL.md](plain-analog/SKILL.md).
-- All four upstream tool skills (**`toa`**, **`rnl`**, **`laylark`**, **`seancer`** -> installed directory **`seancer-client`**) are indexed in [skills/index.json](index.json) (`plain-analog-skills/1`) with pinned upstream release/tag archives and SHA-256 checksums, fetched and verified automatically by `bootstrap.py install` and `bootstrap.py install-skills`, and pre-staged inside every Full Offline Bundle.
+- The master **`plain-analog`** workflow skill is shipped directly in [skills/plain-analog/SKILL.md](plain-analog/SKILL.md) and always installs (unless `--no-skills`).
+- All four upstream tool skills (**`toa`**, **`rnl`**, **`laylark`**, **`seancer`** -> installed directory **`seancer-client`**) are indexed in [skills/index.json](index.json) (`plain-analog-skills/1`) with pinned upstream release/tag archives and SHA-256 checksums, fetched and verified automatically by `bootstrap.py install` (filtered to match your selected toolboxes) and `bootstrap.py install-skills`, and pre-staged inside every Core and Full Offline Bundle.
 
 ## Indexed Skills
 
 | Skill Key | Installed Dir (`SKILL.md` `name`) | Pinned Version | Status | Source |
 |---|---|---|---|---|
-| `plain-analog` | `plain-analog` | `0.1.0` (`v0.1.0-20261228.2`) | **available** | Bundled locally (`skills/plain-analog/SKILL.md`) |
-| `toa` | `toa` | `0.3.1` (`v0.3.1`) | **available** | Verified upstream archive (`true-openaccess/toa` `v0.3.1`, `skills/toa/`) |
-| `rnl` | `rnl` | `0.7.0` (`core-v0.7.0`) | **available** | Verified upstream archive (`rich-netlist/rnl` `core-v0.7.0`, `skills/rnl/`) |
-| `laylark` | `laylark` | `0.2.1` (`core-v0.2.1`) | **available** | Verified upstream archive (`layout-lark/laylark` `core-v0.2.1`, `skills/laylark/`) |
-| `seancer` | `seancer-client` | `0.3.1` (`client/v0.3.1`) | **available** | Official release asset (`seancer-client-skill-v0.3.1.tar.gz`) |
+| `plain-analog` | `plain-analog` | `0.1.0` (`v0.1.0-20270101`) | **available** | Bundled locally (`skills/plain-analog/SKILL.md`) |
+| `toa` | `toa` | `0.3.4` (`v0.3.4`) | **available** | Verified upstream archive (`true-openaccess/toa` `v0.3.4`, `skills/toa/`) |
+| `rnl` | `rnl` | `0.7.1` (`core-v0.7.1`) | **available** | Verified upstream archive (`rich-netlist/rnl` `core-v0.7.1`, `skills/rnl/`) |
+| `laylark` | `laylark` | `0.2.4` (`core-v0.2.4`) | **available** | Verified upstream archive (`layout-lark/laylark` `core-v0.2.4`, `skills/laylark/`) |
+| `seancer` | `seancer-client` | `0.4.2` (`client/v0.4.2`) | **available** | Official release asset (`seancer-client-skill-v0.4.2.tar.gz`) |
 
 ## Installing & Syncing Skills to Coding Agents
 

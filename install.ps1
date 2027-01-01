@@ -2,16 +2,19 @@
 .SYNOPSIS
     One-click PlainAnalog Tools installer for Windows PowerShell 5.1+.
 .DESCRIPTION
-    Auto-detects whether it is running inside an extracted Full Offline Bundle
-    (offline install) or a Lite/Git checkout (online install), verifies SHA-256
-    digests, installs tools + engines + skills, writes <prefix>\env.ps1, and
-    idempotently configures User PATH + PLAIN_ANALOG_HOME by default.
+    Auto-detects whether it is running inside an extracted Core/Full Offline
+    Bundle (offline install) or a Lite/Git checkout (online install), verifies
+    SHA-256 digests, installs selected toolboxes + engines + skills + PDKs,
+    writes <prefix>\env.ps1, and idempotently configures User PATH +
+    PLAIN_ANALOG_HOME by default.
 .EXAMPLE
     .\install.ps1
 .EXAMPLE
-    .\install.ps1 -NoPath -Prefix C:\plain-analog
+    .\install.ps1 -Profile full
 .EXAMPLE
-    .\install.ps1 -Mode offline -Bundle .\plainanalog-tools-0.1.0-windows-x86_64.zip
+    .\install.ps1 -Toolbox plain-core,remote-eda -Pdk none -NoPath -Prefix C:\plain-analog
+.EXAMPLE
+    .\install.ps1 -Mode offline -Bundle .\plainanalog-tools-0.1.0-windows-x86_64-core.zip
 #>
 [CmdletBinding()]
 param(
@@ -20,8 +23,10 @@ param(
 
     [string]$Bundle = "",
 
-    [ValidateSet("minimal", "full")]
-    [string]$Profile = "minimal",
+    [ValidateSet("", "core", "minimal", "full")]
+    [string]$Profile = "",
+
+    [string[]]$Toolbox = @(),
 
     [string]$Pdk = "",
 
@@ -87,8 +92,16 @@ if ([string]::IsNullOrWhiteSpace($resolvedPrefix)) {
 
 $pyArgs = @()
 $pyArgs += $py.PrefixArgs
-$pyArgs += @($bootstrap, "install", "--mode", $Mode, "--profile", $Profile, "--prefix", $resolvedPrefix)
+$pyArgs += @($bootstrap, "install", "--mode", $Mode, "--prefix", $resolvedPrefix)
 
+if (-not [string]::IsNullOrWhiteSpace($Profile)) {
+    $pyArgs += @("--profile", $Profile)
+}
+foreach ($item in $Toolbox) {
+    if (-not [string]::IsNullOrWhiteSpace($item)) {
+        $pyArgs += @("--toolbox", $item)
+    }
+}
 if (-not [string]::IsNullOrWhiteSpace($Bundle)) {
     $pyArgs += @("--bundle", $Bundle)
 }

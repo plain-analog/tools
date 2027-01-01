@@ -8,6 +8,7 @@
     "schema",
     "distribution",
     "platforms",
+    "toolboxes",
     "profiles",
     "tools",
     "pdks"
@@ -53,14 +54,27 @@
         ]
       }
     },
+    "toolboxes": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/toolboxEntry"
+      }
+    },
     "profiles": {
       "type": "object",
-      "required": ["minimal", "full"],
+      "required": ["core", "full"],
       "additionalProperties": {
         "type": "object",
         "required": ["description", "tools", "pdks"],
         "properties": {
           "description": { "type": "string" },
+          "alias_of": { "type": "string", "minLength": 1 },
+          "toolboxes": {
+            "type": "array",
+            "items": { "type": "string" },
+            "uniqueItems": true
+          },
           "tools": {
             "type": "array",
             "items": { "type": "string" },
@@ -119,6 +133,22 @@
         },
         "source_ref": { "type": "string" },
         "system_install_hint": { "type": "string" }
+      }
+    },
+    "toolboxEntry": {
+      "type": "object",
+      "required": ["name", "description", "required", "tools"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "required": { "type": "boolean" },
+        "tools": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "notes": { "type": "string" }
       }
     },
     "toolEntry": {

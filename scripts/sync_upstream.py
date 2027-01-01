@@ -1123,6 +1123,14 @@ def render_release_notes_markdown(report: Dict[str, Any], repo_slug: str = "plai
         lines.append("")
 
     lines.extend([
+        "## Offline Bundle Tiers",
+        "",
+        "| Tier | Filename Pattern | Contents |",
+        "|---|---|---|",
+        f"| **Lite** | `plainanalog-tools-{ver}-lite.zip` | Scripts, `manifest.json`, and `skills/index.json` only (downloads selected toolboxes online with SHA-256 verification). |",
+        f"| **Core Offline** | `plainanalog-tools-{ver}-<platform>-core.{{zip,tar.gz}}` | Self-contained headless offline bundle (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, all 8 open PDKs; zero desktop viewers). |",
+        f"| **Full Offline** | `plainanalog-tools-{ver}-<platform>-full.{{zip,tar.gz}}` | Core Offline bundle plus platform desktop viewers (`toa-viewer`, `rnl-viewer`, `laylark-viewer`); omitted on `linux-aarch64` while upstream viewers are unavailable. |",
+        "",
         "## Cryptographic Verification",
         "",
         "Every release publishes `SHA256SUMS`, a keyless Sigstore Cosign bundle (`SHA256SUMS.sigstore.json`), and GitHub SLSA Build Provenance Attestations.",
@@ -1139,7 +1147,7 @@ def render_release_notes_markdown(report: Dict[str, Any], repo_slug: str = "plai
         "  SHA256SUMS",
         "",
         "# 3. Verify GitHub SLSA Build Provenance Attestation (requires gh CLI)",
-        f"gh attestation verify plainanalog-tools-{ver}-<platform>.tar.gz --repo {repo_slug}",
+        f"gh attestation verify plainanalog-tools-{ver}-<platform>-core.tar.gz --repo {repo_slug}",
         "```",
         "",
     ])

@@ -31,6 +31,8 @@ from typing import Any, Dict, List, Optional, Tuple
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = SCRIPT_DIR / "manifest.json"
 DEFAULT_SKILLS_INDEX = SCRIPT_DIR / "skills" / "index.json"
+DEFAULT_PROFILE = "core"
+TOOLBOXES_SCHEMA = "plain-analog-toolboxes/1"
 MANIFEST_SCHEMA = "plain-analog-tools/1"
 DOCTOR_SCHEMA = "plain-analog-doctor/1"
 PDK_SCHEMA = "plain-analog-pdk/1"
@@ -1965,6 +1967,7 @@ def install_skills_into_prefix(
     cache_dir: Path,
     dry_run: bool,
     quiet: bool,
+    selected_tools: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     skills_root = prefix / "skills"
     installed: Dict[str, Any] = {}
@@ -1993,6 +1996,7 @@ def install_skills_into_prefix(
         if extra not in ordered_names:
             ordered_names.append(extra)
 
+    selected_tools_set = set(selected_tools) if selected_tools is not None else None
     skill_dir_names: Dict[str, str] = {}
     for sname in ordered_names:
         spec = skill_entries.get(sname, {})
@@ -2000,6 +2004,22 @@ def install_skills_into_prefix(
         dir_name = skill_install_name(sname, spec)
         skill_dir_names[sname] = dir_name
         dst_dir = skills_root / dir_name
+
+        bound_tool = spec.get("tool")
+        if (
+            selected_tools_set is not None
+            and isinstance(bound_tool, str)
+            and bound_tool.strip()
+            and bound_tool not in selected_tools_set
+            and sname not in normalized_local_skills
+        ):
+            actions.append({
+                "skill": sname,
+                "install_name": dir_name,
+                "action": "skip_unselected_toolbox",
+                "tool": bound_tool,
+            })
+            continue
 
         if sname in normalized_local_skills:
             actions.append({
@@ -2139,7 +2159,7 @@ def install_skills_into_prefix(
     effective_targets = resolve_effective_skill_targets(skills_targets, skills_dirs, dry_run)
     target_dirs = resolve_skill_target_dirs(effective_targets, skills_dirs)
     installed_names = list(installed.keys()) if not dry_run else [
-        a["skill"] for a in actions if a["action"] not in ("skip_upcoming", "missing_in_bundle", "skip_no_source")
+        a["skill"] for a in actions if a["action"] not in ("skip_upcoming", "missing_in_bundle", "skip_no_source", "skip_unselected_toolbox")
     ]
     deployed_map, sync_warnings = sync_skills_to_targets(
         prefix,
@@ -2163,6 +2183,391 @@ def install_skills_into_prefix(
         "deployed_targets": deployed_map,
         "warnings": warnings,
     }
+
+
+# ---------------------------------------------------------------------------
+# Toolboxes & profile resolution helpers
+# ---------------------------------------------------------------------------
+
+
+def normalize_profile_name(manifest: Dict[str, Any], profile_name: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """Resolve profile aliases (e.g. 'minimal' -> 'core'). Returns (canonical_name, alias_from)."""
+    if not profile_name:
+        return None, None
+    profiles = manifest.get("profiles") or {}
+    if profile_name == "custom":
+        return "custom", None
+    spec = profiles.get(profile_name)
+    if not isinstance(spec, dict):
+        raise RuntimeError(f"Unknown profile {profile_name!r}; expected one of {list(profiles.keys())}")
+    alias_of = spec.get("alias_of")
+    if isinstance(alias_of, str) and alias_of in profiles:
+        return alias_of, profile_name
+    return profile_name, None
+
+
+def default_profile_name(manifest: Dict[str, Any]) -> str:
+    profiles = manifest.get("profiles") or {}
+    if DEFAULT_PROFILE in profiles:
+        return DEFAULT_PROFILE
+    if "minimal" in profiles:
+        return "minimal"
+    return next(iter(profiles.keys()), DEFAULT_PROFILE)
+
+
+def parse_toolbox_tokens(raw_items: Optional[List[str]]) -> List[str]:
+    out: List[str] = []
+    for raw in raw_items or []:
+        for tok in str(raw).split(","):
+            t = tok.strip()
+            if t and t not in out:
+                out.append(t)
+    return out
+
+
+def tool_to_toolbox_map(manifest: Dict[str, Any]) -> Dict[str, str]:
+    mapping: Dict[str, str] = {}
+    for tb_id, tb_spec in (manifest.get("toolboxes") or {}).items():
+        if isinstance(tb_spec, dict):
+            for tid in tb_spec.get("tools") or []:
+                mapping.setdefault(tid, tb_id)
+    return mapping
+
+
+def get_required_toolboxes(manifest: Dict[str, Any]) -> List[str]:
+    return [
+        tb_id
+        for tb_id, tb_spec in (manifest.get("toolboxes") or {}).items()
+        if isinstance(tb_spec, dict) and bool(tb_spec.get("required", False))
+    ]
+
+
+def get_profile_toolboxes(manifest: Dict[str, Any], profile_name: str) -> List[str]:
+    profiles = manifest.get("profiles") or {}
+    canon, _ = normalize_profile_name(manifest, profile_name)
+    prof = profiles.get(canon or profile_name) or {}
+    if isinstance(prof.get("toolboxes"), list) and prof["toolboxes"]:
+        return list(prof["toolboxes"])
+    # Fallback for minimal synthetic manifests in unit tests lacking a top-level toolboxes block
+    tmap = tool_to_toolbox_map(manifest)
+    derived: List[str] = []
+    for tid in prof.get("tools") or []:
+        tb = tmap.get(tid)
+        if tb and tb not in derived:
+            derived.append(tb)
+    return derived
+
+
+def expand_toolboxes_to_tools(manifest: Dict[str, Any], toolbox_ids: List[str]) -> List[str]:
+    toolboxes = manifest.get("toolboxes") or {}
+    tool_set: set = set()
+    for tb_id in toolbox_ids:
+        tb_spec = toolboxes.get(tb_id)
+        if not isinstance(tb_spec, dict):
+            raise RuntimeError(f"Unknown toolbox {tb_id!r}; expected one of {list(toolboxes.keys())}")
+        for tid in tb_spec.get("tools") or []:
+            tool_set.add(tid)
+    # Emit in manifest['tools'] declaration order for deterministic output
+    ordered = [tid for tid in (manifest.get("tools") or {}) if tid in tool_set]
+    for tid in sorted(tool_set):
+        if tid not in ordered:
+            ordered.append(tid)
+    return ordered
+
+
+def _order_toolboxes(manifest: Dict[str, Any], toolbox_ids: List[str]) -> List[str]:
+    known = list((manifest.get("toolboxes") or {}).keys())
+    selected = set(toolbox_ids)
+    ordered = [tb for tb in known if tb in selected]
+    for tb in toolbox_ids:
+        if tb not in ordered:
+            ordered.append(tb)
+    return ordered
+
+
+def resolve_toolbox_and_profile(
+    manifest: Dict[str, Any],
+    explicit_profile: Optional[str],
+    explicit_toolboxes: Optional[List[str]],
+    *,
+    prior_profile: Optional[str] = None,
+    prior_toolboxes: Optional[List[str]] = None,
+    is_upgrade: bool = False,
+    quiet: bool = False,
+) -> Dict[str, Any]:
+    """Resolve effective (profile, pdk_base_profile, toolboxes, tools) for install or upgrade."""
+    toolboxes_cfg = manifest.get("toolboxes") or {}
+    profiles_cfg = manifest.get("profiles") or {}
+    def_prof = default_profile_name(manifest)
+    req_tbs = get_required_toolboxes(manifest)
+
+    tokens = parse_toolbox_tokens(explicit_toolboxes)
+    expanded_explicit: List[str] = []
+    for tok in tokens:
+        if tok.lower() == "all":
+            for tb_id in toolboxes_cfg:
+                if tb_id not in expanded_explicit:
+                    expanded_explicit.append(tb_id)
+        else:
+            if tok not in toolboxes_cfg:
+                raise RuntimeError(
+                    f"Unknown --toolbox {tok!r}; expected 'all' or one of: {', '.join(toolboxes_cfg.keys())}"
+                )
+            if tok not in expanded_explicit:
+                expanded_explicit.append(tok)
+
+    canon_explicit_profile, alias_from = normalize_profile_name(manifest, explicit_profile)
+    auto_added: List[str] = []
+
+    if canon_explicit_profile and not expanded_explicit:
+        # Pure profile install/upgrade
+        eff_profile = canon_explicit_profile
+        pdk_base_profile = canon_explicit_profile
+        if toolboxes_cfg:
+            eff_tbs = get_profile_toolboxes(manifest, canon_explicit_profile)
+            eff_tools = expand_toolboxes_to_tools(manifest, eff_tbs)
+        else:
+            eff_tbs = []
+            eff_tools = list((profiles_cfg.get(canon_explicit_profile) or {}).get("tools") or [])
+    elif canon_explicit_profile and expanded_explicit:
+        # Overlay mode: --profile <p> + --toolbox <tb>
+        base_tbs = get_profile_toolboxes(manifest, canon_explicit_profile)
+        merged = list(base_tbs)
+        for tb in expanded_explicit:
+            if tb not in merged:
+                merged.append(tb)
+        for rtb in req_tbs:
+            if rtb not in merged:
+                merged.insert(0, rtb)
+                auto_added.append(rtb)
+        eff_tbs = _order_toolboxes(manifest, merged)
+        eff_tools = expand_toolboxes_to_tools(manifest, eff_tbs)
+        pdk_base_profile = canon_explicit_profile
+        eff_profile = canon_explicit_profile if set(eff_tbs) == set(base_tbs) else "custom"
+    elif expanded_explicit:
+        # Toolbox-only mode: on upgrade, incrementally append to prior toolboxes; on install, start from explicit only
+        base_list: List[str] = []
+        if is_upgrade:
+            if prior_toolboxes:
+                base_list = [tb for tb in prior_toolboxes if tb in toolboxes_cfg]
+            elif prior_profile and prior_profile in profiles_cfg:
+                base_list = get_profile_toolboxes(manifest, prior_profile)
+            else:
+                base_list = get_profile_toolboxes(manifest, def_prof)
+        merged = list(base_list)
+        for tb in expanded_explicit:
+            if tb not in merged:
+                merged.append(tb)
+        for rtb in req_tbs:
+            if rtb not in merged:
+                merged.insert(0, rtb)
+                auto_added.append(rtb)
+        eff_tbs = _order_toolboxes(manifest, merged)
+        eff_tools = expand_toolboxes_to_tools(manifest, eff_tbs)
+        eff_profile = "custom"
+        pdk_base_profile = def_prof
+    else:
+        # Neither --profile nor --toolbox passed
+        if is_upgrade:
+            if prior_toolboxes and toolboxes_cfg:
+                valid_prior = [tb for tb in prior_toolboxes if tb in toolboxes_cfg]
+                for rtb in req_tbs:
+                    if rtb not in valid_prior:
+                        valid_prior.insert(0, rtb)
+                eff_tbs = _order_toolboxes(manifest, valid_prior)
+                eff_tools = expand_toolboxes_to_tools(manifest, eff_tbs)
+                if prior_profile in profiles_cfg:
+                    canon_p, _ = normalize_profile_name(manifest, prior_profile)
+                    eff_profile = canon_p or def_prof
+                    pdk_base_profile = eff_profile
+                else:
+                    eff_profile = "custom"
+                    pdk_base_profile = def_prof
+            elif prior_profile and prior_profile in profiles_cfg:
+                canon_p, _ = normalize_profile_name(manifest, prior_profile)
+                eff_profile = canon_p or def_prof
+                pdk_base_profile = eff_profile
+                if toolboxes_cfg:
+                    eff_tbs = get_profile_toolboxes(manifest, eff_profile)
+                    eff_tools = expand_toolboxes_to_tools(manifest, eff_tbs)
+                else:
+                    eff_tbs = []
+                    eff_tools = list((profiles_cfg.get(eff_profile) or {}).get("tools") or [])
+            else:
+                eff_profile = def_prof
+                pdk_base_profile = def_prof
+                if toolboxes_cfg:
+                    eff_tbs = get_profile_toolboxes(manifest, eff_profile)
+                    eff_tools = expand_toolboxes_to_tools(manifest, eff_tbs)
+                else:
+                    eff_tbs = []
+                    eff_tools = list((profiles_cfg.get(eff_profile) or {}).get("tools") or [])
+        else:
+            eff_profile = def_prof
+            pdk_base_profile = def_prof
+            if toolboxes_cfg:
+                eff_tbs = get_profile_toolboxes(manifest, eff_profile)
+                eff_tools = expand_toolboxes_to_tools(manifest, eff_tbs)
+            else:
+                eff_tbs = []
+                eff_tools = list((profiles_cfg.get(eff_profile) or {}).get("tools") or [])
+
+    for rtb in auto_added:
+        log_info(f"  [toolbox] auto-included required foundation toolbox '{rtb}'", quiet)
+    if alias_from:
+        log_info(f"  [profile] mapped compatibility alias '{alias_from}' -> '{eff_profile}'", quiet)
+
+    return {
+        "profile": eff_profile,
+        "pdk_base_profile": pdk_base_profile,
+        "toolboxes": eff_tbs,
+        "tools": eff_tools,
+        "auto_added_required": auto_added,
+        "alias_from": alias_from,
+    }
+
+
+def _estimate_tool_platform_bytes(spec: Dict[str, Any], plat: str, cp: str) -> Tuple[int, bool]:
+    """Return (approx_bytes, available_on_platform) for a tool on (plat, cp)."""
+    total = 0
+    avail = False
+    arts = spec.get("artifacts") or {}
+    if plat in arts and isinstance(arts[plat], dict):
+        art = arts[plat]
+        if isinstance(art.get("size"), int) and art["size"] > 0:
+            total += art["size"]
+            avail = True
+        elif art.get("acquisition") in ("bundle_or_source_or_system", "system"):
+            src = spec.get("source") or {}
+            if isinstance(src.get("size"), int) and src["size"] > 0:
+                total += src["size"]
+            avail = True
+    wheels = (spec.get("python_wheels") or {}).get(plat) or {}
+    if wheels:
+        w = wheels.get(cp) or next(iter(wheels.values()), None)
+        if isinstance(w, dict) and isinstance(w.get("size"), int):
+            total += w["size"]
+            avail = True
+    eng = (spec.get("engine_artifacts") or {}).get(plat)
+    if isinstance(eng, dict) and isinstance(eng.get("size"), int):
+        total += eng["size"]
+        avail = True
+    return total, avail
+
+
+def cmd_list_toolboxes(
+    manifest: Dict[str, Any], plat: Optional[str] = None, cp: Optional[str] = None
+) -> Dict[str, Any]:
+    target_plat = plat or detect_platform()
+    target_cp = cp or python_cp_tag()
+    tools_cfg = manifest.get("tools") or {}
+    profiles_cfg = manifest.get("profiles") or {}
+    toolboxes_cfg = manifest.get("toolboxes") or {}
+    pdks_cfg = manifest.get("pdks") or {}
+
+    canonical_profiles = [p for p, spec in profiles_cfg.items() if not spec.get("alias_of")]
+    tb_list: List[Dict[str, Any]] = []
+    for tb_id, tb_spec in toolboxes_cfg.items():
+        tids = list(tb_spec.get("tools") or [])
+        approx_bytes = 0
+        avail_tools: List[str] = []
+        missing_tools: List[str] = []
+        for tid in tids:
+            tspec = tools_cfg.get(tid) or {}
+            sz, is_av = _estimate_tool_platform_bytes(tspec, target_plat, target_cp)
+            approx_bytes += sz
+            if is_av:
+                avail_tools.append(tid)
+            else:
+                missing_tools.append(tid)
+        in_profs = [
+            p for p in canonical_profiles if tb_id in (profiles_cfg[p].get("toolboxes") or [])
+        ]
+        tb_list.append({
+            "id": tb_id,
+            "name": tb_spec.get("name", tb_id),
+            "description": tb_spec.get("description", ""),
+            "required": bool(tb_spec.get("required", False)),
+            "tools": tids,
+            "in_profiles": in_profs,
+            "approx_download_bytes": approx_bytes,
+            "approx_download_mb": round(approx_bytes / (1024 * 1024), 1),
+            "platform_available_tools": avail_tools,
+            "platform_missing_tools": missing_tools,
+        })
+
+    prof_list: List[Dict[str, Any]] = []
+    for pname, pspec in profiles_cfg.items():
+        item: Dict[str, Any] = {
+            "id": pname,
+            "description": pspec.get("description", ""),
+            "toolboxes": list(pspec.get("toolboxes") or []),
+            "tools": list(pspec.get("tools") or []),
+            "pdks": list(pspec.get("pdks") or []),
+        }
+        if pspec.get("alias_of"):
+            item["alias_of"] = pspec["alias_of"]
+        prof_list.append(item)
+
+    pdk_list: List[Dict[str, Any]] = []
+    for pid, pspec in pdks_cfg.items():
+        art = pspec.get("artifact") or {}
+        sz = art.get("size") if isinstance(art, dict) and isinstance(art.get("size"), int) else 0
+        in_profs = [p for p in canonical_profiles if pid in (profiles_cfg[p].get("pdks") or [])]
+        pdk_list.append({
+            "id": pid,
+            "name": pspec.get("name", pid),
+            "version": pspec.get("version"),
+            "status": pspec.get("status"),
+            "license": pspec.get("license"),
+            "default": bool(pspec.get("default", False)),
+            "in_profiles": in_profs,
+            "size_bytes": sz,
+            "size_mb": round(sz / (1024 * 1024), 2),
+        })
+
+    return {
+        "schema": TOOLBOXES_SCHEMA,
+        "ok": True,
+        "platform": target_plat,
+        "python_cp": target_cp,
+        "default_profile": default_profile_name(manifest),
+        "toolboxes": tb_list,
+        "profiles": prof_list,
+        "pdks": pdk_list,
+    }
+
+
+def print_toolboxes_human(payload: Dict[str, Any]) -> None:
+    print(
+        f"PlainAnalog Toolboxes & Profiles "
+        f"(platform={payload['platform']}, python={payload['python_cp']}, default_profile={payload['default_profile']})"
+    )
+    print("\nToolboxes:")
+    for tb in payload["toolboxes"]:
+        req_tag = " [required]" if tb["required"] else ""
+        profs = ",".join(tb["in_profiles"]) or "optional"
+        sz = f"~{tb['approx_download_mb']:.1f} MiB" if tb["approx_download_bytes"] > 0 else "n/a on host"
+        print(f"  - {tb['id']:12s}{req_tag:11s} ({profs:9s}, {sz:12s}) tools={','.join(tb['tools'])}")
+        print(f"      {tb['description']}")
+    print("\nProfiles:")
+    for prof in payload["profiles"]:
+        alias = f" (alias of '{prof['alias_of']}')" if prof.get("alias_of") else ""
+        print(
+            f"  - {prof['id']}{alias}: toolboxes=[{', '.join(prof['toolboxes'])}] "
+            f"pdks=[{', '.join(prof['pdks'])}]"
+        )
+    print("\nOpen PDK Packs:")
+    for pdk in payload["pdks"]:
+        profs = ",".join(pdk["in_profiles"]) or "--pdk"
+        print(
+            f"  - {pdk['id']:10s} v{pdk['version']:6s} ({pdk['license']:10s}, {pdk['size_mb']:5.2f} MiB, {profs})"
+        )
+    print("\nExamples:")
+    print("  python bootstrap.py install --profile core")
+    print("  python bootstrap.py install --profile full")
+    print("  python bootstrap.py install --toolbox plain-core,remote-eda --pdk none")
+    print("  python bootstrap.py upgrade --toolbox viewers")
 
 
 # ---------------------------------------------------------------------------
@@ -2206,20 +2611,71 @@ def verify_manifest_data(
         errors.append("Missing or empty 'pdks' object")
         pdks = {}
 
+    toolboxes = manifest.get("toolboxes")
+    if not isinstance(toolboxes, dict) or not toolboxes:
+        errors.append("Missing or empty 'toolboxes' object")
+        toolboxes = {}
+    else:
+        covered_tools: set = set()
+        for tb_id, tb_spec in toolboxes.items():
+            if not isinstance(tb_spec, dict):
+                errors.append(f"toolboxes.{tb_id}: must be an object")
+                continue
+            for req in ("name", "description"):
+                if not tb_spec.get(req):
+                    errors.append(f"toolboxes.{tb_id}.{req} is required")
+            if not isinstance(tb_spec.get("required"), bool):
+                errors.append(f"toolboxes.{tb_id}.required must be a boolean")
+            tb_tools = tb_spec.get("tools")
+            if not isinstance(tb_tools, list) or not tb_tools:
+                errors.append(f"toolboxes.{tb_id}.tools must be a non-empty list")
+                continue
+            for t in tb_tools:
+                if t not in tools:
+                    errors.append(f"Toolbox '{tb_id}' references unknown tool '{t}'")
+                else:
+                    covered_tools.add(t)
+        for tid in tools:
+            if tid not in covered_tools:
+                errors.append(f"Tool '{tid}' is not assigned to any toolbox in 'toolboxes'")
+
     profiles = manifest.get("profiles")
     if not isinstance(profiles, dict):
         errors.append("Missing or invalid 'profiles' object")
     else:
-        for prof_name in ("minimal", "full"):
+        for prof_name in ("core", "full"):
             if prof_name not in profiles:
                 errors.append(f"Missing required profile '{prof_name}'")
         for prof_name, prof in profiles.items():
+            alias_of = prof.get("alias_of")
+            if alias_of is not None and alias_of not in profiles:
+                errors.append(f"Profile '{prof_name}' alias_of references unknown profile '{alias_of}'")
             for t in prof.get("tools", []):
                 if t not in tools:
                     errors.append(f"Profile '{prof_name}' references unknown tool '{t}'")
             for p in prof.get("pdks", []):
                 if p not in pdks:
                     errors.append(f"Profile '{prof_name}' references unknown PDK '{p}'")
+            prof_tbs = prof.get("toolboxes")
+            if prof_tbs is not None:
+                if not isinstance(prof_tbs, list) or not prof_tbs:
+                    errors.append(f"Profile '{prof_name}'.toolboxes must be a non-empty list")
+                else:
+                    expanded_set: set = set()
+                    tb_ok = True
+                    for tb_id in prof_tbs:
+                        if tb_id not in toolboxes:
+                            errors.append(f"Profile '{prof_name}' references unknown toolbox '{tb_id}'")
+                            tb_ok = False
+                        elif isinstance(toolboxes[tb_id], dict):
+                            expanded_set.update(toolboxes[tb_id].get("tools") or [])
+                    if tb_ok:
+                        declared_set = set(prof.get("tools") or [])
+                        if declared_set != expanded_set:
+                            errors.append(
+                                f"Profile '{prof_name}'.tools {sorted(declared_set)} does not match "
+                                f"union of toolboxes {sorted(expanded_set)}"
+                            )
 
     def _validate_artifact(label: str, art: Dict[str, Any]) -> None:
         nonlocal checked_artifacts
@@ -2348,6 +2804,7 @@ def verify_manifest_data(
         "ok": len(errors) == 0,
         "manifest_schema": manifest.get("schema"),
         "distribution_version": (dist or {}).get("version"),
+        "toolbox_count": len(toolboxes),
         "tool_count": len(tools),
         "pdk_count": len(pdks),
         "skill_count": skill_count,
@@ -2443,7 +2900,7 @@ def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
     for pid, spec in pdks.items():
         repo = spec.get("upstream_repo", "plain-analog/pdks")
         if spec.get("default"):
-            is_def = "Yes (`minimal`)"
+            is_def = "Yes (`core`)"
         elif pid in full_pdks:
             is_def = "Optional (`full`)"
         else:
@@ -2452,17 +2909,42 @@ def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
             f"| `{pid}` | {is_def} | `{spec['version']}` | **{spec['status']}** | `{spec['license']}` | [`{repo}`](https://github.com/{repo}) |"
         )
 
+    toolboxes = manifest.get("toolboxes") or {}
+    if toolboxes:
+        lines.extend([
+            "",
+            "## Toolboxes",
+            "",
+            "| Toolbox | Required | Tools | Description |",
+            "|---|---|---|---|",
+        ])
+        for tb_id, tb_spec in toolboxes.items():
+            req_s = "Yes" if tb_spec.get("required") else "Optional"
+            tlist = ", ".join(f"`{t}`" for t in tb_spec.get("tools") or [])
+            lines.append(f"| `{tb_id}` | {req_s} | {tlist} | {tb_spec.get('description', '')} |")
+
     lines.extend([
         "",
         "## Profiles",
         "",
-        "| Profile | Tools | PDKs |",
-        "|---|---|---|",
+        "| Profile | Toolboxes | Tools | PDKs | Notes |",
+        "|---|---|---|---|---|",
     ])
     for pname, pspec in manifest["profiles"].items():
+        tblist = ", ".join(f"`{tb}`" for tb in pspec.get("toolboxes") or []) or "—"
         tlist = ", ".join(f"`{t}`" for t in pspec["tools"])
         plist = ", ".join(f"`{p}`" for p in pspec["pdks"])
-        lines.append(f"| `{pname}` | {tlist} | {plist} |")
+        note = f"Alias of `{pspec['alias_of']}`" if pspec.get("alias_of") else ("Default profile" if pname == "core" else "Includes desktop viewers & open foundry PDKs")
+        lines.append(f"| `{pname}` | {tblist} | {tlist} | {plist} | {note} |")
+
+    lines.extend([
+        "",
+        "## Offline Bundle Tiers",
+        "",
+        "- **Lite (`plainanalog-tools-<ver>-lite.zip`)**: Manifest, `bootstrap.py`, installers, and schemas only; downloads verified upstream binaries on demand.",
+        "- **Core Offline Bundle (`plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}`)**: Self-contained headless offline bundle (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, and all 8 complete open PDKs; excludes desktop GUI viewers).",
+        "- **Full Offline Bundle (`plainanalog-tools-<ver>-<platform>-full.{zip,tar.gz}`)**: Everything in `core` plus all platform-available desktop viewers (`toa-viewer`, `rnl-viewer`, `laylark-viewer`) for air-gapped `--profile full` installation (omitted on platforms without upstream desktop viewer builds such as `linux-aarch64`).",
+    ])
 
     lines.extend([
         "",
@@ -2583,6 +3065,7 @@ def probe_skills(
     errors: List[str],
     ignore_skills: bool = False,
     skills_skipped_in_ledger: bool = False,
+    selected_tools: Optional[set] = None,
 ) -> Dict[str, Any]:
     skills_root = prefix / "skills"
     deployed_file = skills_root / "deployed.json"
@@ -2659,6 +3142,25 @@ def probe_skills(
                 "deployed_targets": active_targets,
                 "details": {"reason": skip_reason, "install_name": dir_name},
             }
+        elif (
+            selected_tools is not None
+            and isinstance(spec.get("tool"), str)
+            and spec["tool"].strip()
+            and spec["tool"] not in selected_tools
+        ):
+            report[sname] = {
+                "status": "skipped",
+                "required": False,
+                "manifest_status": m_status,
+                "version": None,
+                "path": None,
+                "deployed_targets": active_targets,
+                "details": {
+                    "reason": "unselected_toolbox",
+                    "tool": spec["tool"],
+                    "install_name": dir_name,
+                },
+            }
         else:
             if not required:
                 status = "optional_missing"
@@ -2724,19 +3226,93 @@ def run_doctor(
     tools_report: Dict[str, Any] = {}
     pdks_report: Dict[str, Any] = {}
 
+    ledger = load_installed_ledger(prefix)
+    t2tb = tool_to_toolbox_map(manifest)
+    active_profile: Optional[str] = None
+    active_toolboxes: List[str] = []
+    selected_tools_set: Optional[set] = None
+
+    raw_ledger_tbs = ledger.get("toolboxes")
+    raw_ledger_prof = ledger.get("profile")
+    if isinstance(raw_ledger_tbs, list) and raw_ledger_tbs and (manifest.get("toolboxes") or {}):
+        valid_tbs = [tb for tb in raw_ledger_tbs if tb in (manifest.get("toolboxes") or {})]
+        if valid_tbs:
+            active_toolboxes = _order_toolboxes(manifest, valid_tbs)
+            selected_tools_set = set(expand_toolboxes_to_tools(manifest, active_toolboxes))
+            if isinstance(ledger.get("installed_tools"), dict):
+                for it in ledger["installed_tools"]:
+                    if it in (manifest.get("tools") or {}):
+                        selected_tools_set.add(it)
+            if isinstance(raw_ledger_prof, str) and raw_ledger_prof.strip():
+                if raw_ledger_prof in (manifest.get("profiles") or {}):
+                    canon_p, _ = normalize_profile_name(manifest, raw_ledger_prof)
+                    active_profile = canon_p
+                else:
+                    active_profile = raw_ledger_prof
+            else:
+                active_profile = "custom"
+    elif isinstance(raw_ledger_prof, str) and raw_ledger_prof in (manifest.get("profiles") or {}):
+        canon_p, _ = normalize_profile_name(manifest, raw_ledger_prof)
+        active_profile = canon_p
+        if canon_p:
+            active_toolboxes = get_profile_toolboxes(manifest, canon_p)
+            if active_toolboxes:
+                selected_tools_set = set(expand_toolboxes_to_tools(manifest, active_toolboxes))
+            else:
+                selected_tools_set = set((manifest["profiles"].get(canon_p) or {}).get("tools") or [])
+
+    raw_pdks_selected = ledger.get("pdks_selected")
+    selected_pdks_set: Optional[set] = (
+        set(str(p) for p in raw_pdks_selected if isinstance(p, str))
+        if isinstance(raw_pdks_selected, list)
+        else None
+    )
+
     for tid, spec in manifest["tools"].items():
+        if selected_tools_set is not None and tid not in selected_tools_set:
+            if spec.get("category") == "viewer":
+                viewer_dir = prefix / "engines" / tid
+                if viewer_dir.is_dir() and any(viewer_dir.iterdir()):
+                    tools_report[tid] = {
+                        "status": "ok",
+                        "required": False,
+                        "manifest_status": spec["status"],
+                        "source": "prefix",
+                        "path": str(viewer_dir),
+                        "version": spec["version"],
+                        "expected_version": spec["version"],
+                        "details": {"optional": True, "toolbox": t2tb.get(tid)},
+                    }
+                    continue
+            tools_report[tid] = {
+                "status": "skipped",
+                "required": False,
+                "manifest_status": spec["status"],
+                "source": "none",
+                "path": None,
+                "version": None,
+                "expected_version": spec.get("version"),
+                "details": {
+                    "reason": "unselected_toolbox",
+                    "toolbox": t2tb.get(tid),
+                },
+            }
+            continue
+
         if spec.get("category") == "viewer":
             viewer_dir = prefix / "engines" / tid
             present = viewer_dir.is_dir() and any(viewer_dir.iterdir())
+            viewer_selected = selected_tools_set is not None and tid in selected_tools_set
+            viewer_status = "ok" if present else "optional_missing"
             tools_report[tid] = {
-                "status": "ok" if present else "optional_missing",
+                "status": viewer_status,
                 "required": False,
                 "manifest_status": spec["status"],
                 "source": "prefix" if present else "none",
                 "path": str(viewer_dir) if present else None,
                 "version": spec["version"] if present else None,
                 "expected_version": spec["version"],
-                "details": {"optional": True},
+                "details": {"optional": not viewer_selected, "toolbox": t2tb.get(tid)},
             }
             continue
 
@@ -2881,9 +3457,9 @@ def run_doctor(
             "details": details,
         }
 
-    # Check skills (auto-skip if prefix was installed with --no-skills unless --strict demands them)
+    # Check skills (auto-skip if prefix was installed with --no-skills unless --strict demands them,
+    # and auto-skip tool-bound skills for unselected toolboxes even under --strict)
     s_index = skills_index if skills_index is not None else load_skills_index()
-    ledger = load_installed_ledger(prefix)
     skills_skipped_in_ledger = ledger.get("skills_installed") is False
     skills_report = probe_skills(
         s_index,
@@ -2893,6 +3469,7 @@ def run_doctor(
         errors=errors,
         ignore_skills=ignore_skills,
         skills_skipped_in_ledger=skills_skipped_in_ledger,
+        selected_tools=selected_tools_set,
     )
 
     # Check PDKs in manifest and any extra directories under <prefix>/pdks
@@ -2940,7 +3517,19 @@ def run_doctor(
                 }
                 errors.append(f"PDK '{pid}' pdk.json failed to parse: {exc}")
         else:
-            if not is_default:
+            pdk_missing_details: Dict[str, Any] = {}
+            if selected_pdks_set is not None and pid not in selected_pdks_set:
+                if is_default:
+                    status = "skipped"
+                    pdk_missing_details["reason"] = (
+                        "installed_with_pdk_none" if not selected_pdks_set else "not_in_selected_pdks"
+                    )
+                else:
+                    status = "optional_missing"
+            elif selected_pdks_set is not None and pid in selected_pdks_set:
+                status = "missing"
+                errors.append(f"Selected PDK '{pid}' is missing from {pdks_root}")
+            elif not is_default:
                 status = "optional_missing"
             elif m_status == "upcoming":
                 status = "missing_upcoming"
@@ -2958,13 +3547,13 @@ def run_doctor(
                 "path": None,
                 "schema": None,
                 "version": None,
-                "details": {},
+                "details": pdk_missing_details,
             }
 
     env_sh = prefix / "env.sh"
     env_ps1 = prefix / "env.ps1"
     env_cmd = prefix / "env.cmd"
-    return {
+    report_out: Dict[str, Any] = {
         "schema": DOCTOR_SCHEMA,
         "ok": len(errors) == 0,
         "strict": strict,
@@ -2976,6 +3565,8 @@ def run_doctor(
             "executable": sys.executable,
         },
         "prefix": str(prefix),
+        "profile": active_profile,
+        "toolboxes": active_toolboxes,
         "env_scripts": {
             "sh": str(env_sh) if env_sh.is_file() else None,
             "ps1": str(env_ps1) if env_ps1.is_file() else None,
@@ -2987,6 +3578,7 @@ def run_doctor(
         "warnings": warnings,
         "errors": errors,
     }
+    return report_out
 
 
 def load_deployed_managed_skill_dirs(prefix: Path) -> Optional[List[Path]]:
@@ -3060,27 +3652,65 @@ def resolve_upgrade_options(
     explicit_no_path: bool,
     explicit_shell_profile: Optional[Path],
     local_skills: Dict[str, Path],
+    explicit_toolboxes: Optional[List[str]] = None,
+    quiet: bool = False,
 ) -> Dict[str, Any]:
     """Derive smart in-place upgrade defaults from `<prefix>/installed.json` and `skills/deployed.json`."""
     ledger = load_installed_ledger(prefix)
     profiles = manifest.get("profiles") or {}
 
-    prev_profile = ledger.get("profile") if ledger.get("profile") in profiles else None
-    effective_profile = explicit_profile or prev_profile or "minimal"
+    prev_profile_raw = ledger.get("profile")
+    prev_profile: Optional[str] = None
+    if prev_profile_raw == "custom":
+        prev_profile = "custom"
+    elif isinstance(prev_profile_raw, str) and prev_profile_raw in profiles:
+        prev_profile, _ = normalize_profile_name(manifest, prev_profile_raw)
+
+    prev_toolboxes: Optional[List[str]] = None
+    if isinstance(ledger.get("toolboxes"), list) and ledger["toolboxes"]:
+        prev_toolboxes = [str(tb) for tb in ledger["toolboxes"] if isinstance(tb, str)]
+
+    tb_plan = resolve_toolbox_and_profile(
+        manifest,
+        explicit_profile=explicit_profile,
+        explicit_toolboxes=explicit_toolboxes,
+        prior_profile=prev_profile,
+        prior_toolboxes=prev_toolboxes,
+        is_upgrade=True,
+        quiet=quiet,
+    )
+    effective_profile = tb_plan["profile"]
+    pdk_base_profile = tb_plan["pdk_base_profile"]
+    effective_toolboxes = tb_plan["toolboxes"]
 
     if explicit_pdk:
         requested_pdks = [p.strip() for p in explicit_pdk.split(",") if p.strip()]
+    elif explicit_profile is None and isinstance(ledger.get("pdks_selected"), list) and not ledger["pdks_selected"]:
+        # Prior install explicitly passed --pdk none: preserve zero-PDK choice unless user passes --pdk or --profile
+        requested_pdks = ["none"]
     elif explicit_profile is None and isinstance(ledger.get("installed_pdks"), dict):
-        prof_pdks = list((profiles.get(effective_profile) or {}).get("pdks", []))
-        merged_pdks = list(prof_pdks)
-        for pid, pinfo in ledger["installed_pdks"].items():
-            if (
-                pid in (manifest.get("pdks") or {})
-                and pid not in merged_pdks
-                and (not isinstance(pinfo, dict) or pinfo.get("source") != "local-pdk")
-            ):
-                merged_pdks.append(pid)
-        requested_pdks = merged_pdks if merged_pdks != prof_pdks else []
+        if not ledger["installed_pdks"] and ledger.get("profile") == "custom":
+            requested_pdks = ["none"]
+        else:
+            prof_pdks = list((profiles.get(pdk_base_profile) or {}).get("pdks", []))
+            if effective_profile == "custom":
+                prior_manifest_pdks = [
+                    pid
+                    for pid, pinfo in ledger["installed_pdks"].items()
+                    if pid in (manifest.get("pdks") or {})
+                    and (not isinstance(pinfo, dict) or pinfo.get("source") != "local-pdk")
+                ]
+                requested_pdks = prior_manifest_pdks if prior_manifest_pdks else []
+            else:
+                merged_pdks = list(prof_pdks)
+                for pid, pinfo in ledger["installed_pdks"].items():
+                    if (
+                        pid in (manifest.get("pdks") or {})
+                        and pid not in merged_pdks
+                        and (not isinstance(pinfo, dict) or pinfo.get("source") != "local-pdk")
+                    ):
+                        merged_pdks.append(pid)
+                requested_pdks = merged_pdks if merged_pdks != prof_pdks else []
     else:
         requested_pdks = []
 
@@ -3119,6 +3749,8 @@ def resolve_upgrade_options(
 
     return {
         "profile": effective_profile,
+        "pdk_base_profile": pdk_base_profile,
+        "toolboxes": effective_toolboxes,
         "requested_pdks": requested_pdks,
         "skip_skills": skip_skills,
         "skills_targets": skills_targets,
@@ -3164,6 +3796,11 @@ def _resolve_pdk_selection(
         return out
 
     if req:
+        lower_req = [item.lower() for item in req]
+        if "none" in lower_req:
+            if len(lower_req) > 1:
+                raise RuntimeError("Cannot combine '--pdk none' with other PDK IDs")
+            return []
         expanded: List[str] = []
         for item in req:
             if item.lower() == "all":
@@ -3184,7 +3821,9 @@ def _resolve_pdk_selection(
         return _dedup(expanded)
 
     if profile_name is not None:
-        prof = (manifest.get("profiles") or {}).get(profile_name)
+        lookup_profile = default_profile_name(manifest) if profile_name == "custom" else profile_name
+        canon_p, _ = normalize_profile_name(manifest, lookup_profile)
+        prof = (manifest.get("profiles") or {}).get(canon_p or lookup_profile)
         if not isinstance(prof, dict):
             raise RuntimeError(f"Unknown profile {profile_name!r}; expected one of {list(manifest.get('profiles') or {})}")
         selected = list(prof.get("pdks") or [])
@@ -3216,19 +3855,36 @@ def cmd_install_online(
     build_ngspice: bool,
     dry_run: bool,
     quiet: bool,
+    selected_toolboxes: Optional[List[str]] = None,
+    pdk_base_profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     plat = detect_platform()
     cp = python_cp_tag()
-    if profile_name not in manifest["profiles"]:
-        raise RuntimeError(f"Unknown profile {profile_name!r}; expected one of {list(manifest['profiles'])}")
+    if selected_toolboxes is not None and (manifest.get("toolboxes") or {}):
+        eff_toolboxes = _order_toolboxes(manifest, selected_toolboxes)
+        selected_tools = expand_toolboxes_to_tools(manifest, eff_toolboxes)
+        eff_profile = profile_name
+        eff_pdk_profile = pdk_base_profile or (
+            default_profile_name(manifest) if profile_name == "custom" else profile_name
+        )
+    else:
+        canon_p, _ = normalize_profile_name(manifest, profile_name)
+        eff_profile = canon_p or profile_name
+        if eff_profile not in manifest["profiles"]:
+            raise RuntimeError(f"Unknown profile {profile_name!r}; expected one of {list(manifest['profiles'])}")
+        eff_pdk_profile = pdk_base_profile or eff_profile
+        eff_toolboxes = get_profile_toolboxes(manifest, eff_profile)
+        selected_tools = (
+            expand_toolboxes_to_tools(manifest, eff_toolboxes)
+            if eff_toolboxes and (manifest.get("toolboxes") or {})
+            else list(manifest["profiles"][eff_profile]["tools"])
+        )
 
-    profile = manifest["profiles"][profile_name]
-    selected_tools: List[str] = list(profile["tools"])
     for extra_t in local_bins:
         if extra_t in manifest["tools"] and extra_t not in selected_tools:
             selected_tools.append(extra_t)
 
-    selected_pdks: List[str] = _resolve_pdk_selection(manifest, profile_name, requested_pdks, bundled_ids=None)
+    selected_pdks: List[str] = _resolve_pdk_selection(manifest, eff_pdk_profile, requested_pdks, bundled_ids=None)
     for extra_p in local_pdks:
         if extra_p not in selected_pdks:
             selected_pdks.append(extra_p)
@@ -3239,8 +3895,9 @@ def cmd_install_online(
     installed_tools: Dict[str, Any] = {}
     installed_pdks: Dict[str, Any] = {}
 
+    tb_tag = f" toolboxes={','.join(eff_toolboxes)}" if eff_toolboxes else ""
     log_info(
-        f"PlainAnalog online install -> prefix={prefix} platform={plat} python={cp} profile={profile_name}",
+        f"PlainAnalog online install -> prefix={prefix} platform={plat} python={cp} profile={eff_profile}{tb_tag}",
         quiet,
     )
 
@@ -3452,6 +4109,7 @@ def cmd_install_online(
             cache_dir=cache_dir,
             dry_run=dry_run,
             quiet=quiet,
+            selected_tools=selected_tools,
         )
         warnings.extend(skills_res.get("warnings", []))
 
@@ -3502,7 +4160,9 @@ def cmd_install_online(
         "distribution_version": manifest["distribution"]["version"],
         "platform": plat,
         "python_cp": cp,
-        "profile": profile_name,
+        "profile": eff_profile,
+        "toolboxes": eff_toolboxes,
+        "pdks_selected": selected_pdks,
         "prefix": str(prefix),
         "env_scripts": env_scripts,
         "path_config": path_config,
@@ -3545,6 +4205,63 @@ def verify_bundle_checksums(bundle_root: Path, quiet: bool) -> int:
     return verified
 
 
+def _copy_selected_offline_trees(
+    root: Path,
+    prefix: Path,
+    manifest: Dict[str, Any],
+    selected_tools: Optional[List[str]],
+    plat: str,
+) -> None:
+    """Copy bundled bin/, lib/, share/ trees into prefix, filtering by selected_tools when specified."""
+    if selected_tools is None:
+        for sub in ("bin", "lib", "share"):
+            src_sub = root / sub
+            if src_sub.is_dir():
+                dst_sub = prefix / sub
+                shutil.copytree(src_sub, dst_sub, dirs_exist_ok=True)
+                if sub == "bin":
+                    for f in dst_sub.iterdir():
+                        if f.is_file():
+                            mark_executable(f)
+        return
+
+    sel_set = set(selected_tools)
+    ngspice_dlls = {"libomp140.x86_64.dll", "sndfile.dll", "samplerate.dll"}
+
+    # Build lowercase excluded filename set for unselected manifest tools
+    excluded_bins: set = set()
+    for tid, tspec in (manifest.get("tools") or {}).items():
+        if tid in sel_set:
+            continue
+        if tid == "ngspice":
+            excluded_bins.update({"ngspice", "ngspice.exe", "ngspice_con.exe"} | ngspice_dlls)
+        elif tid == "pa-verify":
+            excluded_bins.update({"pa-verify", "pa-verify.cmd", "pa-verify.exe"})
+        else:
+            for b in tspec.get("binaries") or []:
+                excluded_bins.add(b.lower())
+                excluded_bins.add(f"{b.lower()}.exe")
+
+    src_bin = root / "bin"
+    if src_bin.is_dir():
+        dst_bin = prefix / "bin"
+        dst_bin.mkdir(parents=True, exist_ok=True)
+        for f in sorted(src_bin.iterdir()):
+            if not f.is_file():
+                continue
+            if f.name.lower() in excluded_bins:
+                continue
+            dst_f = dst_bin / f.name
+            shutil.copy2(f, dst_f)
+            mark_executable(dst_f)
+
+    if "ngspice" in sel_set:
+        for sub in ("lib", "share"):
+            src_sub = root / sub
+            if src_sub.is_dir():
+                shutil.copytree(src_sub, prefix / sub, dirs_exist_ok=True)
+
+
 def cmd_install_offline(
     manifest: Dict[str, Any],
     skills_index: Dict[str, Any],
@@ -3563,17 +4280,51 @@ def cmd_install_offline(
     quiet: bool,
     profile_name: Optional[str] = None,
     requested_pdks: Optional[List[str]] = None,
+    selected_toolboxes: Optional[List[str]] = None,
+    pdk_base_profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     plat = detect_platform()
     cp = python_cp_tag()
     if not bundle_path.exists():
         raise RuntimeError(f"Offline bundle not found: {bundle_path}")
 
+    eff_profile: Optional[str] = None
+    eff_pdk_profile: Optional[str] = None
+    eff_toolboxes: Optional[List[str]] = None
+    selected_tools: Optional[List[str]] = None
+
+    if selected_toolboxes is not None and (manifest.get("toolboxes") or {}):
+        eff_toolboxes = _order_toolboxes(manifest, selected_toolboxes)
+        selected_tools = expand_toolboxes_to_tools(manifest, eff_toolboxes)
+        eff_profile = profile_name or "custom"
+        eff_pdk_profile = pdk_base_profile or (
+            default_profile_name(manifest) if eff_profile == "custom" else eff_profile
+        )
+    elif profile_name is not None:
+        canon_p, _ = normalize_profile_name(manifest, profile_name)
+        eff_profile = canon_p or profile_name
+        eff_pdk_profile = pdk_base_profile or (
+            default_profile_name(manifest) if eff_profile == "custom" else eff_profile
+        )
+        if eff_profile in (manifest.get("profiles") or {}):
+            eff_toolboxes = get_profile_toolboxes(manifest, eff_profile)
+            selected_tools = (
+                expand_toolboxes_to_tools(manifest, eff_toolboxes)
+                if eff_toolboxes and (manifest.get("toolboxes") or {})
+                else list(manifest["profiles"][eff_profile].get("tools") or [])
+            )
+
+    if selected_tools is not None:
+        for extra_t in local_bins:
+            if extra_t in manifest["tools"] and extra_t not in selected_tools:
+                selected_tools.append(extra_t)
+
     tag = " (auto-detected self-bundle)" if auto_detected else ""
     log_info(f"PlainAnalog offline install{tag} <- bundle={bundle_path} -> prefix={prefix}", quiet)
     warnings: List[str] = []
     installed_tools: Dict[str, Any] = {}
     installed_pdks: Dict[str, Any] = {}
+    selected_pdks: List[str] = []
     skills_res: Optional[Dict[str, Any]] = None
 
     with tempfile.TemporaryDirectory(prefix="pa-offline-") as td:
@@ -3596,22 +4347,44 @@ def cmd_install_offline(
         verified_files = verify_bundle_checksums(root, quiet)
         meta_path = root / "bundle-meta.json"
         bundle_meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+        bundle_tier = str(bundle_meta.get("tier") or ("core" if bundle_meta.get("include_viewers") is False else ""))
         if bundle_meta.get("platform") and bundle_meta["platform"] != plat:
             warnings.append(
                 f"Bundle platform is {bundle_meta['platform']}, current host is {plat}"
             )
 
+        # Pre-flight validation: never silently half-install when a '-core' (or viewer-less) offline bundle
+        # is asked for '--profile full' or '--toolbox viewers'.
+        selected_viewers: List[str] = []
+        if selected_tools is not None:
+            for tid in selected_tools:
+                if manifest.get("tools", {}).get(tid, {}).get("category") == "viewer":
+                    selected_viewers.append(tid)
+        if selected_viewers:
+            missing_viewers: List[str] = []
+            for tid in selected_viewers:
+                if tid in local_bins:
+                    continue
+                vspec = manifest["tools"][tid]
+                plat_art = (vspec.get("artifacts") or {}).get(plat)
+                if not isinstance(plat_art, dict) or not plat_art.get("url"):
+                    # Upstream does not publish a viewer binary for this platform (e.g. linux-aarch64)
+                    continue
+                v_src_dir = root / "engines" / "viewers" / tid
+                staged_files = sorted(p for p in v_src_dir.iterdir() if p.is_file()) if v_src_dir.is_dir() else []
+                if not staged_files:
+                    missing_viewers.append(tid)
+            if missing_viewers:
+                tier_desc = f"'{bundle_tier}' tier" if bundle_tier else "viewer-less"
+                raise RuntimeError(
+                    f"Offline bundle '{bundle_path.name}' is a {tier_desc} bundle and does not include "
+                    f"desktop viewers (missing: {', '.join(missing_viewers)}). "
+                    f"Use '--profile core' with this bundle, switch to '--mode online', or download the "
+                    f"'-full' offline bundle from GitHub Releases."
+                )
+
         if not dry_run:
-            # Copy bin/, lib/, share/ (skills handled via install_skills_into_prefix so markers & sync work)
-            for sub in ("bin", "lib", "share"):
-                src_sub = root / sub
-                if src_sub.is_dir():
-                    dst_sub = prefix / sub
-                    shutil.copytree(src_sub, dst_sub, dirs_exist_ok=True)
-                    if sub == "bin":
-                        for f in dst_sub.iterdir():
-                            if f.is_file():
-                                mark_executable(f)
+            _copy_selected_offline_trees(root, prefix, manifest, selected_tools, plat)
 
             # Replace selected bundled PDK subdirectories cleanly while preserving user-fetched external overlays
             src_pdks = root / "pdks"
@@ -3620,7 +4393,7 @@ def cmd_install_offline(
             )
             selected_pdks = _resolve_pdk_selection(
                 manifest,
-                profile_name,
+                eff_pdk_profile,
                 requested_pdks,
                 bundled_ids=list(bundled_pdk_dirs.keys()),
             )
@@ -3635,46 +4408,44 @@ def cmd_install_offline(
                     warnings.append(msg)
                     log_info(f"  [warn] {msg}", quiet)
 
-            if not is_windows_platform(plat):
+            want_ngspice = selected_tools is None or "ngspice" in selected_tools
+            if want_ngspice and not is_windows_platform(plat):
                 ng_real = prefix / "lib" / "ngspice" / "bin" / "ngspice"
                 if ng_real.is_file():
                     mark_executable(ng_real)
                 relocate_ngspice_unix(prefix)
 
-            wheels_dir = root / "wheels" / "pv-runtime"
-            if not wheels_dir.is_dir():
-                wheels_dir = root / "wheels" / "klayout"
-            if wheels_dir.is_dir():
-                matches = sorted(wheels_dir.glob(f"klayout-*-{cp}-*.whl"))
-                if matches:
-                    installed_tools["pa-verify"] = install_pv_runtime_wheel(matches[0], prefix, plat, quiet)
-                else:
-                    avail = [p.name for p in sorted(wheels_dir.glob("*.whl"))]
-                    warnings.append(
-                        f"Offline bundle has no pa-verify runtime wheel for {cp}; available: {', '.join(avail) or 'none'}"
-                    )
-
-            pv_engine_dir = root / "engines" / "pv-engine"
-            if pv_engine_dir.is_dir():
-                eng_archives = sorted(
-                    p for p in pv_engine_dir.iterdir()
-                    if p.is_file() and p.name.startswith("pv-engine-") and p.name.lower().endswith((".tar.gz", ".tgz", ".zip"))
-                )
-                if eng_archives:
-                    earc = eng_archives[0]
-                    etype = "zip" if earc.name.lower().endswith(".zip") else "tar.gz"
-                    eng_info = install_pv_engine_archive(earc, etype, prefix, quiet)
-                    if isinstance(installed_tools.get("pa-verify"), dict):
-                        installed_tools["pa-verify"]["pv_engine"] = eng_info
+            want_pa_verify = selected_tools is None or "pa-verify" in selected_tools
+            if want_pa_verify:
+                wheels_dir = root / "wheels" / "pv-runtime"
+                if not wheels_dir.is_dir():
+                    wheels_dir = root / "wheels" / "klayout"
+                if wheels_dir.is_dir():
+                    matches = sorted(wheels_dir.glob(f"klayout-*-{cp}-*.whl"))
+                    if matches:
+                        installed_tools["pa-verify"] = install_pv_runtime_wheel(matches[0], prefix, plat, quiet)
                     else:
-                        installed_tools["pa-verify"] = {"pv_engine": eng_info}
+                        avail = [p.name for p in sorted(wheels_dir.glob("*.whl"))]
+                        warnings.append(
+                            f"Offline bundle has no pa-verify runtime wheel for {cp}; available: {', '.join(avail) or 'none'}"
+                        )
 
-            # Optional desktop viewers (installed only when requested by the active profile, e.g. --profile full)
-            selected_viewers: List[str] = []
-            if profile_name and profile_name in manifest.get("profiles", {}):
-                for tid in manifest["profiles"][profile_name].get("tools", []):
-                    if manifest.get("tools", {}).get(tid, {}).get("category") == "viewer":
-                        selected_viewers.append(tid)
+                pv_engine_dir = root / "engines" / "pv-engine"
+                if pv_engine_dir.is_dir():
+                    eng_archives = sorted(
+                        p for p in pv_engine_dir.iterdir()
+                        if p.is_file() and p.name.startswith("pv-engine-") and p.name.lower().endswith((".tar.gz", ".tgz", ".zip"))
+                    )
+                    if eng_archives:
+                        earc = eng_archives[0]
+                        etype = "zip" if earc.name.lower().endswith(".zip") else "tar.gz"
+                        eng_info = install_pv_engine_archive(earc, etype, prefix, quiet)
+                        if isinstance(installed_tools.get("pa-verify"), dict):
+                            installed_tools["pa-verify"]["pv_engine"] = eng_info
+                        else:
+                            installed_tools["pa-verify"] = {"pv_engine": eng_info}
+
+            # Optional desktop viewers (installed only when requested by the active profile or --toolbox viewers)
             for tid in selected_viewers:
                 if tid in local_bins:
                     continue
@@ -3687,7 +4458,11 @@ def cmd_install_offline(
                     chosen = next((p for p in staged_files if p.name == expected_fname), staged_files[0])
                     art_meta = {
                         "filename": chosen.name,
-                        "archive_type": plat_art.get("archive_type") or _viewer_archive_type(chosen.name),
+                        "archive_type": (
+                            plat_art.get("archive_type")
+                            if chosen.name == expected_fname and plat_art.get("archive_type")
+                            else _viewer_archive_type(chosen.name)
+                        ),
                     }
                     vdir = install_viewer_artifact(tid, art_meta, chosen, prefix, quiet)
                     installed_tools[tid] = {
@@ -3697,7 +4472,7 @@ def cmd_install_offline(
                         "filename": chosen.name,
                     }
                 else:
-                    msg = f"Optional viewer '{tid}' not present inside offline bundle {bundle_path}"
+                    msg = f"Optional viewer '{tid}' has no upstream artifact for {plat} (skipped)"
                     warnings.append(msg)
                     log_info(f"  [warn] {msg}", quiet)
 
@@ -3708,6 +4483,8 @@ def cmd_install_offline(
                     )
             for pid, src in local_pdks.items():
                 installed_pdks[pid] = install_local_pdk(pid, src, prefix, quiet)
+                if pid not in selected_pdks:
+                    selected_pdks.append(pid)
 
             bin_dir = prefix / "bin"
             if bin_dir.is_dir():
@@ -3741,6 +4518,7 @@ def cmd_install_offline(
                 cache_dir=prefix / ".cache",
                 dry_run=dry_run,
                 quiet=quiet,
+                selected_tools=selected_tools,
             )
             warnings.extend(skills_res.get("warnings", []))
 
@@ -3763,6 +4541,7 @@ def cmd_install_offline(
         "dry_run": dry_run,
         "timestamp": utc_now_iso(),
         "bundle": str(bundle_path),
+        "bundle_tier": bundle_tier or None,
         "bundle_verified_files": verified_files,
         "platform": plat,
         "python_cp": cp,
@@ -3778,8 +4557,12 @@ def cmd_install_offline(
     }
     if pdk_toa_index is not None:
         result["pdk_toa_source_list"] = pdk_toa_index
-    if profile_name is not None:
-        result["profile"] = profile_name
+    if eff_profile is not None:
+        result["profile"] = eff_profile
+    if eff_toolboxes is not None:
+        result["toolboxes"] = eff_toolboxes
+    if eff_profile is not None or requested_pdks:
+        result["pdks_selected"] = selected_pdks
     if not dry_run:
         write_installed_ledger(prefix, result)
     return result
@@ -3920,6 +4703,24 @@ def write_bundle_internal_sums(bundle_root: Path) -> None:
     (bundle_root / "BUNDLE-SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
+def _platform_available_viewers(
+    manifest: Dict[str, Any], target_platform: str, local_bins: Dict[str, Path]
+) -> List[str]:
+    out: List[str] = []
+    for tid, spec in (manifest.get("tools") or {}).items():
+        if spec.get("category") != "viewer":
+            continue
+        if tid in local_bins:
+            out.append(tid)
+            continue
+        if spec.get("status") != "available":
+            continue
+        art = (spec.get("artifacts") or {}).get(target_platform)
+        if isinstance(art, dict) and art.get("url"):
+            out.append(tid)
+    return out
+
+
 def cmd_bundle(
     manifest: Dict[str, Any],
     skills_index: Dict[str, Any],
@@ -3936,13 +4737,19 @@ def cmd_bundle(
     lite_only: bool,
     quiet: bool,
     include_viewers: bool = True,
+    tier: Optional[str] = None,
 ) -> Dict[str, Any]:
     if target_platform not in manifest["platforms"]:
         raise RuntimeError(f"Unsupported platform {target_platform!r}; expected one of {manifest['platforms']}")
 
+    eff_tier = (tier or ("full" if include_viewers else "core")).strip().lower()
+    if eff_tier not in ("core", "full", "both"):
+        raise RuntimeError(f"Unsupported bundle --tier {tier!r}; expected one of 'core', 'full', 'both'")
+
     ver = version_override or manifest["distribution"]["version"]
     out_dir.mkdir(parents=True, exist_ok=True)
     produced: List[Dict[str, Any]] = []
+    skipped_tiers: List[Dict[str, str]] = []
 
     with tempfile.TemporaryDirectory(prefix="pa-bundle-") as td:
         tmp = Path(td)
@@ -3957,6 +4764,7 @@ def cmd_bundle(
         write_directory_zip(lite_stage, lite_path, f"plainanalog-tools-{ver}-lite")
         produced.append({
             "kind": "lite",
+            "tier": "lite",
             "filename": lite_name,
             "path": str(lite_path),
             "size": lite_path.stat().st_size,
@@ -3964,11 +4772,11 @@ def cmd_bundle(
         })
         log_info(f"[bundle] built {lite_name} ({lite_path.stat().st_size} bytes)", quiet)
 
-        # 2. Platform Full Offline Bundle
+        # 2. Platform Offline Bundle(s): core / full / both (reusing one staging tree & download cache)
         if not lite_only:
-            full_stage = tmp / "full"
-            full_stage.mkdir()
-            copy_lite_files(SCRIPT_DIR, full_stage)
+            stage = tmp / "stage"
+            stage.mkdir()
+            copy_lite_files(SCRIPT_DIR, stage)
             bundled_tools: Dict[str, Any] = {}
             bundled_pdks: Dict[str, Any] = {}
             bundled_skills: Dict[str, Any] = {}
@@ -3978,7 +4786,7 @@ def cmd_bundle(
                 spec = manifest["tools"][tid]
                 if tid in local_bins:
                     bundled_tools[tid] = install_local_bin_override(
-                        tid, spec, local_bins[tid], full_stage, target_platform, quiet
+                        tid, spec, local_bins[tid], stage, target_platform, quiet
                     )
                     continue
                 if spec["status"] != "available":
@@ -3992,7 +4800,7 @@ def cmd_bundle(
                     art["url"], art["sha256"], cache_dir, art["filename"], quiet=quiet, expected_size=art.get("size")
                 )
                 bins = install_binaries_from_archive(
-                    arc, art["archive_type"], spec.get("binaries") or [tid], full_stage / "bin", target_platform
+                    arc, art["archive_type"], spec.get("binaries") or [tid], stage / "bin", target_platform
                 )
                 bundled_tools[tid] = {"version": spec["version"], "sha256": art["sha256"], "binaries": bins}
 
@@ -4000,7 +4808,7 @@ def cmd_bundle(
                 ng_spec = manifest["tools"]["ngspice"]
                 if "ngspice" in local_bins:
                     bundled_tools["ngspice"] = install_local_bin_override(
-                        "ngspice", ng_spec, local_bins["ngspice"], full_stage, target_platform, quiet
+                        "ngspice", ng_spec, local_bins["ngspice"], stage, target_platform, quiet
                     )
                 else:
                     ng_art = ng_spec.get("artifacts", {}).get(target_platform, {})
@@ -4015,7 +4823,7 @@ def cmd_bundle(
                         )
                         bundled_tools["ngspice"] = {
                             "version": ng_spec["version"],
-                            **extract_ngspice_windows_minimal(arc, full_stage, quiet),
+                            **extract_ngspice_windows_minimal(arc, stage, quiet),
                         }
                     else:
                         warnings.append(
@@ -4026,7 +4834,7 @@ def cmd_bundle(
                 pv_spec = manifest["tools"]["pa-verify"]
                 plat_wheels = pv_spec.get("python_wheels", {}).get(target_platform, {})
                 tags = python_tags or sorted(plat_wheels.keys())
-                wheels_out = full_stage / "wheels" / "pv-runtime"
+                wheels_out = stage / "wheels" / "pv-runtime"
                 wheels_out.mkdir(parents=True, exist_ok=True)
                 bundled_wheels: List[str] = []
                 for tag in tags:
@@ -4038,14 +4846,14 @@ def cmd_bundle(
                     )
                     shutil.copy2(whl, wheels_out / whl.name)
                     bundled_wheels.append(whl.name)
-                install_pa_verify_cli(full_stage, target_platform)
+                install_pa_verify_cli(stage, target_platform)
                 pv_bundle_info: Dict[str, Any] = {
                     "version": pv_spec["version"],
                     "wheels": bundled_wheels,
                 }
                 eng_art = (pv_spec.get("engine_artifacts") or {}).get(target_platform)
                 if "pv-engine" in local_bins and local_bins["pv-engine"].is_file():
-                    eng_out = full_stage / "engines" / "pv-engine"
+                    eng_out = stage / "engines" / "pv-engine"
                     eng_out.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(local_bins["pv-engine"], eng_out / local_bins["pv-engine"].name)
                     pv_bundle_info["pv_engine"] = local_bins["pv-engine"].name
@@ -4058,60 +4866,17 @@ def cmd_bundle(
                         quiet=quiet,
                         expected_size=eng_art.get("size"),
                     )
-                    eng_out = full_stage / "engines" / "pv-engine"
+                    eng_out = stage / "engines" / "pv-engine"
                     eng_out.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(eng_arc, eng_out / eng_arc.name)
                     pv_bundle_info["pv_engine"] = eng_arc.name
                 bundled_tools["pa-verify"] = pv_bundle_info
 
-            # Stage optional desktop viewers (toa-viewer, rnl-viewer, laylark-viewer) for offline --profile full installs
-            if include_viewers:
-                for tid, spec in manifest["tools"].items():
-                    if spec.get("category") != "viewer":
-                        continue
-                    if tid in local_bins:
-                        src_v = local_bins[tid]
-                        if not src_v.is_file():
-                            raise RuntimeError(f"--local-bin {tid}={src_v} must be a file when bundling a viewer")
-                        v_out = full_stage / "engines" / "viewers" / tid
-                        v_out.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(src_v, v_out / src_v.name)
-                        bundled_tools[tid] = {
-                            "version": spec["version"],
-                            "source": "local-bin",
-                            "filename": src_v.name,
-                            "archive_type": _viewer_archive_type(src_v.name),
-                            "sha256": sha256_file(src_v),
-                        }
-                        continue
-                    if spec.get("status") != "available":
-                        continue
-                    art = (spec.get("artifacts") or {}).get(target_platform)
-                    if not isinstance(art, dict) or not art.get("url"):
-                        continue
-                    arc = download_verified(
-                        art["url"],
-                        art["sha256"],
-                        cache_dir,
-                        art["filename"],
-                        quiet=quiet,
-                        expected_size=art.get("size"),
-                    )
-                    v_out = full_stage / "engines" / "viewers" / tid
-                    v_out.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(arc, v_out / art["filename"])
-                    bundled_tools[tid] = {
-                        "version": spec["version"],
-                        "sha256": art["sha256"],
-                        "filename": art["filename"],
-                        "archive_type": art.get("archive_type", _viewer_archive_type(art["filename"])),
-                    }
-
             # Stage verified skills inside the offline bundle
             if include_skills:
                 sres = install_skills_into_prefix(
                     skills_index=skills_index,
-                    prefix=full_stage,
+                    prefix=stage,
                     mode="online",
                     bundle_root=None,
                     local_skills=local_skills,
@@ -4122,8 +4887,7 @@ def cmd_bundle(
                     quiet=quiet,
                 )
                 bundled_skills = sres.get("installed_skills", {})
-                # Remove temporary deployed.json from staged bundle (generated per user on offline install)
-                dep_f = full_stage / "skills" / "deployed.json"
+                dep_f = stage / "skills" / "deployed.json"
                 if dep_f.is_file():
                     dep_f.unlink()
                 warnings.extend(sres.get("warnings", []))
@@ -4139,62 +4903,136 @@ def cmd_bundle(
                             art["url"], art["sha256"], cache_dir, art["filename"], quiet=quiet, expected_size=art.get("size")
                         )
                         bundled_pdks[pid] = extract_pdk_archive(
-                            arc, art["archive_type"], pid, full_stage, quiet, sha256=art["sha256"]
+                            arc, art["archive_type"], pid, stage, quiet, sha256=art["sha256"]
                         )
 
             for pid, pdir in include_pdks.items():
-                bundled_pdks[pid] = install_local_pdk(pid, pdir, full_stage, quiet)
+                bundled_pdks[pid] = install_local_pdk(pid, pdir, stage, quiet)
 
-            bundle_meta = {
-                "schema": "plain-analog-bundle/1",
-                "version": ver,
-                "platform": target_platform,
-                "created_at": utc_now_iso(),
-                "include_engines": include_engines,
-                "include_viewers": include_viewers,
-                "include_skills": include_skills,
-                "tools": bundled_tools,
-                "skills": bundled_skills,
-                "pdks": bundled_pdks,
-                "warnings": warnings,
-            }
-            (full_stage / "bundle-meta.json").write_text(
-                json.dumps(bundle_meta, indent=2) + "\n", encoding="utf-8", newline="\n"
-            )
-            write_bundle_internal_sums(full_stage)
+            core_toolboxes = ["plain-core"]
+            if include_engines:
+                core_toolboxes.extend(["open-sim", "open-pv"])
+            core_toolboxes.append("remote-eda")
 
-            arc_root = f"plainanalog-tools-{ver}-{target_platform}"
-            if is_windows_platform(target_platform):
-                full_name = f"{arc_root}.zip"
-                full_path = out_dir / full_name
-                write_directory_zip(full_stage, full_path, arc_root)
-            else:
-                full_name = f"{arc_root}.tar.gz"
-                full_path = out_dir / full_name
-                write_directory_targz(full_stage, full_path, arc_root)
+            def _emit_tier_archive(tier_name: str, has_viewers: bool, tbs: List[str]) -> None:
+                bundle_meta = {
+                    "schema": "plain-analog-bundle/1",
+                    "version": ver,
+                    "platform": target_platform,
+                    "tier": tier_name,
+                    "bundled_toolboxes": tbs,
+                    "created_at": utc_now_iso(),
+                    "include_engines": include_engines,
+                    "include_viewers": has_viewers,
+                    "include_skills": include_skills,
+                    "tools": bundled_tools,
+                    "skills": bundled_skills,
+                    "pdks": bundled_pdks,
+                    "warnings": warnings,
+                }
+                (stage / "bundle-meta.json").write_text(
+                    json.dumps(bundle_meta, indent=2) + "\n", encoding="utf-8", newline="\n"
+                )
+                write_bundle_internal_sums(stage)
 
-            produced.append({
-                "kind": "offline-bundle",
-                "platform": target_platform,
-                "filename": full_name,
-                "path": str(full_path),
-                "size": full_path.stat().st_size,
-                "sha256": sha256_file(full_path),
-                "warnings": warnings,
-            })
-            log_info(f"[bundle] built {full_name} ({full_path.stat().st_size} bytes)", quiet)
+                arc_root = f"plainanalog-tools-{ver}-{target_platform}-{tier_name}"
+                if is_windows_platform(target_platform):
+                    arc_name = f"{arc_root}.zip"
+                    arc_path = out_dir / arc_name
+                    write_directory_zip(stage, arc_path, arc_root)
+                else:
+                    arc_name = f"{arc_root}.tar.gz"
+                    arc_path = out_dir / arc_name
+                    write_directory_targz(stage, arc_path, arc_root)
+
+                produced.append({
+                    "kind": "offline-bundle",
+                    "tier": tier_name,
+                    "platform": target_platform,
+                    "filename": arc_name,
+                    "path": str(arc_path),
+                    "size": arc_path.stat().st_size,
+                    "sha256": sha256_file(arc_path),
+                    "bundled_toolboxes": tbs,
+                    "warnings": list(warnings),
+                })
+                log_info(f"[bundle] built {arc_name} ({arc_path.stat().st_size} bytes)", quiet)
+
+            # Emit '-core' tier archive first (never contains desktop viewers)
+            if eff_tier in ("core", "both"):
+                _emit_tier_archive("core", has_viewers=False, tbs=list(core_toolboxes))
+
+            # Emit '-full' tier archive (appending available desktop viewers onto the shared staging dir)
+            if eff_tier in ("full", "both"):
+                avail_viewers = _platform_available_viewers(manifest, target_platform, local_bins) if include_viewers else []
+                if eff_tier == "both" and not avail_viewers:
+                    reason = (
+                        f"No desktop viewer artifacts available for {target_platform}; "
+                        "skipped duplicate '-full' bundle (use '-core')."
+                        if include_viewers
+                        else "Viewers disabled via --no-viewers; skipped '-full' bundle."
+                    )
+                    skipped_tiers.append({"tier": "full", "reason": reason})
+                    log_info(f"[bundle] {reason}", quiet)
+                else:
+                    staged_viewers: List[str] = []
+                    for tid in avail_viewers:
+                        spec = manifest["tools"][tid]
+                        if tid in local_bins:
+                            src_v = local_bins[tid]
+                            if not src_v.is_file():
+                                raise RuntimeError(f"--local-bin {tid}={src_v} must be a file when bundling a viewer")
+                            v_out = stage / "engines" / "viewers" / tid
+                            v_out.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(src_v, v_out / src_v.name)
+                            bundled_tools[tid] = {
+                                "version": spec["version"],
+                                "source": "local-bin",
+                                "filename": src_v.name,
+                                "archive_type": _viewer_archive_type(src_v.name),
+                                "sha256": sha256_file(src_v),
+                            }
+                            staged_viewers.append(tid)
+                            continue
+                        art = (spec.get("artifacts") or {}).get(target_platform)
+                        if not isinstance(art, dict) or not art.get("url"):
+                            continue
+                        arc = download_verified(
+                            art["url"],
+                            art["sha256"],
+                            cache_dir,
+                            art["filename"],
+                            quiet=quiet,
+                            expected_size=art.get("size"),
+                        )
+                        v_out = stage / "engines" / "viewers" / tid
+                        v_out.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(arc, v_out / art["filename"])
+                        bundled_tools[tid] = {
+                            "version": spec["version"],
+                            "sha256": art["sha256"],
+                            "filename": art["filename"],
+                            "archive_type": art.get("archive_type", _viewer_archive_type(art["filename"])),
+                        }
+                        staged_viewers.append(tid)
+                    full_tbs = list(core_toolboxes) + (["viewers"] if staged_viewers else [])
+                    _emit_tier_archive("full", has_viewers=bool(staged_viewers), tbs=full_tbs)
 
     sums_lines = [f"{item['sha256']}  {item['filename']}" for item in produced]
     sums_path = out_dir / "SHA256SUMS"
     sums_path.write_text("\n".join(sums_lines) + "\n", encoding="utf-8", newline="\n")
 
-    return {
+    out_payload: Dict[str, Any] = {
         "schema": "plain-analog-bundle-result/1",
         "ok": True,
+        "tier": eff_tier,
         "out_dir": str(out_dir),
         "checksums_file": str(sums_path),
         "artifacts": produced,
     }
+    if skipped_tiers:
+        out_payload["skipped_tiers"] = skipped_tiers
+    return out_payload
 
 
 def print_doctor_human(report: Dict[str, Any]) -> None:
@@ -4202,6 +5040,9 @@ def print_doctor_human(report: Dict[str, Any]) -> None:
     print(f"PlainAnalog Doctor [{status_str}]")
     print(f"  Prefix  : {report['prefix']}")
     print(f"  Platform: {report['platform']} (Python {report['python']['version']} / {report['python']['cp_tag']})")
+    if report.get("profile") or report.get("toolboxes"):
+        tbs = ", ".join(report.get("toolboxes") or []) or "-"
+        print(f"  Profile : {report.get('profile') or '-'} (toolboxes: {tbs})")
     print("  Tools:")
     for tid, info in report["tools"].items():
         ver = info.get("version") or "-"
@@ -4226,7 +5067,7 @@ def print_doctor_human(report: Dict[str, Any]) -> None:
             print(f"    x {e}")
 
 
-def _add_install_common_args(p_sub: argparse.ArgumentParser, *, profile_default: Optional[str]) -> None:
+def _add_install_common_args(p_sub: argparse.ArgumentParser, *, is_upgrade: bool) -> None:
     p_sub.add_argument(
         "--mode",
         choices=["auto", "online", "offline"],
@@ -4236,15 +5077,25 @@ def _add_install_common_args(p_sub: argparse.ArgumentParser, *, profile_default:
     p_sub.add_argument("--bundle", type=Path, help="Offline bundle archive or directory (implies offline mode)")
     p_sub.add_argument(
         "--profile",
-        choices=["minimal", "full"],
-        default=profile_default,
+        choices=["core", "full", "minimal"],
+        default=None,
         help=(
-            "Toolchain profile (default: minimal)"
-            if profile_default is not None
-            else "Profile override (default: preserve prior profile from installed.json, or 'minimal')"
+            "Toolchain profile override (default: preserve prior profile/toolboxes from installed.json, or 'core'; 'minimal' is a compatibility alias of 'core')"
+            if is_upgrade
+            else "Toolchain profile: core (default when --toolbox is omitted), full, or minimal (alias of core)"
         ),
     )
-    p_sub.add_argument("--pdk", default="", help="Comma-separated PDK IDs or 'all' (overrides profile default PDKs)")
+    p_sub.add_argument(
+        "--toolbox",
+        action="append",
+        default=[],
+        help=(
+            "Comma-separated or repeated toolbox IDs (plain-core, open-sim, open-pv, remote-eda, viewers, or 'all'). "
+            "On install without --profile, installs only selected toolboxes plus required 'plain-core'; with --profile, overlays on that profile. "
+            "On upgrade without --profile, incrementally adds to already-installed toolboxes."
+        ),
+    )
+    p_sub.add_argument("--pdk", default="", help="Comma-separated PDK IDs, 'all', or 'none' (overrides profile default PDKs)")
     p_sub.add_argument("--local-bin", action="append", default=[], metavar="NAME=PATH", help="Local binary/dir/archive override")
     p_sub.add_argument("--local-pdk", action="append", default=[], metavar="ID=PATH", help="Local PDK directory override")
     p_sub.add_argument("--local-skill", action="append", default=[], metavar="NAME=PATH", help="Local skill dir/archive override")
@@ -4280,15 +5131,20 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     # install
-    p_inst = sub.add_parser("install", help="Install PlainAnalog tools, engines, skills, and PDKs")
-    _add_install_common_args(p_inst, profile_default="minimal")
+    p_inst = sub.add_parser("install", help="Install PlainAnalog toolboxes, engines, skills, and PDKs")
+    _add_install_common_args(p_inst, is_upgrade=False)
 
     # upgrade
     p_upg = sub.add_parser(
         "upgrade",
-        help="Upgrade an existing PlainAnalog prefix in place (preserves profile and refreshes managed skill targets)",
+        help="Upgrade an existing PlainAnalog prefix in place (preserves profile/toolboxes and refreshes managed skill targets)",
     )
-    _add_install_common_args(p_upg, profile_default=None)
+    _add_install_common_args(p_upg, is_upgrade=True)
+
+    # list-toolboxes
+    p_lt = sub.add_parser("list-toolboxes", help="List available toolboxes, profiles, and open PDK packs")
+    p_lt.add_argument("--platform", help="Optional target platform override for download size estimates")
+    p_lt.add_argument("--json", action="store_true", dest="as_json", help="Emit plain-analog-toolboxes/1 JSON")
 
     # install-skills
     p_sk = sub.add_parser("install-skills", help="Fetch, verify, install, and sync PlainAnalog agent skills")
@@ -4353,13 +5209,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_ren.add_argument("--check", action="store_true", help="Exit non-zero if COMPATIBILITY.md is out of date")
 
     # bundle
-    p_bun = sub.add_parser("bundle", help="Build Lite Edition and Full Offline Bundle archives + SHA256SUMS")
+    p_bun = sub.add_parser("bundle", help="Build Lite Edition and Core/Full Offline Bundle archives + SHA256SUMS")
     p_bun.add_argument("--platform", required=True, help="Target platform (e.g. windows-x86_64, linux-x86_64, macos-arm64)")
     p_bun.add_argument("--out", type=Path, required=True, help="Output directory for release archives")
     p_bun.add_argument("--version", dest="bundle_version", help="Override distribution version string")
+    p_bun.add_argument(
+        "--tier",
+        choices=["core", "full", "both"],
+        default="both",
+        help="Offline bundle tier to build: core (headless, no viewers), full (adds desktop viewers), or both (default: both)",
+    )
     p_bun.add_argument("--include-engines", action="store_true", default=True, help="Include minimal ngspice and pa-verify runtime wheels (default: true)")
     p_bun.add_argument("--no-engines", action="store_false", dest="include_engines", help="Exclude ngspice and pa-verify runtime wheels")
-    p_bun.add_argument("--include-viewers", action="store_true", default=True, help="Bundle optional desktop viewers (toa-viewer, rnl-viewer, laylark-viewer) for offline --profile full installs (default: true)")
+    p_bun.add_argument("--include-viewers", action="store_true", default=True, help="Include optional desktop viewers when building 'full'/'both' tier (default: true)")
     p_bun.add_argument("--no-viewers", action="store_false", dest="include_viewers", help="Exclude optional desktop viewers from bundle")
     p_bun.add_argument("--include-skills", action="store_true", default=True, help="Bundle verified upstream skills (default: true)")
     p_bun.add_argument("--no-skills", action="store_false", dest="include_skills", help="Exclude upstream skill downloads from bundle")
@@ -4380,6 +5242,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     manifest = load_manifest(args.manifest)
     skills_index = load_skills_index(args.manifest.parent / "skills" / "index.json")
+
+    if args.command == "list-toolboxes":
+        payload = cmd_list_toolboxes(manifest, plat=args.platform)
+        if args.as_json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print_toolboxes_human(payload)
+        return 0
 
     if args.command == "verify-manifest":
         res = verify_manifest_data(manifest, skills_index=skills_index, check_urls=args.check_urls)
@@ -4543,8 +5413,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                 explicit_no_path=args.no_path,
                 explicit_shell_profile=args.shell_profile,
                 local_skills=local_skills,
+                explicit_toolboxes=args.toolbox,
+                quiet=quiet,
             )
             eff_profile = upg["profile"]
+            eff_pdk_base_profile = upg["pdk_base_profile"]
+            eff_toolboxes = upg["toolboxes"]
             req_pdks = upg["requested_pdks"]
             eff_skip_skills = upg["skip_skills"]
             eff_skills_targets = upg["skills_targets"]
@@ -4552,7 +5426,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             eff_configure_path = upg["configure_path"]
         else:
             upg = None
-            eff_profile = args.profile
+            tb_plan = resolve_toolbox_and_profile(
+                manifest,
+                explicit_profile=args.profile,
+                explicit_toolboxes=args.toolbox,
+                is_upgrade=False,
+                quiet=quiet,
+            )
+            eff_profile = tb_plan["profile"]
+            eff_pdk_base_profile = tb_plan["pdk_base_profile"]
+            eff_toolboxes = tb_plan["toolboxes"]
             req_pdks = [p.strip() for p in args.pdk.split(",") if p.strip()]
             eff_skip_skills = args.skip_skills
             eff_skills_targets = args.skills_target
@@ -4579,6 +5462,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 quiet=quiet,
                 profile_name=eff_profile,
                 requested_pdks=req_pdks,
+                selected_toolboxes=eff_toolboxes,
+                pdk_base_profile=eff_pdk_base_profile,
             )
         else:
             res = cmd_install_online(
@@ -4598,10 +5483,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 build_ngspice=args.build_ngspice,
                 dry_run=args.dry_run,
                 quiet=quiet,
+                selected_toolboxes=eff_toolboxes,
+                pdk_base_profile=eff_pdk_base_profile,
             )
         if is_upgrade and upg is not None:
             res["upgrade"] = {
                 "profile": eff_profile,
+                "toolboxes": eff_toolboxes,
                 "preserved_from_ledger": upg["preserved_from_ledger"],
                 "refreshed_skill_dirs": upg["refreshed_skill_dirs"],
             }
@@ -4643,6 +5531,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             python_tags=py_tags,
             lite_only=args.lite_only,
             quiet=bool(args.as_json),
+            tier=args.tier,
         )
         if args.as_json:
             print(json.dumps(res, indent=2))

@@ -46,6 +46,13 @@
     "prefix": {
       "type": "string"
     },
+    "profile": {
+      "type": ["string", "null"]
+    },
+    "toolboxes": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "env_scripts": {
       "type": "object",
       "properties": {
@@ -62,7 +69,7 @@
         "properties": {
           "status": {
             "type": "string",
-            "enum": ["ok", "missing", "missing_upcoming", "optional_missing", "error"]
+            "enum": ["ok", "missing", "missing_upcoming", "optional_missing", "skipped", "error"]
           },
           "required": { "type": "boolean" },
           "manifest_status": { "type": "string" },

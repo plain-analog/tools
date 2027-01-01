@@ -23,35 +23,92 @@ python3 bootstrap.py doctor --json
 
 Interpret `plain-analog-doctor/1`:
 - Require `"ok": true`.
-- Confirm `tools.toa` (`subtools_found: 9`), `tools.rnl`, `tools.laylark`, `tools.seancer`, `tools.ngspice` (`spinit_present: true`), and `tools["pa-verify"]` (`drc_region_engine: true`, `lvs_layout_to_netlist: true`, `lvs_netlist_comparer: true`, `pex_engine_available: true`, and `strmrun.ok: true`).
-- Check `skills` to verify `plain-analog`, `toa`, `rnl`, `laylark`, and `seancer` (installed under directory `seancer-client/` matching its frontmatter `name: seancer-client`) are available.
+- Check `profile` and `toolboxes` to see which modular toolboxes are active in this prefix. Unselected optional toolboxes, their tool-bound skills, and unselected PDKs are reported cleanly as `"skipped"`.
+- For active toolboxes, confirm:
+  - `plain-core` (always required): `tools.toa` (`subtools_found: 9`), `tools.rnl`, `tools.laylark`.
+  - `open-sim`: `tools.ngspice` (`spinit_present: true`).
+  - `open-pv`: `tools["pa-verify"]` (`drc_region_engine: true`, `lvs_layout_to_netlist: true`, `lvs_netlist_comparer: true`, `pex_engine_available: true`, and `strmrun.ok: true`).
+  - `remote-eda`: `tools.seancer`.
+  - `viewers`: `tools["toa-viewer"]`, `tools["rnl-viewer"]`, `tools["laylark-viewer"]` (`"ok"` when installed, `"skipped"` or `"optional_missing"` otherwise).
+- Check `skills` to verify `plain-analog` plus every skill belonging to your selected toolboxes (`toa`, `rnl`, `laylark`, and `seancer` installed under `seancer-client/` matching its frontmatter `name: seancer-client`).
 - Check `pdks` for installed `plain-analog-pdk/1` packs under `<prefix>/pdks/`.
 
-If tools or skills are missing, consult `INSTALL_FOR_AGENTS.md` or run:
+If tools or skills are missing, inspect available toolboxes or install/upgrade via `bootstrap.py` (see `INSTALL_FOR_AGENTS.md` or Section 2 below):
 
 ```bash
-# Headless minimal profile (core CLIs, ngspice, pa-verify, skills, mock180)
-python3 bootstrap.py install --profile minimal --skills-target auto --json
+# Inspect all toolboxes, profiles, and open PDK packs
+python3 bootstrap.py list-toolboxes --json
 
-# Full profile (adds optional TOA, RNL & Laylark Desktop Viewers plus sky130A & gf180mcuD)
+# Default headless core profile (plain-core + open-sim + open-pv + remote-eda + mock180; --profile minimal is a compatibility alias)
+python3 bootstrap.py install --profile core --skills-target auto --json
+
+# Full profile (adds desktop viewers plus sky130A & gf180mcuD)
 python3 bootstrap.py install --profile full --skills-target auto --json
 ```
 
 ### Upgrading In Place
 
-To refresh an existing prefix to newer rolling releases (reusing `<prefix>/.cache` via SHA-256, preserving your prior profile from `<prefix>/installed.json`, and refreshing existing managed targets in `<prefix>/skills/deployed.json`):
+To refresh an existing prefix to newer rolling releases (reusing `<prefix>/.cache` via SHA-256, preserving your prior profile/toolboxes from `<prefix>/installed.json`, and refreshing existing managed targets in `<prefix>/skills/deployed.json`):
 
 ```bash
 # Online rolling upgrade
 git -C /path/to/plain-analog-tools pull --ff-only && python3 /path/to/plain-analog-tools/bootstrap.py upgrade --json
 
-# Offline bundle upgrade
-python3 bootstrap.py upgrade --bundle /path/to/plainanalog-tools-<ver>-<platform>.tar.gz --json
+# Incrementally add another toolbox (e.g. desktop viewers or local engines) to an existing prefix
+python3 /path/to/plain-analog-tools/bootstrap.py upgrade --toolbox viewers --json
+
+# Offline bundle upgrade (-core for headless, or -full when desktop viewers are needed)
+python3 bootstrap.py upgrade --bundle /path/to/plainanalog-tools-<ver>-<platform>-core.tar.gz --json
 ```
 
 ---
 
-## 2. Sub-Skill Routing Matrix
+## 2. Toolboxes & Modular Installation
+
+PlainAnalog is modular: you can start with only the plain-text core (or core + remote EDA client) and expand later on demand without reinstalling from scratch.
+
+### Atomic Toolboxes & Preset Profiles
+
+| Toolbox | Required | Included Tools | When to Install |
+|---|---|---|---|
+| **`plain-core`** | **Yes** (always auto-included) | `toa`, `rnl`, `laylark` | Plain-text circuit object model, schematics, and procedural layouts |
+| **`open-sim`** | Optional | `ngspice` | Local headless SPICE simulation (XSPICE + OSDI) |
+| **`open-pv`** | Optional | `pa-verify` | Local headless DRC, LVS, and 2.5D RC PEX (Python + `pv-engine`) |
+| **`remote-eda`** | Optional | `seancer` | Submitting remote simulation / DRC / LVS / PEX jobs to a cluster |
+| **`viewers`** | Optional | `toa-viewer`, `rnl-viewer`, `laylark-viewer` | Interactive desktop inspection of TOA libraries, RNL schematics, and `.lyk`/GDSII layouts |
+
+- **Preset profiles**:
+  - **`core`** *(default; `minimal` is a compatibility alias)*: `plain-core` + `open-sim` + `open-pv` + `remote-eda` + default `mock180` PDK (zero GUI binaries).
+  - **`full`**: adds `viewers` plus `sky130A` and `gf180mcuD` complete open foundry packs (`mock180`, `sky130A`, `gf180mcuD`).
+- **8 Open PDK packs (`plain-analog/pdks`)**: `mock180`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28` (MIT) plus `sky130A` and `gf180mcuD` (Apache-2.0 with pre-bundled verified SPICE models). Pass `--pdk none` to install zero PDK packs, `--pdk sky130A,gf180mcuD` for an explicit subset, or `--pdk all` for all 8.
+- **Distribution repository & offline bundles**:
+  - Source & bootstrapper: [`https://github.com/plain-analog/tools`](https://github.com/plain-analog/tools)
+  - Signed release archives: [`https://github.com/plain-analog/tools/releases`](https://github.com/plain-analog/tools/releases)
+    - **`lite`** (`plainanalog-tools-<ver>-lite.zip`): scripts + manifests only; downloads only your selected toolboxes online with SHA-256 verification.
+    - **`core`** (`plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}`): self-contained headless offline bundle (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, all 8 open PDKs; no desktop viewers).
+    - **`full`** (`plainanalog-tools-<ver>-<platform>-full.{zip,tar.gz}`): Core Offline bundle plus platform desktop viewers (`toa-viewer`, `rnl-viewer`, `laylark-viewer`).
+  - Whenever an agent starts in a minimal prefix (for example `plain-core` only or `plain-core,remote-eda`) and later needs local simulation, physical verification, desktop viewers, or additional open PDKs, use `bootstrap.py` from `https://github.com/plain-analog/tools` (or download the matching `-core`/`-full` bundle from Releases):
+
+```bash
+# Discover available toolboxes, profiles, download sizes, and open PDKs
+python3 bootstrap.py list-toolboxes
+
+# Lightweight remote-server-only install (no local ngspice/pa-verify/viewers, no open PDKs)
+python3 bootstrap.py install --toolbox plain-core,remote-eda --pdk none --skills-target auto --json
+
+# Incrementally add desktop viewers to an existing prefix (preserves existing toolboxes & PDKs)
+python3 bootstrap.py upgrade --toolbox viewers --json
+
+# Upgrade to the complete full profile (all toolboxes + viewers + mock180, sky130A, gf180mcuD)
+python3 bootstrap.py install --profile full --skills-target auto --json
+
+# Add open foundry PDKs onto your current toolchain
+python3 bootstrap.py install --pdk sky130A,gf180mcuD --json
+```
+
+---
+
+## 3. Sub-Skill Routing Matrix
 
 Load the focused tool skill whenever performing format-specific authoring or verification:
 
@@ -70,9 +127,9 @@ Load the focused tool skill whenever performing format-specific authoring or ver
   - Every `tbn` testbench netlist should also carry `@RNL` schematic records (instantiating the DUT symbol alongside stimulus sources, bias sources, and loads).
   - Validate the entire library's schematics and hierarchical drill-down jointly by exporting a Format 3 manifest with `toa export rnl` (producing `library.rnl.json`) and running `rnl check --manifest library.rnl.json --offline`.
 
-### Optional Desktop Viewers (`--profile full`)
+### Optional Desktop Viewers (`--profile full` or `--toolbox viewers`)
 
-Headless flows require zero GUI binaries. When interactive visual inspection or agent-assisted desktop browsing is desired, install `--profile full` (online or offline from a Full Offline Bundle), which stages all three optional desktop viewers under `<prefix>/engines/<viewer>/` (`doctor --json` reports each as `"ok"` or `"optional_missing"`):
+Headless flows require zero GUI binaries. When interactive visual inspection or agent-assisted desktop browsing is desired, install `--profile full`, `--toolbox viewers` (or `upgrade --toolbox viewers` on an existing prefix), either online or offline from a `-full` Offline Bundle. This stages all three optional desktop viewers under `<prefix>/engines/<viewer>/` and exports `TOA_VIEWER`, `RNL_VIEWER`, and `LAYLARK_VIEWER` in `env.sh` / `env.ps1` / `env.cmd` (`doctor --json` reports each as `"ok"`, `"skipped"`, or `"optional_missing"`):
 
 | Desktop Viewer | Prefix Directory | Purpose | Sub-Skill |
 |---|---|---|---|
@@ -82,7 +139,7 @@ Headless flows require zero GUI binaries. When interactive visual inspection or 
 
 ---
 
-## 3. Running Minimal Core Open Execution Engines
+## 4. Running Minimal Core Open Execution Engines
 
 ### SPICE Simulation (`ngspice`)
 
@@ -123,11 +180,11 @@ pa-verify pex --pdk mock180 --gds layout.gds --schematic ref.spi --top <cell> --
 
 ---
 
-## 4. Mounting Open & External PDKs (Zero-NDA Discipline)
+## 5. Mounting Open & External PDKs (Zero-NDA Discipline)
 
 PlainAnalog PDK packs follow the `plain-analog-pdk/1` schema (`<pdk-id>/pdk.json`):
 - **8 Open PDKs** (`plain-analog/pdks`) live under `<prefix>/pdks/<pdk-id>/`:
-  - **6 Synthetic teaching PDKs (MIT)**: **`mock180`** (1P4M, 1.8 V default reference pack, installed automatically in `minimal`) plus optional siblings `mock130`, `mock90`, `mock65`, `mock40`, `mock28`.
+  - **6 Synthetic teaching PDKs (MIT)**: **`mock180`** (1P4M, 1.8 V default reference pack, installed automatically in `core`) plus optional siblings `mock130`, `mock90`, `mock65`, `mock40`, `mock28`.
   - **2 Open foundry adapter packs (Apache-2.0)**: **`sky130A`** and **`gf180mcuD`**, both executing DRC, LVS, and 2.5D PEX natively through `pa-verify` across Windows, macOS, and Linux with **zero Magic and zero WSL**. Install via `--pdk mock180,sky130A,gf180mcuD` or override locally via `--local-pdk <id>=<dir>`.
 - **Core Mixed-Signal Standard Cells (`stdcells/`)**: Every PDK pack ships a portable 21-cell core mixed-signal standard-cell library under `<pdk-id>/stdcells/` (`catalog.json`, `cells.sp`, `cells.v`, `symbols.rnl`, `cells.lyk`, `eval-config.json`, plus reference GDS/CDL/LVS views) for digital glue logic, buffers, inverters, latches, flip-flops, and mixed-signal top-level assembly.
 - **Open PDK TOA Packaging & Workspace Index (Phase 1 `lay`)**:
@@ -143,7 +200,7 @@ PlainAnalog PDK packs follow the `plain-analog-pdk/1` schema (`<pdk-id>/pdk.json
 
 ---
 
-## 5. Recommended End-to-End Closed Loop
+## 6. Recommended End-to-End Closed Loop
 
 1. **Freeze Specification & Symbol (`ifc` + `symbol.rnl`)**: Define ports, electrical targets, corners, and testbench contracts in TOA `ifc.yaml`, and author a matching `symbol.rnl` for every block and top-level `ifc` so testbenches and hierarchical schematics can instantiate and drill down into it.
 2. **Author Schematic + Netlist (`ckt` + `rnl`)**: Write SPICE/Spectre circuit netlists with `@RNL` schematic records (preferring explicit `@PLACE`/`@ORIENT`/`@WIRE` coordinates for strong spatial-reasoning models, keeping `rnl solve` as an optional solver path) and `@AS` semantic structure annotations even for `X`-subcircuit device PDKs; validate with `rnl check` and `toa check`.
