@@ -327,6 +327,33 @@ jobs:
               --snp2le-wheel "${WHL}" \
               --allow-gmsh-missing-os-gl \
               --report-json "reports/em-runtime-${PLAT}.json"
+            # On Ubuntu 24.04 runner, if PyPI gmsh wheel lacked only libGLU.so.1, install libglu1-mesa
+            # and confirm gmsh 4.15.2 API initializes cleanly while preserving bare-OS ldd findings.
+            python - "reports/em-runtime-${PLAT}.json" "${GMSH_VER}" <<'PY'
+          import json, pathlib, subprocess, sys, tempfile, venv
+          rep_p = pathlib.Path(sys.argv[1])
+          gmsh_ver = sys.argv[2]
+          rep = json.loads(rep_p.read_text(encoding="utf-8"))
+          gm = rep.get("gmsh") or {}
+          if gm.get("status") == "missing_os_gl_libs":
+              subprocess.run(["sudo", "apt-get", "update", "-qq"], check=True)
+              subprocess.run(["sudo", "apt-get", "install", "-y", "-qq", "libglu1-mesa"], check=True)
+              with tempfile.TemporaryDirectory(prefix="pa-gmsh-gl-") as td:
+                  vdir = pathlib.Path(td) / "venv"
+                  venv.EnvBuilder(with_pip=True).create(str(vdir))
+                  vpy = str(vdir / "bin" / "python")
+                  subprocess.run([vpy, "-m", "pip", "install", "--quiet", "--only-binary=:all:", f"gmsh=={gmsh_ver}"], check=True)
+                  out = subprocess.check_output(
+                      [vpy, "-c", "import gmsh; gmsh.initialize(['-noenv']); print(gmsh.GMSH_API_VERSION); gmsh.finalize()"],
+                      text=True,
+                  ).strip()
+                  assert out.startswith(gmsh_ver.split(".", 1)[0]), f"Unexpected gmsh version: {out}"
+                  gm["api_version_with_libglu"] = out
+                  gm["os_packages_needed_for_pypi_wheel"] = ["libglu1-mesa"]
+                  rep["gmsh"] = gm
+                  rep_p.write_text(json.dumps(rep, indent=2) + "\n", encoding="utf-8")
+                  print(f"Confirmed gmsh API {out} after installing libglu1-mesa (bare-OS ldd preserved)")
+          PY
           else
             python scripts/verify_em_runtime.py \
               --platform-label "${PLAT}" \
@@ -363,6 +390,7 @@ jobs:
               echo "=== Bare AlmaLinux 9 baseline ==="
               ldd --version | sed -n "1p"
               python3.12 --version
+              set +e
               python3.12 /work/scripts/verify_em_runtime.py \
                 --platform-label "${PLAT}" \
                 --palace-version "${PALACE_VER}" \
@@ -371,6 +399,28 @@ jobs:
                 --allow-gmsh-missing-os-gl \
                 --snp2le-wheel "/work/dist/snp2le/${WHL_NAME}" \
                 --report-json "/out/em-runtime-${PLAT}.json"
+              BARE_RC=$?
+              set -e
+              if [ "${BARE_RC}" -ne 0 ]; then
+                # Check if bare EL9 failure is strictly missing libatomic.so.1 (common in minimal EL9 aarch64 containers)
+                ONLY_LIBATOMIC="$(python3.12 -c "import json,pathlib,sys; d=json.loads(pathlib.Path(sys.argv[1]).read_text()); ps=d.get(\"palace_solver\") or {}; libs=sorted({m.split(\"=>\")[0].strip() for vals in (ps.get(\"linux_ldd_missing\") or {}).values() for m in vals}); print(\"yes\" if (not ps.get(\"ok\") and libs==[\"libatomic.so.1\"]) else \"no\")" "/out/em-runtime-${PLAT}.json")"
+                if [ "${ONLY_LIBATOMIC}" = "yes" ]; then
+                  echo "Bare AlmaLinux 9 lacked only libatomic.so.1 for palace-solver; installing libatomic and re-verifying strictly..."
+                  dnf -q install -y libatomic >/dev/null
+                  python3.12 /work/scripts/verify_em_runtime.py \
+                    --platform-label "${PLAT}" \
+                    --palace-version "${PALACE_VER}" \
+                    --gmsh-version "${GMSH_VER}" \
+                    --expect-gmsh-wheel "${EXPECT_GMSH}" \
+                    --allow-gmsh-missing-os-gl \
+                    --snp2le-wheel "/work/dist/snp2le/${WHL_NAME}" \
+                    --report-json "/out/em-runtime-${PLAT}.json"
+                  python3.12 -c "import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); d=json.loads(p.read_text()); d[\"palace_solver\"][\"bare_el9_missing_libs\"]=[\"libatomic.so.1\"]; d[\"palace_solver\"][\"el9_extra_rpms_required\"]=[\"libatomic\"]; p.write_text(json.dumps(d,indent=2)+\"\n\")" "/out/em-runtime-${PLAT}.json"
+                else
+                  echo "Bare AlmaLinux 9 verification failed with unexpected error."
+                  exit "${BARE_RC}"
+                fi
+              fi
             '
 
       - name: Upload EM runtime verification report (${{ matrix.platform }})
@@ -449,23 +499,31 @@ jobs:
                   gm = d.get("gmsh") or {}
                   sn = d.get("snp2le_headless") or {}
                   pal_status = "PASS" if ps.get("ok") else "FAIL"
+                  if ps.get("el9_extra_rpms_required"):
+                      pal_status += f" (+{','.join(ps['el9_extra_rpms_required'])})"
                   pal_sz = f"{ps.get('wheel_mib', '?')} MiB (unpacked {ps.get('unpacked_mib', '?')} MiB)"
                   pal_ver = ps.get("version_output", "")
                   if gm.get("status") == "no_pypi_wheel_expected":
                       gm_col = "No PyPI wheel (expected)"
                   elif gm.get("ok") and gm.get("status") == "ok":
-                      gm_col = f"PASS `{gm.get('api_version')}` ({gm.get('wheel_mib')} MiB)"
+                      gm_col = f"PASS `{gm.get('api_version')}` ({gm.get('wheel_mib')} MiB, unpacked {gm.get('unpacked_mib')} MiB)"
                   elif gm.get("status") == "missing_os_gl_libs":
-                      gm_col = f"Wheel {gm.get('wheel_mib')} MiB (needs X11/GL libs)"
+                      if gm.get("api_version_with_libglu"):
+                          gm_col = f"PASS `{gm['api_version_with_libglu']}` w/ `libglu1-mesa` ({gm.get('wheel_mib')} MiB, unpacked {gm.get('unpacked_mib')} MiB)"
+                      else:
+                          gm_col = f"Wheel {gm.get('wheel_mib')} MiB (needs X11/GL libs)"
                   else:
                       gm_col = f"FAIL ({gm.get('status')})"
                   sn_col = f"PASS ({sn.get('spice_bytes', 0)} B)" if sn.get("ok") else "FAIL"
                   notes = []
                   if ps.get("linux_elf_checked"):
-                      notes.append(f"palace ELFs={ps['linux_elf_checked']} missing={len(ps.get('linux_ldd_missing') or {})}")
+                      el9_note = ""
+                      if ps.get("bare_el9_missing_libs"):
+                          el9_note = f" [bare EL9 needed {', '.join(ps['bare_el9_missing_libs'])}]"
+                      notes.append(f"palace ELFs={ps['linux_elf_checked']} missing={len(ps.get('linux_ldd_missing') or {})}{el9_note}")
                   if gm.get("linux_ldd_missing"):
                       miss_libs = sorted({m.split("=>")[0].strip() for vals in gm["linux_ldd_missing"].values() for m in vals})
-                      notes.append("gmsh missing: " + ", ".join(miss_libs[:6]))
+                      notes.append("bare gmsh missing: " + ", ".join(miss_libs[:6]))
                   lines.append(
                       f"| `{d['platform']}` | **{pal_status}** | {pal_sz} | `{pal_ver}` | {gm_col} | {sn_col} | {'; '.join(notes) or '—'} |"
                   )

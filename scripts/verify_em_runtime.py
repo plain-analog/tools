@@ -102,6 +102,48 @@ def _find_site_packages(vpy: pathlib.Path, cwd: pathlib.Path) -> pathlib.Path:
     return pathlib.Path(proc.stdout.strip()).resolve()
 
 
+def _pip_download_with_retry(
+    vpy: pathlib.Path,
+    spec: str,
+    dl_dir: pathlib.Path,
+    work_dir: pathlib.Path,
+    env: Dict[str, str],
+    attempts: int = 3,
+) -> subprocess.CompletedProcess[str]:
+    last: Optional[subprocess.CompletedProcess[str]] = None
+    for attempt in range(1, attempts + 1):
+        for old in dl_dir.glob("*"):
+            if old.is_file():
+                old.unlink(missing_ok=True)
+        proc = _run(
+            [
+                str(vpy),
+                "-m",
+                "pip",
+                "download",
+                "--no-cache-dir",
+                "--retries",
+                "5",
+                "--only-binary=:all:",
+                "--no-deps",
+                "-d",
+                str(dl_dir),
+                spec,
+            ],
+            cwd=work_dir,
+            env=env,
+        )
+        last = proc
+        if proc.returncode == 0:
+            return proc
+        # Non-transient "no matching distribution" (e.g., gmsh on linux-aarch64) -> stop immediately
+        combined = (proc.stderr or "") + "\n" + (proc.stdout or "")
+        if "No matching distribution found" in combined or "Could not find a version" in combined:
+            return proc
+    assert last is not None
+    return last
+
+
 def _verify_palace(
     vpy: pathlib.Path,
     venv_dir: pathlib.Path,
@@ -112,11 +154,7 @@ def _verify_palace(
     dl_dir = work_dir / "wheels-palace"
     dl_dir.mkdir(parents=True, exist_ok=True)
     spec = f"palace-solver=={palace_version}"
-    dl = _run(
-        [str(vpy), "-m", "pip", "download", "--only-binary=:all:", "--no-deps", "-d", str(dl_dir), spec],
-        cwd=work_dir,
-        env=env,
-    )
+    dl = _pip_download_with_retry(vpy, spec, dl_dir, work_dir, env, attempts=3)
     if dl.returncode != 0:
         return {
             "ok": False,
@@ -200,11 +238,7 @@ def _verify_gmsh(
     dl_dir = work_dir / "wheels-gmsh"
     dl_dir.mkdir(parents=True, exist_ok=True)
     spec = f"gmsh=={gmsh_version}"
-    dl = _run(
-        [str(vpy), "-m", "pip", "download", "--only-binary=:all:", "--no-deps", "-d", str(dl_dir), spec],
-        cwd=work_dir,
-        env=env,
-    )
+    dl = _pip_download_with_retry(vpy, spec, dl_dir, work_dir, env, attempts=3)
     if dl.returncode != 0:
         if not expect_wheel:
             return {
@@ -241,14 +275,32 @@ def _verify_gmsh(
 
     sp = _find_site_packages(vpy, work_dir)
     unpacked_bytes = 0
+    seen_paths: set[pathlib.Path] = set()
     libgmsh_targets: List[pathlib.Path] = []
-    for cand in sp.iterdir():
-        if cand.name.startswith("gmsh"):
-            unpacked_bytes += _dir_size(cand) if cand.is_dir() else cand.stat().st_size
-            if cand.is_dir() and sys.platform == "linux":
-                for p in cand.rglob("libgmsh*.so*"):
-                    if p.is_file() and not p.is_symlink():
-                        libgmsh_targets.append(p)
+    # gmsh wheel installs `gmsh.py` in site-packages and `libgmsh.*` / `gmsh*.dll` under
+    # venv/lib, venv/Lib, venv/bin, or venv/Scripts via wheel `.data/data/`.
+    search_roots = [sp, venv_dir / "lib", venv_dir / "lib64", venv_dir / "Lib", venv_dir / "bin", venv_dir / "Scripts"]
+    for root in search_roots:
+        if not root.is_dir():
+            continue
+        for cand in root.iterdir():
+            low = cand.name.lower()
+            if not (low.startswith("gmsh") or low.startswith("libgmsh")):
+                continue
+            rcand = cand.resolve()
+            if rcand in seen_paths:
+                continue
+            seen_paths.add(rcand)
+            if cand.is_dir():
+                unpacked_bytes += _dir_size(cand)
+                if sys.platform == "linux":
+                    for p in cand.rglob("libgmsh*.so*"):
+                        if p.is_file() and not p.is_symlink():
+                            libgmsh_targets.append(p)
+            elif cand.is_file() and not cand.is_symlink():
+                unpacked_bytes += cand.stat().st_size
+                if sys.platform == "linux" and "libgmsh" in low and ".so" in low:
+                    libgmsh_targets.append(cand)
     ldd_missing = _ldd_missing(libgmsh_targets)
 
     probe = _run(
@@ -278,8 +330,13 @@ def _verify_gmsh(
         probe_error = (probe.stderr or probe.stdout).strip()[-500:]
 
     gmsh_ok = probe.returncode == 0 and api_version.startswith(gmsh_version.split(".", 1)[0])
-    # In bare Linux containers without X11/GL, record missing libGLU/libX11 diagnostically
-    status = "ok" if gmsh_ok else ("missing_os_gl_libs" if ldd_missing else "probe_failed")
+    # In bare Linux hosts/containers without X11/GL, record missing libGLU/libX11 diagnostically
+    missing_shared_err = "cannot open shared object file" in probe_error
+    status = (
+        "ok"
+        if gmsh_ok
+        else ("missing_os_gl_libs" if (ldd_missing or missing_shared_err) else "probe_failed")
+    )
     return {
         "ok": gmsh_ok or (not expect_wheel),
         "status": status,
