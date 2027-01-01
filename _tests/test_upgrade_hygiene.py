@@ -1024,9 +1024,9 @@ class BundleAllPdksAndOfflineSelectionTests(unittest.TestCase):
     def test_offline_bundle_install_selects_profile_pdk_list_and_all(self) -> None:
         manifest = bootstrap.load_manifest(bootstrap.DEFAULT_MANIFEST)
         all_pdks = list(manifest["pdks"].keys())
-        self.assertEqual(len(all_pdks), 8)
+        self.assertEqual(len(all_pdks), 9)
 
-        # Build a self-contained '-full' offline bundle dir holding all 8 complete PDKs + viewer stubs
+        # Build a self-contained '-full' offline bundle dir holding all 9 complete PDKs + viewer stubs
         bundle_dir = _write_bundle_dir(
             self.root / "all-8-bundle",
             pdk_version="0.2.2",
@@ -1088,20 +1088,24 @@ class BundleAllPdksAndOfflineSelectionTests(unittest.TestCase):
         self.assertTrue(rep_min["ok"])
         self.assertEqual(sorted(d.name for d in (pfx_min / "pdks").iterdir()), ["mock180"])
 
-        # 2. --profile full -> installs mock180 + sky130A + gf180mcuD offline with bundled models
+        # 2. --profile full -> installs mock180 + sky130A + gf180mcuD + ihp_sg13g2 offline with bundled models
         pfx_full, rep_full = _run_offline("full", ["--profile", "full"])
         self.assertTrue(rep_full["ok"])
         self.assertEqual(rep_full.get("profile"), "full")
-        self.assertEqual(sorted(d.name for d in (pfx_full / "pdks").iterdir()), ["gf180mcuD", "mock180", "sky130A"])
+        self.assertEqual(
+            sorted(d.name for d in (pfx_full / "pdks").iterdir()),
+            ["gf180mcuD", "ihp_sg13g2", "mock180", "sky130A"],
+        )
         self.assertTrue((pfx_full / "pdks" / "sky130A" / "frontend" / "models" / "models.lib").is_file())
         self.assertTrue((pfx_full / "pdks" / "gf180mcuD" / "frontend" / "models" / "models.lib").is_file())
+        self.assertTrue((pfx_full / "pdks" / "ihp_sg13g2" / "frontend" / "models" / "models.lib").is_file())
 
         # 3. --pdk mock28,sky130A -> installs exact subset offline
         pfx_sub, rep_sub = _run_offline("subset", ["--pdk", "mock28,sky130A"])
         self.assertTrue(rep_sub["ok"])
         self.assertEqual(sorted(d.name for d in (pfx_sub / "pdks").iterdir()), ["mock28", "sky130A"])
 
-        # 4. --pdk all -> installs all 8 PDKs offline with zero network
+        # 4. --pdk all -> installs all 9 PDKs offline with zero network
         pfx_all, rep_all = _run_offline("all", ["--pdk", "all"])
         self.assertTrue(rep_all["ok"])
         self.assertEqual(sorted(d.name for d in (pfx_all / "pdks").iterdir()), sorted(all_pdks))
@@ -1594,7 +1598,7 @@ class ModularToolboxesAndTwoTierBundleTests(unittest.TestCase):
         self.assertTrue(data["toolboxes"][0]["required"])
         profiles_by_id = {p["id"]: p for p in data["profiles"]}
         self.assertEqual(profiles_by_id["minimal"]["alias_of"], "core")
-        self.assertEqual(len(data["pdks"]), 8)
+        self.assertEqual(len(data["pdks"]), 9)
 
     def test_toolbox_resolution_auto_core_overlay_pdk_none_and_incremental_upgrade(self) -> None:
         # 1. --toolbox remote-eda auto-enforces required plain-core

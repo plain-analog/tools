@@ -8,7 +8,7 @@ Zero-human-touch, deterministic bootstrap playbook for AI coding agents setting 
 - **Mandatory SHA-256 verification**: Every downloaded upstream tool archive, engine wheel, and skill archive (as well as every file in an offline bundle via `BUNDLE-SHA256SUMS`) is SHA-256 verified before extraction.
 - **Machine-readable output**: Pass `--json` to `list-toolboxes`, `verify-manifest`, `install`, `upgrade`, `install-skills`, `doctor`, `env`, and `uninstall` to receive clean JSON on `stdout`.
 - **Self-detecting offline bundles**: Default `--mode auto` automatically installs offline when invoked inside an extracted Core (`-core`) or Full (`-full`) Offline Bundle directory, or online when invoked from a Lite/Git checkout. Requesting `--profile full` or `--toolbox viewers` against a viewer-less `-core` offline bundle fails loudly with a non-zero exit code instead of half-installing.
-- **Modular toolboxes & zero GUI required by default**: Default `--profile core` (`--profile minimal` is a compatibility alias) runs 100% headlessly (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, `mock180`). Select custom atomic toolboxes with `--toolbox` (always auto-enforcing required `plain-core`) or pass `--profile full` to add TOA Viewer, RNL Viewer, and Laylark Viewer under `<prefix>/engines/<viewer>/` alongside `sky130A` and `gf180mcuD`.
+- **Modular toolboxes & zero GUI required by default**: Default `--profile core` (`--profile minimal` is a compatibility alias) runs 100% headlessly (`plain-core`, `open-sim` + 4 OSDI compact model plugins, `open-pv`, `remote-eda`, `mock180`). Select custom atomic toolboxes with `--toolbox` (always auto-enforcing required `plain-core`) or pass `--profile full` to add TOA Viewer, RNL Viewer, and Laylark Viewer under `<prefix>/engines/<viewer>/` alongside `sky130A`, `gf180mcuD`, and `ihp_sg13g2`.
 
 ---
 
@@ -19,7 +19,7 @@ python3 bootstrap.py verify-manifest --json
 python3 bootstrap.py list-toolboxes --json
 ```
 
-Require `"ok": true` from `verify-manifest` before continuing. `list-toolboxes --json` emits `plain-analog-toolboxes/1` listing all 5 toolboxes (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, `viewers`), profiles (`core`, `full`, `minimal`), download estimates, and all 8 open PDKs.
+Require `"ok": true` from `verify-manifest` before continuing. `list-toolboxes --json` emits `plain-analog-toolboxes/1` listing all 5 toolboxes (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, `viewers`), profiles (`core`, `full`, `minimal`), download estimates, and all 9 open PDKs.
 
 ---
 
@@ -63,7 +63,7 @@ python3 bootstrap.py install \
 # Core profile + extra open foundry PDKs
 python3 bootstrap.py install \
   --profile core \
-  --pdk mock180,sky130A,gf180mcuD \
+  --pdk mock180,sky130A,gf180mcuD,ihp_sg13g2 \
   --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}" \
   --skills-target auto \
   --json
@@ -142,7 +142,7 @@ python3 bootstrap.py doctor --prefix "${PLAIN_ANALOG_HOME:-$HOME/.plain-analog}"
 Response conforms to `schemas/doctor-v1.schema.json` (`"schema": "plain-analog-doctor/1"`). Confirm:
 1. `"ok": true` (top-level `profile` and `toolboxes` report the installed modular configuration; unselected optional toolboxes, their tool-bound skills, and unselected PDKs report `"status": "skipped"` cleanly even under `--strict`).
 2. `tools.toa.status == "ok"` (`details.subtools_found == 9`), `tools.rnl.status == "ok"`, `tools.laylark.status == "ok"`, and (when `remote-eda` is installed) `tools.seancer.status == "ok"`.
-3. When `open-sim` is installed: `tools.ngspice.status == "ok"` (`details.spinit_present == true`, `codemodels_count >= 7`).
+3. When `open-sim` is installed: `tools.ngspice.status == "ok"` (`details.spinit_present == true`, `codemodels_count >= 7`, `osdi_models` includes `psp103.osdi`, `psp103_nqs.osdi`, `r3_cmc.osdi`, `mosvar.osdi`).
 4. When `open-pv` is installed: `tools["pa-verify"].status == "ok"` (`drc_region_engine`, `lvs_layout_to_netlist`, `lvs_netlist_comparer`, `pex_engine_available` all `true`, plus `strmrun.ok == true` when `pv-engine` is installed).
 5. `skills["plain-analog"].status == "ok"` plus `"ok"` for each skill whose tool is in the installed toolboxes (`toa`, `rnl`, `laylark`, and `seancer` with `details.install_name == "seancer-client"` when `remote-eda` is selected), plus expected `deployed_targets` (if installed with `--no-skills`, `doctor` marks skills `"skipped"` and returns `"ok": true`; pass `--ignore-skills` under `--strict`, or run `bootstrap.py install-skills` later).
 6. Installed PDKs report `"status": "ok"` (`schema == "plain-analog-pdk/1"`), while `mock180` reports `"skipped"` if installed with `--pdk none`.

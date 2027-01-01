@@ -4,7 +4,7 @@
 
 - **Manifest Schema**: `plain-analog-tools/1`
 - **Distribution**: `plain-analog-tools` `0.1.0` (`stable`)
-- **Release Tag**: `v0.1.0-20270101`
+- **Release Tag**: `v0.1.0-20270101.2`
 - **Build Date**: `2027-01-01`
 - **Updated**: `2027-01-01`
 - **Default Prefix**: `~/.plain-analog`
@@ -41,14 +41,15 @@
 
 | PDK ID | Default Profile | Version | Status | License | Upstream |
 |---|---|---|---|---|---|
-| `mock180` | Yes (`core`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock130` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock90` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock65` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock40` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock28` | Optional (`--pdk`) | `0.3.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `sky130A` | Optional (`full`) | `0.3.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `gf180mcuD` | Optional (`full`) | `0.3.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock180` | Yes (`core`) | `0.4.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock130` | Optional (`--pdk`) | `0.4.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock90` | Optional (`--pdk`) | `0.4.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock65` | Optional (`--pdk`) | `0.4.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock40` | Optional (`--pdk`) | `0.4.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock28` | Optional (`--pdk`) | `0.4.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `sky130A` | Optional (`full`) | `0.4.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `gf180mcuD` | Optional (`full`) | `0.4.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `ihp_sg13g2` | Optional (`full`) | `0.4.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
 
 ## Toolboxes
 
@@ -65,13 +66,13 @@
 | Profile | Toolboxes | Tools | PDKs | Notes |
 |---|---|---|---|---|
 | `core` | `plain-core`, `open-sim`, `open-pv`, `remote-eda` | `toa`, `rnl`, `laylark`, `seancer`, `ngspice`, `pa-verify` | `mock180` | Default profile |
-| `full` | `plain-core`, `open-sim`, `open-pv`, `remote-eda`, `viewers` | `toa`, `toa-viewer`, `rnl`, `rnl-viewer`, `laylark`, `laylark-viewer`, `seancer`, `ngspice`, `pa-verify` | `mock180`, `sky130A`, `gf180mcuD` | Includes desktop viewers & open foundry PDKs |
+| `full` | `plain-core`, `open-sim`, `open-pv`, `remote-eda`, `viewers` | `toa`, `toa-viewer`, `rnl`, `rnl-viewer`, `laylark`, `laylark-viewer`, `seancer`, `ngspice`, `pa-verify` | `mock180`, `sky130A`, `gf180mcuD`, `ihp_sg13g2` | Includes desktop viewers & open foundry PDKs |
 | `minimal` | `plain-core`, `open-sim`, `open-pv`, `remote-eda` | `toa`, `rnl`, `laylark`, `seancer`, `ngspice`, `pa-verify` | `mock180` | Alias of `core` |
 
 ## Offline Bundle Tiers
 
 - **Lite (`plainanalog-tools-<ver>-lite.zip`)**: Manifest, `bootstrap.py`, installers, and schemas only; downloads verified upstream binaries on demand.
-- **Core Offline Bundle (`plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}`)**: Self-contained headless offline bundle (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, and all 8 complete open PDKs; excludes desktop GUI viewers).
+- **Core Offline Bundle (`plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}`)**: Self-contained headless offline bundle (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, and all 9 complete open PDKs; excludes desktop GUI viewers).
 - **Full Offline Bundle (`plainanalog-tools-<ver>-<platform>-full.{zip,tar.gz}`)**: Everything in `core` plus all platform-available desktop viewers (`toa-viewer`, `rnl-viewer`, `laylark-viewer`) for air-gapped `--profile full` installation (omitted on platforms without upstream desktop viewer builds such as `linux-aarch64`).
 
 ## Minimal Engine Packaging Notes

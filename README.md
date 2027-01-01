@@ -31,7 +31,7 @@ python3 bootstrap.py list-toolboxes
 # Lightweight remote-only install (plain-core + seancer, zero open PDKs)
 ./install.sh --toolbox plain-core,remote-eda --pdk none
 
-# Full distribution (adds TOA, RNL & Laylark Desktop Viewers + sky130A & gf180mcuD)
+# Full distribution (adds TOA, RNL & Laylark Desktop Viewers + sky130A, gf180mcuD & ihp_sg13g2)
 ./install.sh --profile full
 ```
 
@@ -66,7 +66,7 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
 | **`viewers`** | Optional | `toa-viewer`, `rnl-viewer`, `laylark-viewer` | Optional portable desktop viewers |
 
 - **`--profile core`** *(default; `--profile minimal` is a compatibility alias)*: installs `plain-core`, `open-sim`, `open-pv`, `remote-eda`, and default `mock180` PDK — 100% headless, zero GUI binaries.
-- **`--profile full`**: adds `viewers` plus `sky130A` and `gf180mcuD` complete open foundry packs (`mock180`, `sky130A`, `gf180mcuD`).
+- **`--profile full`**: adds `viewers` plus `sky130A`, `gf180mcuD`, and `ihp_sg13g2` complete open foundry packs (`mock180`, `sky130A`, `gf180mcuD`, `ihp_sg13g2`).
 - **`--toolbox <ids>`**: installs only the selected toolboxes (auto-enforcing required `plain-core`). Combine with `--profile <p>` to overlay extra toolboxes (e.g. `--profile core --toolbox viewers`), or pass `upgrade --toolbox <id>` later to incrementally expand an existing prefix. Tool-bound skills follow your selected tools (`plain-analog` always installs unless `--no-skills`).
 
 ---
@@ -79,14 +79,14 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
    - **`laylark`** ([`layout-lark/laylark`](https://layout-lark.github.io/laylark) `core-v0.2.4`, optional `viewer-v0.2.4`) — plain-text procedural AMS layout generator (`.lyk` -> GDSII) with design-intent assertions.
    - **`seancer`** ([`many-question/seancer`](https://many-question.github.io/seancer/) `client/v0.4.2`) — lightweight (~5.7 MB) remote EDA job scheduler CLI installed across all 5 platforms; remote server use remains optional for local open-only flows.
 2. **Minimal Core Open Execution Engines** (stripped of GUI/manual/example bloat; see `THIRD-PARTY-LICENSES.txt`)
-   - **`ngspice` (`47`)** — minimal headless SPICE simulator (`ngspice` + `spinit` + XSPICE `*.cm` code models + OSDI `*.osdi` compact models, ~19 MiB uncompressed on Windows).
-   - **`pa-verify` (Headless Physical Verification CLI, runtime `0.30.14`)** — unified cross-platform read-only physical verification CLI (`pa-verify drc|lvs|pex|self-test|version`) encapsulating pinned PyPI `klayout.db`/`klayout.pex` wheels (for Python-deck PDKs `mock180`–`mock28` and declarative 2.5D RC parasitic extraction) plus an auto-tracked Qt-less headless `pv-engine` (`strmrun` + bundled Ruby, `GPL-3.0-or-later`) for open foundry Ruby DRC/LVS decks (`sky130A`, `gf180mcuD`, etc.), while remaining cleanly swappable with external verifiers.
+   - **`ngspice` (`47`)** — minimal headless SPICE simulator (`ngspice` + `spinit` + XSPICE `*.cm` code models + OSDI `*.osdi` compact models across all 5 OSes, including `psp103`, `psp103_nqs`, `r3_cmc`, and `mosvar` under `<prefix>/lib/ngspice/` with `NGSPICE_OSDI_DIR` auto-exported).
+   - **`pa-verify` (Headless Physical Verification CLI, runtime `0.30.14`)** — unified cross-platform read-only physical verification CLI (`pa-verify drc|lvs|pex|self-test|version`) encapsulating pinned PyPI `klayout.db`/`klayout.pex` wheels (for Python-deck PDKs `mock180`–`mock28` and declarative 2.5D RC parasitic extraction) plus an auto-tracked Qt-less headless `pv-engine` (`strmrun` + bundled Ruby, `GPL-3.0-or-later`) for open foundry Ruby DRC/LVS decks (`sky130A`, `gf180mcuD`, `ihp_sg13g2`, etc.), while remaining cleanly swappable with external verifiers.
 3. **Version-Locked AI Agent Skills** (`skills/`)
    - Ships the master [`plain-analog`](skills/plain-analog/SKILL.md) workflow skill plus verified upstream **`toa`** (`v0.3.4`), **`rnl`** (`core-v0.7.1`), **`laylark`** (`core-v0.2.4`), and **`seancer-client`** (`client/v0.4.2`, indexed as `seancer`) skills — installed automatically alongside their matching toolboxes with zero overrides.
    - Automatically installs skills into `<prefix>/skills/<name>/` and safely syncs into already-existing coding agent harnesses (`~/.codex/skills`, `~/.claude/skills`, `~/.agents/skills`) by default without overwriting unrelated user skills. Passing `--skills-dir <dir>` without `--skills-target` syncs only to `<dir>` (pass `--skills-target auto` as well to sync both).
-4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.3.0`)**
+4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.4.0`)**
    - Default synthetic reference PDK: **`mock180`** (1P4M, 180 nm, 1.8 V, MIT via `ted-team/openpdk`), installed automatically in `core`.
-   - All **8 complete open PDKs** (`mock180`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`, MIT; plus `sky130A` and `gf180mcuD`, Apache-2.0 with pre-bundled verified SPICE models) are pre-bundled inside every Core and Full Offline Bundle for 100% air-gapped offline installation via `--profile core`, `--profile full`, `--pdk <ids>`, `--pdk all`, or `--pdk none`.
+   - All **9 complete open PDKs** (`mock180`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`, MIT; plus 3 open foundry complete packs **`sky130A`**, **`gf180mcuD`**, and **`ihp_sg13g2`**, Apache-2.0 with pre-bundled verified SPICE models) are pre-bundled inside every Core and Full Offline Bundle for 100% air-gapped offline installation via `--profile core`, `--profile full`, `--pdk <ids>`, `--pdk all`, or `--pdk none`.
 
 ---
 
@@ -95,12 +95,12 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
 | Edition / Tier | Artifact | How to Install |
 |---|---|---|
 | **Lite Edition** | This Git repo or `plainanalog-tools-<ver>-lite.zip` | Run `./install.sh` or `.\install.ps1` — downloads only your selected toolboxes online and verifies SHA-256 digests. |
-| **Core Offline Bundle** | `plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}` (GitHub Releases) | Headless air-gapped bundle containing `plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, and all 8 complete open PDKs (`mock180`–`mock28`, `sky130A`, `gf180mcuD`) with **zero desktop viewers** (dramatically smaller than `-full`). Extract and run `./install.sh` or `.\install.ps1`. |
+| **Core Offline Bundle** | `plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}` (GitHub Releases) | Headless air-gapped bundle containing `plain-core`, `open-sim` (+ 4 OSDI compact model plugins), `open-pv`, `remote-eda`, all 5 skills, and all 9 complete open PDKs (`mock180`–`mock28`, `sky130A`, `gf180mcuD`, `ihp_sg13g2`) with **zero desktop viewers** (dramatically smaller than `-full`). Extract and run `./install.sh` or `.\install.ps1`. |
 | **Full Offline Bundle** | `plainanalog-tools-<ver>-<platform>-full.{zip,tar.gz}` (GitHub Releases) | Everything in Core Offline **plus** platform desktop viewers (`toa-viewer`, `rnl-viewer`, `laylark-viewer`, installed when `--profile full` or `--toolbox viewers` is requested). Omitted on `linux-aarch64` while upstream desktop viewers are unavailable. |
 
 ### Selecting Toolboxes, Extra Open PDKs, or Custom Local Overrides
 
-All 4 core tools (`toa`, `rnl`, `laylark`, `seancer`), both minimal engines (`ngspice`, `pa-verify`), all 5 skills, and the default `mock180` PDK install out of the box with zero overrides. You can pick exact toolboxes or open PDKs (online or 100% offline from a Core/Full Offline Bundle) or mount a local checkout:
+All 4 core tools (`toa`, `rnl`, `laylark`, `seancer`), both minimal engines (`ngspice` + OSDI plugins, `pa-verify`), all 5 skills, and the default `mock180` PDK install out of the box with zero overrides. You can pick exact toolboxes or open PDKs (online or 100% offline from a Core/Full Offline Bundle) or mount a local checkout:
 
 ```bash
 # Lightweight remote-server-only setup (plain-core + seancer, zero open PDKs)
@@ -109,10 +109,10 @@ python3 bootstrap.py install --toolbox plain-core,remote-eda --pdk none
 # Headless core + desktop viewers while keeping mock180 only
 python3 bootstrap.py install --profile core --toolbox viewers
 
-# Install mock180 + sky130A + gf180mcuD complete packs (or use --profile full)
-python3 bootstrap.py install --pdk mock180,sky130A,gf180mcuD
+# Install mock180 + sky130A + gf180mcuD + ihp_sg13g2 complete packs (or use --profile full)
+python3 bootstrap.py install --pdk mock180,sky130A,gf180mcuD,ihp_sg13g2
 
-# Install all 8 complete open PDKs (online or offline from a Core/Full Offline Bundle)
+# Install all 9 complete open PDKs (online or offline from a Core/Full Offline Bundle)
 python3 bootstrap.py install --pdk all
 
 # Mount a custom local PDK directory during development

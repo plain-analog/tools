@@ -3011,7 +3011,7 @@ def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
         "## Offline Bundle Tiers",
         "",
         "- **Lite (`plainanalog-tools-<ver>-lite.zip`)**: Manifest, `bootstrap.py`, installers, and schemas only; downloads verified upstream binaries on demand.",
-        "- **Core Offline Bundle (`plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}`)**: Self-contained headless offline bundle (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, and all 8 complete open PDKs; excludes desktop GUI viewers).",
+        "- **Core Offline Bundle (`plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}`)**: Self-contained headless offline bundle (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, and all 9 complete open PDKs; excludes desktop GUI viewers).",
         "- **Full Offline Bundle (`plainanalog-tools-<ver>-<platform>-full.{zip,tar.gz}`)**: Everything in `core` plus all platform-available desktop viewers (`toa-viewer`, `rnl-viewer`, `laylark-viewer`) for air-gapped `--profile full` installation (omitted on platforms without upstream desktop viewer builds such as `linux-aarch64`).",
     ])
 
@@ -3857,8 +3857,8 @@ def _resolve_pdk_selection(
     """Resolve the ordered list of PDK IDs to install for online or offline mode.
 
     Supports `--pdk all` (expands to all available manifest PDKs online, or all bundled PDKs offline),
-    explicit comma-separated PDK IDs, or profile defaults (`minimal` -> `mock180`, `full` -> `mock180`,
-    `sky130A`, `gf180mcuD`). In offline mode with no explicit `--pdk`, any custom non-manifest PDKs
+    explicit comma-separated PDK IDs, or profile defaults (`core`/`minimal` -> `mock180`, `full` -> `mock180`,
+    `sky130A`, `gf180mcuD`, `ihp_sg13g2`). In offline mode with no explicit `--pdk`, any custom non-manifest PDKs
     staged inside the bundle (via `--include-pdk`) are also installed automatically.
     """
     manifest_pdks = manifest.get("pdks") or {}

@@ -364,8 +364,8 @@ class SyncUpstreamTests(unittest.TestCase):
             self.assertIn(plat, new_m["tools"]["pa-verify"]["engine_artifacts"])
             self.assertIn(f"pv-engine-v{kl_new}-", new_m["tools"]["pa-verify"]["engine_artifacts"][plat]["filename"])
 
-        # All 8 PDKs bumped to pdk_ver
-        self.assertEqual(len(new_m["pdks"]), 8)
+        # All 9 PDKs bumped to pdk_ver
+        self.assertEqual(len(new_m["pdks"]), 9)
         for pid, pspec in new_m["pdks"].items():
             self.assertEqual(pspec["version"], pdk_ver)
             self.assertEqual(pspec["release_tag"], pdk_tag)
@@ -625,7 +625,7 @@ class SyncUpstreamTests(unittest.TestCase):
         pdk_ver = _bump_patch(self.manifest["pdks"]["mock180"]["version"])
         pdk_tag = f"v{pdk_ver}"
 
-        # Case 1: Release publishes -complete.tar.gz for ALL 8 PDKs (including sky130A & gf180mcuD)
+        # Case 1: Release publishes -complete.tar.gz for ALL 9 PDKs (including sky130A, gf180mcuD & ihp_sg13g2)
         jmap1, tmap1, smap1 = _baseline_fixtures(self.manifest)
         sums1: List[str] = []
         assets1: List[Dict[str, Any]] = []
@@ -657,7 +657,7 @@ class SyncUpstreamTests(unittest.TestCase):
         )
         self.assertTrue(rep1["has_updates"])
         self.assertEqual([u["component"] for u in rep1["updates"]], ["pdks"])
-        for open_pid in ("sky130A", "gf180mcuD"):
+        for open_pid in ("sky130A", "gf180mcuD", "ihp_sg13g2"):
             pspec = m1["pdks"][open_pid]
             self.assertEqual(pspec["artifact"]["filename"], f"{open_pid}-{pdk_ver}-complete.tar.gz")
             self.assertIn("Complete Pack", pspec["name"])
@@ -668,12 +668,12 @@ class SyncUpstreamTests(unittest.TestCase):
         self.assertTrue(v1["ok"], f"manifest verify errors: {v1['errors']}")
         self.assertEqual(v1["warnings"], [])
 
-        # Case 2: Release publishes ONLY -adapter.tar.gz for sky130A & gf180mcuD -> graceful fallback
+        # Case 2: Release publishes ONLY -adapter.tar.gz for sky130A, gf180mcuD & ihp_sg13g2 -> graceful fallback
         jmap2, tmap2, smap2 = _baseline_fixtures(self.manifest)
         sums2: List[str] = []
         assets2: List[Dict[str, Any]] = []
         for idx, pid in enumerate(self.manifest["pdks"].keys()):
-            kind = "adapter" if pid in ("sky130A", "gf180mcuD") else "complete"
+            kind = "adapter" if pid in ("sky130A", "gf180mcuD", "ihp_sg13g2") else "complete"
             fn = f"{pid}-{pdk_ver}-{kind}.tar.gz"
             sha = _hex64(f"pdk-fallback:{fn}")
             sums2.append(f"{sha}  {fn}")
@@ -694,7 +694,7 @@ class SyncUpstreamTests(unittest.TestCase):
             today="2026-12-30",
         )
         self.assertTrue(rep2["has_updates"])
-        for open_pid in ("sky130A", "gf180mcuD"):
+        for open_pid in ("sky130A", "gf180mcuD", "ihp_sg13g2"):
             pspec = m2["pdks"][open_pid]
             self.assertEqual(pspec["artifact"]["filename"], f"{open_pid}-{pdk_ver}-adapter.tar.gz")
             self.assertEqual(pspec["name"], self.manifest["pdks"][open_pid]["name"])

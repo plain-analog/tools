@@ -9,7 +9,7 @@ PlainAnalog provides a deterministic, SHA-256-verified skill suite aligned to th
 
 | Skill Key | Installed Dir (`SKILL.md` `name`) | Pinned Version | Status | Source |
 |---|---|---|---|---|
-| `plain-analog` | `plain-analog` | `0.1.0` (`v0.1.0-20270101`) | **available** | Bundled locally (`skills/plain-analog/SKILL.md`) |
+| `plain-analog` | `plain-analog` | `0.1.0` (`v0.1.0-20270101.2`) | **available** | Bundled locally (`skills/plain-analog/SKILL.md`) |
 | `toa` | `toa` | `0.3.4` (`v0.3.4`) | **available** | Verified upstream archive (`true-openaccess/toa` `v0.3.4`, `skills/toa/`) |
 | `rnl` | `rnl` | `0.7.1` (`core-v0.7.1`) | **available** | Verified upstream archive (`rich-netlist/rnl` `core-v0.7.1`, `skills/rnl/`) |
 | `laylark` | `laylark` | `0.2.4` (`core-v0.2.4`) | **available** | Verified upstream archive (`layout-lark/laylark` `core-v0.2.4`, `skills/laylark/`) |

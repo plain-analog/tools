@@ -42,7 +42,7 @@ python3 bootstrap.py list-toolboxes --json
 # Default headless core profile (plain-core + open-sim + open-pv + remote-eda + mock180; --profile minimal is a compatibility alias)
 python3 bootstrap.py install --profile core --skills-target auto --json
 
-# Full profile (adds desktop viewers plus sky130A & gf180mcuD)
+# Full profile (adds desktop viewers plus sky130A, gf180mcuD & ihp_sg13g2)
 python3 bootstrap.py install --profile full --skills-target auto --json
 ```
 
@@ -79,13 +79,13 @@ PlainAnalog is modular: you can start with only the plain-text core (or core + r
 
 - **Preset profiles**:
   - **`core`** *(default; `minimal` is a compatibility alias)*: `plain-core` + `open-sim` + `open-pv` + `remote-eda` + default `mock180` PDK (zero GUI binaries).
-  - **`full`**: adds `viewers` plus `sky130A` and `gf180mcuD` complete open foundry packs (`mock180`, `sky130A`, `gf180mcuD`).
-- **8 Open PDK packs (`plain-analog/pdks`)**: `mock180`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28` (MIT) plus `sky130A` and `gf180mcuD` (Apache-2.0 with pre-bundled verified SPICE models). Pass `--pdk none` to install zero PDK packs, `--pdk sky130A,gf180mcuD` for an explicit subset, or `--pdk all` for all 8.
+  - **`full`**: adds `viewers` plus `sky130A`, `gf180mcuD`, and `ihp_sg13g2` complete open foundry packs (`mock180`, `sky130A`, `gf180mcuD`, `ihp_sg13g2`).
+- **9 Open PDK packs (`plain-analog/pdks`)**: `mock180`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28` (MIT) plus 3 open foundry packs **`sky130A`**, **`gf180mcuD`**, and **`ihp_sg13g2`** (Apache-2.0 with pre-bundled verified SPICE models; `ihp_sg13g2` simulates out of the box with the 4 bundled `ngspice` OSDI plugins `psp103`, `psp103_nqs`, `r3_cmc`, `mosvar`). Pass `--pdk none` to install zero PDK packs, `--pdk sky130A,gf180mcuD,ihp_sg13g2` for an explicit subset, or `--pdk all` for all 9.
 - **Distribution repository & offline bundles**:
   - Source & bootstrapper: [`https://github.com/plain-analog/tools`](https://github.com/plain-analog/tools)
   - Signed release archives: [`https://github.com/plain-analog/tools/releases`](https://github.com/plain-analog/tools/releases)
     - **`lite`** (`plainanalog-tools-<ver>-lite.zip`): scripts + manifests only; downloads only your selected toolboxes online with SHA-256 verification.
-    - **`core`** (`plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}`): self-contained headless offline bundle (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, all 8 open PDKs; no desktop viewers).
+    - **`core`** (`plainanalog-tools-<ver>-<platform>-core.{zip,tar.gz}`): self-contained headless offline bundle (`plain-core`, `open-sim` + 4 OSDI plugins, `open-pv`, `remote-eda`, all 5 skills, all 9 open PDKs; no desktop viewers).
     - **`full`** (`plainanalog-tools-<ver>-<platform>-full.{zip,tar.gz}`): Core Offline bundle plus platform desktop viewers (`toa-viewer`, `rnl-viewer`, `laylark-viewer`).
   - Whenever an agent starts in a minimal prefix (for example `plain-core` only or `plain-core,remote-eda`) and later needs local simulation, physical verification, desktop viewers, or additional open PDKs, use `bootstrap.py` from `https://github.com/plain-analog/tools` (or download the matching `-core`/`-full` bundle from Releases):
 
@@ -99,11 +99,11 @@ python3 bootstrap.py install --toolbox plain-core,remote-eda --pdk none --skills
 # Incrementally add desktop viewers to an existing prefix (preserves existing toolboxes & PDKs)
 python3 bootstrap.py upgrade --toolbox viewers --json
 
-# Upgrade to the complete full profile (all toolboxes + viewers + mock180, sky130A, gf180mcuD)
+# Upgrade to the complete full profile (all toolboxes + viewers + mock180, sky130A, gf180mcuD, ihp_sg13g2)
 python3 bootstrap.py install --profile full --skills-target auto --json
 
 # Add open foundry PDKs onto your current toolchain
-python3 bootstrap.py install --pdk sky130A,gf180mcuD --json
+python3 bootstrap.py install --pdk sky130A,gf180mcuD,ihp_sg13g2 --json
 ```
 
 ---
@@ -149,13 +149,13 @@ Run headless batch SPICE simulations directly via `<prefix>/bin/ngspice`:
 ngspice -b testbench.cir
 ```
 
-- The bundled minimal runtime includes `spinit`, XSPICE code models (`lib/ngspice/*.cm`), and OSDI compact model plugins (`lib/ngspice/*.osdi`).
+- The bundled minimal runtime includes `spinit`, XSPICE code models (`lib/ngspice/*.cm`), and OSDI compact model plugins (`lib/ngspice/*.osdi`, including `psp103`, `psp103_nqs`, `r3_cmc`, and `mosvar` across all 5 OSes with `NGSPICE_OSDI_DIR` automatically exported by the wrapper and `env.sh`/`env.ps1`).
 - Always verify exit status `0` and scan stdout/stderr for `Error:` or `Fatal:` lines before trusting numeric measurements.
 - Record simulation measurements and provenance in TOA evidence records (`evd`) rather than pasting unverified numbers.
 
 ### Physical Verification (`pa-verify`)
 
-PlainAnalog provides **`pa-verify`**, a unified cross-platform read-only headless physical verification CLI (`drc`, `lvs`, `pex`, `self-test`, `version`) encapsulating pinned Python `klayout.db`/`klayout.pex` wheels (for Python-deck PDKs `mock180`–`mock28` and declarative 2.5D RC parasitic extraction) plus the self-contained Qt-less headless `pv-engine` (`strmrun` + bundled Ruby) for open foundry Ruby DRC/LVS decks (`sky130A`, `gf180mcuD`). Open foundry DRC, LVS, and 2.5D PEX run natively on Windows, macOS, and Linux with **zero Magic and zero WSL required** (while remaining cleanly swappable with external tools such as Magic/Netgen or commercial verifiers). Procedural layout authoring uses **Laylark 0.2 (`laylark`)**.
+PlainAnalog provides **`pa-verify`**, a unified cross-platform read-only headless physical verification CLI (`drc`, `lvs`, `pex`, `self-test`, `version`) encapsulating pinned Python `klayout.db`/`klayout.pex` wheels (for Python-deck PDKs `mock180`–`mock28` and declarative 2.5D RC parasitic extraction) plus the self-contained Qt-less headless `pv-engine` (`strmrun` + bundled Ruby) for open foundry Ruby DRC/LVS decks (`sky130A`, `gf180mcuD`, `ihp_sg13g2`). Open foundry DRC, LVS, and 2.5D PEX run natively on Windows, macOS, and Linux with **zero Magic and zero WSL required** (while remaining cleanly swappable with external tools such as Magic/Netgen or commercial verifiers). Procedural layout authoring uses **Laylark 0.2 (`laylark`)**.
 
 ```bash
 # Check CLI and headless verification runtime versions (Python + pv-engine)
@@ -183,12 +183,12 @@ pa-verify pex --pdk mock180 --gds layout.gds --schematic ref.spi --top <cell> --
 ## 5. Mounting Open & External PDKs (Zero-NDA Discipline)
 
 PlainAnalog PDK packs follow the `plain-analog-pdk/1` schema (`<pdk-id>/pdk.json`):
-- **8 Open PDKs** (`plain-analog/pdks`) live under `<prefix>/pdks/<pdk-id>/`:
+- **9 Open PDKs** (`plain-analog/pdks`) live under `<prefix>/pdks/<pdk-id>/`:
   - **6 Synthetic teaching PDKs (MIT)**: **`mock180`** (1P4M, 1.8 V default reference pack, installed automatically in `core`) plus optional siblings `mock130`, `mock90`, `mock65`, `mock40`, `mock28`.
-  - **2 Open foundry adapter packs (Apache-2.0)**: **`sky130A`** and **`gf180mcuD`**, both executing DRC, LVS, and 2.5D PEX natively through `pa-verify` across Windows, macOS, and Linux with **zero Magic and zero WSL**. Install via `--pdk mock180,sky130A,gf180mcuD` or override locally via `--local-pdk <id>=<dir>`.
+  - **3 Open foundry complete packs (Apache-2.0)**: **`sky130A`**, **`gf180mcuD`**, and **`ihp_sg13g2`** (130 nm SiGe BiCMOS, using the 4 bundled OSDI plugins `psp103`, `psp103_nqs`, `r3_cmc`, `mosvar`), all executing simulation, DRC, LVS, and 2.5D PEX natively across Windows, macOS, and Linux with **zero Magic and zero WSL**. Install via `--pdk mock180,sky130A,gf180mcuD,ihp_sg13g2` (or `--profile full`) or override locally via `--local-pdk <id>=<dir>`.
 - **Core Mixed-Signal Standard Cells (`stdcells/`)**: Every PDK pack ships a portable 21-cell core mixed-signal standard-cell library under `<pdk-id>/stdcells/` (`catalog.json`, `cells.sp`, `cells.v`, `symbols.rnl`, `cells.lyk`, `eval-config.json`, plus reference GDS/CDL/LVS views) for digital glue logic, buffers, inverters, latches, flip-flops, and mixed-signal top-level assembly.
 - **Open PDK TOA Packaging & Workspace Index (Phase 1 `lay`)**:
-  - Open PDKs (`mock*`, `sky130A`, `gf180mcuD`) distribute their Laylark technology packages as native TOA `lay_<40-hex>` objects (see `pdk.json` -> `toa.laylark_tech`); design `lay.yaml` files should prefer concrete binding `uses: { pdk: lay_<hash> }`.
+  - Open PDKs (`mock*`, `sky130A`, `gf180mcuD`, `ihp_sg13g2`) distribute their Laylark technology packages as native TOA `lay_<40-hex>` objects (see `pdk.json` -> `toa.laylark_tech`); design `lay.yaml` files should prefer concrete binding `uses: { pdk: lay_<hash> }`.
   - Keep `frontend/models/`, `verification/`, and `callbacks/` in the `plain-analog-pdk/1` pack and `dependencies.file` rather than wrapping them as `doc` objects; proprietary/NDA PDKs and portable templates stay on Mode B `uses: { pdk: external }` (or private `lay` sanitized with `toa lay sanitize`).
   - **TOA Viewer workspace rule**: Always keep `workspace.source.jsonl` at the **project root** (never inside `toa-lib/`), include `<PLAIN_ANALOG_HOME>/pdks`'s auto-maintained `library.source.jsonl` using standard `source/2` forward-slash `{"include":"library.source.jsonl","sources":[{"local":"<PLAIN_ANALOG_HOME_POSIX>/pdks"}]}`, and open the project root directly in TOA Viewer for prompt-free one-click **Open Laylark**.
 - **Private / External PDKs (Cross-Host Root Convention)**:

@@ -13,7 +13,7 @@
       "source_type": "bundled_local",
       "local_path": "skills/plain-analog",
       "upstream_repo": "plain-analog/tools",
-      "release_tag": "v0.1.0-20270101",
+      "release_tag": "v0.1.0-20270101.2",
       "repo_skill_path": "skills/plain-analog/SKILL.md",
       "description": "Master PlainAnalog workflow skill covering environment checks, sub-skill routing, ngspice simulation, pa-verify DRC/LVS execution, and PDK mounting.",
       "source_archive": null,

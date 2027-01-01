@@ -224,7 +224,7 @@ jobs:
           PY
           )"
 
-          # === A. Verify -core bundle (headless, zero desktop viewers, all 8 PDKs) ===
+          # === A. Verify -core bundle (headless, zero desktop viewers, all 9 PDKs + 4 OSDI plugins) ===
           UNPACK_CORE="${RUNNER_TEMP}/pa-bundle-core"
           TEST_PREFIX_CORE="${RUNNER_TEMP}/pa-test-prefix-core"
           rm -rf "${UNPACK_CORE}" "${TEST_PREFIX_CORE}"
@@ -248,7 +248,12 @@ jobs:
           present = sorted(d.name for d in (broot / "pdks").iterdir() if d.is_dir() and (d / "pdk.json").is_file())
           missing = [p for p in expected if p not in present]
           assert not missing, f"-core bundle missing expected PDKs: {missing} (present={present})"
-          print(f"Verified -core bundle ({len(expected)} PDKs, 0 desktop viewers)")
+          assert len(expected) >= 9 and "ihp_sg13g2" in present, f"Expected 9 PDKs including ihp_sg13g2, got {present}"
+          osdi_dir = broot / "lib" / "ngspice"
+          req_osdi = ("psp103.osdi", "psp103_nqs.osdi", "r3_cmc.osdi", "mosvar.osdi")
+          missing_osdi = [f for f in req_osdi if not (osdi_dir / f).is_file()]
+          assert not missing_osdi, f"-core bundle missing required OSDI plugins under {osdi_dir}: {missing_osdi}"
+          print(f"Verified -core bundle ({len(expected)} PDKs incl. ihp_sg13g2, 4+ OSDI plugins, 0 desktop viewers)")
           PY
 
           # Default install inside unpacked -core bundle (--profile core -> mock180, no GUI viewers)
@@ -260,6 +265,44 @@ jobs:
             "${PY_BIN}" bootstrap.py doctor --prefix "${TEST_PREFIX_CORE}" --strict --json
             "${PY_BIN}" _tests/smoke_test.py --prefix "${TEST_PREFIX_CORE}" --check-no-skills-doctor --json
           fi
+
+          # Verify NGSPICE_OSDI_DIR export, doctor osdi_models, and live IHP SG13G2 ngspice+OSDI CMOS transient smoke on ALL 5 platforms
+          "${PY_BIN}" - "${TEST_PREFIX_CORE}" "${CORE_ROOT}" "${{ matrix.platform }}" <<'PY'
+          import json, pathlib, subprocess, sys
+          prefix = pathlib.Path(sys.argv[1])
+          core_root = pathlib.Path(sys.argv[2])
+          plat = sys.argv[3]
+          env_file = prefix / ("env.ps1" if plat.startswith("windows-") else "env.sh")
+          env_txt = env_file.read_text(encoding="utf-8")
+          assert "NGSPICE_OSDI_DIR" in env_txt, f"Missing NGSPICE_OSDI_DIR export in {env_file}"
+          dproc = subprocess.run(
+              [sys.executable, "bootstrap.py", "doctor", "--prefix", str(prefix), "--json"],
+              capture_output=True, text=True,
+          )
+          doc = json.loads(dproc.stdout)
+          ng_det = (doc.get("tools") or {}).get("ngspice", {}).get("details", {})
+          osdi_models = set(ng_det.get("osdi_models") or [])
+          for req in ("psp103.osdi", "psp103_nqs.osdi", "r3_cmc.osdi", "mosvar.osdi"):
+              assert req in osdi_models, f"doctor ngspice osdi_models missing {req}: {ng_det}"
+          ng_bin = prefix / "bin" / ("ngspice.exe" if plat.startswith("windows-") else "ngspice")
+          ihp_pack = core_root / "pdks" / "ihp_sg13g2"
+          ihp_smoke = ihp_pack / "tests" / "ngspice_smoke.py"
+          assert ihp_smoke.is_file(), f"Missing {ihp_smoke}"
+          sproc = subprocess.run(
+              [
+                  sys.executable, str(ihp_smoke),
+                  "--pack", str(ihp_pack),
+                  "--ngspice", str(ng_bin),
+                  "--osdi-dir", str(prefix / "lib" / "ngspice"),
+                  "--corner", "tt",
+              ],
+              capture_output=True, text=True, timeout=60,
+          )
+          assert sproc.returncode == 0, f"IHP SG13G2 ngspice smoke failed (rc={sproc.returncode}):\n{sproc.stdout}\n{sproc.stderr}"
+          sdata = json.loads(sproc.stdout)
+          assert sdata.get("ok"), f"IHP SG13G2 ngspice smoke returned ok=false: {sdata}"
+          print(f"Verified NGSPICE_OSDI_DIR + doctor osdi_models ({len(osdi_models)}) + IHP SG13G2 ngspice transient smoke: {sdata['measurements']}")
+          PY
 
           # On platforms with upstream viewers, requesting --profile full from -core MUST fail loudly
           if [ "${EXPECTED_VIEWERS}" -gt 0 ]; then
@@ -326,7 +369,7 @@ jobs:
           print("Verified --profile core from -full bundle installs 0 desktop viewers")
           PY
 
-            # 2. Installing --profile full from -full stages all viewers + sky130A/gf180mcuD models + viewer env vars
+            # 2. Installing --profile full from -full stages all viewers + sky130A/gf180mcuD/ihp_sg13g2 models + viewer env vars
             "${PY_BIN}" "${FULL_ROOT}/bootstrap.py" install --prefix "${TEST_PREFIX_FULL}" --profile full --no-path --skills-target none --json
             "${PY_BIN}" - "${TEST_PREFIX_FULL}" "${ARM64_PARTIAL}" "${{ matrix.platform }}" <<'PY'
           import json, pathlib, subprocess, sys
@@ -334,7 +377,7 @@ jobs:
           arm64_partial = sys.argv[2] == "true"
           plat = sys.argv[3]
           m = json.loads(pathlib.Path("manifest.json").read_text(encoding="utf-8"))
-          for pid in ("sky130A", "gf180mcuD"):
+          for pid in ("sky130A", "gf180mcuD", "ihp_sg13g2"):
               mdir = prefix / "pdks" / pid / "frontend" / "models"
               files = [p for p in mdir.rglob("*") if p.is_file() and p.name not in (".gitkeep", ".keep")] if mdir.is_dir() else []
               assert files, f"Offline-installed {pid} missing populated frontend/models/ at {mdir}"
@@ -343,7 +386,7 @@ jobs:
               capture_output=True, text=True,
           )
           rep = json.loads(proc.stdout)
-          for pid in ("mock180", "sky130A", "gf180mcuD"):
+          for pid in ("mock180", "sky130A", "gf180mcuD", "ihp_sg13g2"):
               assert rep["pdks"][pid]["status"] == "ok", f"doctor PDK {pid} not ok: {rep['pdks'][pid]}"
           expected_viewers = [
               tid for tid, spec in m["tools"].items()
@@ -353,13 +396,26 @@ jobs:
               assert rep["tools"][vid]["status"] == "ok", f"doctor viewer {vid} not ok: {rep['tools'][vid]}"
           if plat.startswith(("windows-", "linux-")):
               env_txt = (prefix / ("env.ps1" if plat.startswith("windows-") else "env.sh")).read_text(encoding="utf-8")
-              for var in ("TOA_VIEWER", "RNL_VIEWER", "LAYLARK_VIEWER"):
+              for var in ("TOA_VIEWER", "RNL_VIEWER", "LAYLARK_VIEWER", "NGSPICE_OSDI_DIR"):
                   assert var in env_txt, f"Expected {var} export in env script on {plat}"
-          pdk_warns = [w for w in rep["warnings"] if any(k in w for k in ("sky130A", "gf180mcuD", "frontend/models"))]
+          pdk_warns = [w for w in rep["warnings"] if any(k in w for k in ("sky130A", "gf180mcuD", "ihp_sg13g2", "frontend/models"))]
           assert not pdk_warns, f"Unexpected PDK/model warnings: {pdk_warns}"
           if not arm64_partial:
               assert rep["ok"] and not rep["warnings"], f"Expected ok=true and 0 warnings, got: ok={rep['ok']} warnings={rep['warnings']}"
-          print(f"Verified offline --profile full installation ({len(expected_viewers)} viewers + sky130A/gf180mcuD models, 0 warnings)")
+          ng_bin = prefix / "bin" / ("ngspice.exe" if plat.startswith("windows-") else "ngspice")
+          ihp_pack = prefix / "pdks" / "ihp_sg13g2"
+          sproc = subprocess.run(
+              [
+                  sys.executable, str(ihp_pack / "tests" / "ngspice_smoke.py"),
+                  "--pack", str(ihp_pack),
+                  "--ngspice", str(ng_bin),
+                  "--osdi-dir", str(prefix / "lib" / "ngspice"),
+                  "--corner", "tt",
+              ],
+              capture_output=True, text=True, timeout=60,
+          )
+          assert sproc.returncode == 0 and json.loads(sproc.stdout).get("ok"), f"IHP SG13G2 full-prefix smoke failed: {sproc.stdout}\n{sproc.stderr}"
+          print(f"Verified offline --profile full installation ({len(expected_viewers)} viewers + sky130A/gf180mcuD/ihp_sg13g2 models + IHP ngspice smoke, 0 warnings)")
           PY
           fi
 
@@ -426,7 +482,7 @@ jobs:
           | Tier | Filename Pattern | Contents |
           |---|---|---|
           | **Lite** | \`plainanalog-tools-${VER}-lite.zip\` | Scripts, \`manifest.json\`, and \`skills/index.json\` only (online SHA-256 download). |
-          | **Core Offline** | \`plainanalog-tools-${VER}-<platform>-core.{zip,tar.gz}\` | Self-contained headless offline bundle (\`plain-core\`, \`open-sim\`, \`open-pv\`, \`remote-eda\`, all 5 skills, all 8 open PDKs; zero desktop viewers). |
+          | **Core Offline** | \`plainanalog-tools-${VER}-<platform>-core.{zip,tar.gz}\` | Self-contained headless offline bundle (\`plain-core\`, \`open-sim\` + 4 OSDI plugins, \`open-pv\`, \`remote-eda\`, all 5 skills, all 9 open PDKs incl. \`sky130A\`, \`gf180mcuD\`, \`ihp_sg13g2\`; zero desktop viewers). |
           | **Full Offline** | \`plainanalog-tools-${VER}-<platform>-full.{zip,tar.gz}\` | Core Offline bundle plus platform desktop viewers (\`toa-viewer\`, \`rnl-viewer\`, \`laylark-viewer\`); omitted on \`linux-aarch64\` while upstream viewers are unavailable. |
 
           ## Cryptographic Verification

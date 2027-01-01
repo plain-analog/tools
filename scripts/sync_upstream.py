@@ -1128,7 +1128,7 @@ def render_release_notes_markdown(report: Dict[str, Any], repo_slug: str = "plai
         "| Tier | Filename Pattern | Contents |",
         "|---|---|---|",
         f"| **Lite** | `plainanalog-tools-{ver}-lite.zip` | Scripts, `manifest.json`, and `skills/index.json` only (downloads selected toolboxes online with SHA-256 verification). |",
-        f"| **Core Offline** | `plainanalog-tools-{ver}-<platform>-core.{{zip,tar.gz}}` | Self-contained headless offline bundle (`plain-core`, `open-sim`, `open-pv`, `remote-eda`, all 5 skills, all 8 open PDKs; zero desktop viewers). |",
+        f"| **Core Offline** | `plainanalog-tools-{ver}-<platform>-core.{{zip,tar.gz}}` | Self-contained headless offline bundle (`plain-core`, `open-sim` + 4 OSDI plugins, `open-pv`, `remote-eda`, all 5 skills, all 9 open PDKs incl. `sky130A`, `gf180mcuD`, `ihp_sg13g2`; zero desktop viewers). |",
         f"| **Full Offline** | `plainanalog-tools-{ver}-<platform>-full.{{zip,tar.gz}}` | Core Offline bundle plus platform desktop viewers (`toa-viewer`, `rnl-viewer`, `laylark-viewer`); omitted on `linux-aarch64` while upstream viewers are unavailable. |",
         "",
         "## Cryptographic Verification",
