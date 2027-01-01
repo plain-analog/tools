@@ -4,7 +4,7 @@
 
 - **Manifest Schema**: `plain-analog-tools/1`
 - **Distribution**: `plain-analog-tools` `0.1.0` (`stable`)
-- **Release Tag**: `v0.1.0-20270101.2`
+- **Release Tag**: `v0.1.0-20270101.3`
 - **Build Date**: `2027-01-01`
 - **Updated**: `2027-01-01`
 - **Default Prefix**: `~/.plain-analog`

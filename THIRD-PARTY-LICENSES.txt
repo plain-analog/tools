@@ -94,7 +94,7 @@ file-format, or standalone Python module boundaries without relicensing them.
 
 ## 6. KLayout Runtime Wheels & Headless `pv-engine` (Backing `pa-verify`)
 - Upstream: https://github.com/KLayout/klayout (https://www.klayout.de/)
-- Pinned Release: `0.30.14` (PyPI `klayout` standalone Python wheels + Qt-less headless `pv-engine-v0.30.14` runtime)
+- Pinned Release: `0.30.14` (PyPI `klayout` standalone Python wheels + Qt-less headless `pv-engine-v0.30.14-r2` runtime, EL9 `almalinux:9` Linux ABI baseline)
 - License: GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
 - Copyright: Matthias Koefferlein and KLayout Contributors
 - Notes:
