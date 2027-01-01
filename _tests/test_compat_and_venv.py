@@ -253,12 +253,29 @@ class CompatibleAndVenvTests(unittest.TestCase):
         self.assertEqual(doc_miss["tools"]["adctoolbox"]["status"], "missing")
         self.assertTrue(any("adctoolbox" in e for e in doc_miss["errors"]))
 
+        # 3. Legacy/unscoped ledger without `toolboxes` -> optional online_only venv tool is optional_missing (no error)
+        legacy_prefix = self.root / "legacy-noskills-prefix"
+        bootstrap.write_installed_ledger(
+            legacy_prefix,
+            {
+                "schema": "plain-analog-install/1",
+                "ok": True,
+                "skills_installed": False,
+            },
+        )
+        doc_legacy = bootstrap.run_doctor(
+            self.manifest, legacy_prefix, strict=False, skills_index=self.skills_idx
+        )
+        self.assertEqual(doc_legacy["tools"]["adctoolbox"]["status"], "optional_missing")
+        self.assertFalse(any("adctoolbox" in e for e in doc_legacy["errors"]))
+
         # Validate doctor output conforms strictly to doctor-v1.schema.json when jsonschema is available
         try:
             import jsonschema  # type: ignore
             d_schema = json.loads((REPO_ROOT / "schemas" / "doctor-v1.schema.json").read_text(encoding="utf-8"))
             jsonschema.validate(instance=doc_core, schema=d_schema)
             jsonschema.validate(instance=doc_miss, schema=d_schema)
+            jsonschema.validate(instance=doc_legacy, schema=d_schema)
         except ImportError:
             pass
 

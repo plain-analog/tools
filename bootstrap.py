@@ -3906,12 +3906,17 @@ def run_doctor(
             continue
 
         if spec.get("packaging") == "python-venv":
+            explicitly_selected = selected_tools_set is not None and tid in selected_tools_set
             entry = probe_python_venv_tool(tid, spec, prefix, plat, toolbox_id=t2tb.get(tid))
-            tools_report[tid] = entry
-            if entry["status"] != "ok":
-                errors.append(
-                    f"Selected Python venv tool '{tid}' is {entry['status']} under {entry['details'].get('venv')}"
-                )
+            if entry["status"] == "missing" and not explicitly_selected and not required:
+                entry["status"] = "optional_missing"
+                tools_report[tid] = entry
+            else:
+                tools_report[tid] = entry
+                if entry["status"] != "ok":
+                    errors.append(
+                        f"Selected Python venv tool '{tid}' is {entry['status']} under {entry['details'].get('venv')}"
+                    )
             continue
 
         vc = spec.get("version_check") or {}
