@@ -9,7 +9,7 @@
     "repository": "https://github.com/plain-analog/tools",
     "license": "MIT",
     "build_date": "2027-01-01",
-    "release_tag": "v0.1.0-20270101.3"
+    "release_tag": "v0.1.0-20270101.4"
   },
   "platforms": [
     "windows-x86_64",
