@@ -339,6 +339,20 @@ def _should_prune_ruby_item(rel_parts: Tuple[str, ...]) -> bool:
     return False
 
 
+def _copy_writable(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists() or dst.is_symlink():
+        try:
+            os.chmod(dst, dst.stat().st_mode | stat.S_IWUSR)
+        except OSError:
+            pass
+    shutil.copy2(src, dst)
+    try:
+        os.chmod(dst, dst.stat().st_mode | stat.S_IWUSR)
+    except OSError:
+        pass
+
+
 def _copy_pruned_ruby_tree(src_dir: Path, dst_dir: Path) -> int:
     if not src_dir.is_dir():
         return 0
@@ -350,8 +364,7 @@ def _copy_pruned_ruby_tree(src_dir: Path, dst_dir: Path) -> int:
         if _should_prune_ruby_item(rel.parts):
             continue
         target = dst_dir / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(f, target)
+        _copy_writable(f, target)
         copied += 1
     return copied
 
@@ -465,8 +478,7 @@ def stage_ruby_stdlib(ruby_info: Dict[str, object], stage_root: Path) -> List[st
                 if base_gem not in RUBY_ALLOWED_GEMS:
                     continue
                 dst_ext_dir = gems_dst / gem_dir_name
-                dst_ext_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(ext_file, dst_ext_dir / ext_file.name)
+                _copy_writable(ext_file, dst_ext_dir / ext_file.name)
                 rel_str = f"lib/ruby/gems/{gem_dir_name}"
                 if rel_str not in rel_paths:
                     rel_paths.append(rel_str)
