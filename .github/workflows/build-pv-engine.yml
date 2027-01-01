@@ -294,8 +294,8 @@ jobs:
 
           echo "=== Container ABI Baseline ==="
           grep -E '^(NAME|VERSION)=' /etc/os-release || true
-          ldd --version | head -n 1
-          g++ --version | head -n 1
+          ldd --version | sed -n '1p'
+          g++ --version | sed -n '1p'
           ruby --version
           patchelf --version
           python3 --version

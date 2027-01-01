@@ -215,8 +215,8 @@ jobs:
 
               echo "=== Container ABI Baseline (ngspice) ==="
               grep -E "^(NAME|VERSION)=" /etc/os-release || true
-              ldd --version | head -n 1
-              g++ --version | head -n 1
+              ldd --version | sed -n '1p'
+              g++ --version | sed -n '1p'
               patchelf --version
               python3 --version
 
@@ -480,7 +480,7 @@ jobs:
               almalinux:9 \
               bash -euo pipefail -c '
                 grep -E "^(NAME|VERSION)=" /etc/os-release || true
-                ldd --version | head -n 1
+                ldd --version | sed -n '1p'
 
                 # 1. Verify bundled static CLIs work in bare EL9
                 "${TEST_PREFIX_CORE}/bin/toa" --version
