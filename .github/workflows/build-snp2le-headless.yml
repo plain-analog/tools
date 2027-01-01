@@ -1,0 +1,568 @@
+name: Build Headless snp2le & Verify EM M0 Runtimes
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_version:
+        description: "Upstream iic-jku/snp2le version (publishes permanent tag snp2le-headless-v<ver>)"
+        type: string
+        required: false
+        default: "0.2.2"
+      upstream_sha256:
+        description: "Expected SHA-256 of https://github.com/iic-jku/snp2le/archive/refs/tags/v<ver>.tar.gz"
+        type: string
+        required: false
+        default: "b258376caf985e306dafc23addb3bbf692730971a52edb721faca083e22f8fe3"
+      palace_version:
+        description: "Pinned PyPI palace-solver version for 4-platform runtime verification"
+        type: string
+        required: false
+        default: "0.20.0.post2"
+      gmsh_version:
+        description: "Pinned PyPI gmsh 4.x (<5.0 GPL-2.0+) version for runtime verification"
+        type: string
+        required: false
+        default: "4.15.2"
+      ngspice_bundle_tag:
+        description: "Published plain-analog/tools release tag providing headless ngspice-47 for SPICE subckt smoke"
+        type: string
+        required: false
+        default: "v0.1.0-20270101.3"
+      verify_runtime_matrix:
+        description: "Run 4-platform palace-solver + gmsh + pa-snp2le (+ bare AlmaLinux 9) verification matrix"
+        type: boolean
+        required: false
+        default: true
+      dry_run:
+        description: "Build and verify everything without publishing a GitHub Release"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: build-snp2le-headless
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      should_publish: ${{ steps.prep.outputs.should_publish }}
+      upstream_version: ${{ steps.prep.outputs.upstream_version }}
+      upstream_tag: ${{ steps.prep.outputs.upstream_tag }}
+      release_tag: ${{ steps.prep.outputs.release_tag }}
+      source_url: ${{ steps.prep.outputs.source_url }}
+      source_sha256: ${{ steps.prep.outputs.source_sha256 }}
+      source_size: ${{ steps.prep.outputs.source_size }}
+      palace_version: ${{ steps.prep.outputs.palace_version }}
+      gmsh_version: ${{ steps.prep.outputs.gmsh_version }}
+      ngspice_bundle_tag: ${{ steps.prep.outputs.ngspice_bundle_tag }}
+      verify_runtime_matrix: ${{ steps.prep.outputs.verify_runtime_matrix }}
+    steps:
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify pinned upstream snp2le digest and target release tag
+        id: prep
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_SLUG: ${{ github.repository }}
+          INPUT_VER: ${{ inputs.upstream_version }}
+          INPUT_SHA: ${{ inputs.upstream_sha256 }}
+          INPUT_PALACE: ${{ inputs.palace_version }}
+          INPUT_GMSH: ${{ inputs.gmsh_version }}
+          INPUT_NG_TAG: ${{ inputs.ngspice_bundle_tag }}
+          INPUT_VERIFY_MATRIX: ${{ inputs.verify_runtime_matrix }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, re, urllib.error, urllib.request
+
+          ver = os.environ["INPUT_VER"].strip().lstrip("v")
+          if not re.match(r"^\d+\.\d+\.\d+$", ver):
+              raise SystemExit(f"Invalid upstream_version: {ver!r}")
+          expected_sha = os.environ["INPUT_SHA"].strip().lower()
+          if not re.match(r"^[0-9a-f]{64}$", expected_sha):
+              raise SystemExit(f"Invalid upstream_sha256: {expected_sha!r}")
+
+          palace_ver = os.environ["INPUT_PALACE"].strip()
+          gmsh_ver = os.environ["INPUT_GMSH"].strip()
+          ng_tag = os.environ["INPUT_NG_TAG"].strip()
+          verify_matrix = os.environ.get("INPUT_VERIFY_MATRIX", "true") != "false"
+          dry_run = os.environ.get("INPUT_DRY_RUN") == "true"
+          repo_slug = os.environ["REPO_SLUG"]
+          token = os.environ.get("GH_TOKEN", "")
+
+          upstream_tag = f"v{ver}"
+          release_tag = f"snp2le-headless-v{ver}"
+
+          headers = {"User-Agent": "plain-analog-snp2le-ci/1", "Accept": "application/vnd.github+json"}
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          already_published = False
+          try:
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo_slug}/releases/tags/{release_tag}",
+                  headers=headers,
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  json.loads(resp.read().decode("utf-8"))
+              already_published = True
+          except urllib.error.HTTPError as exc:
+              if exc.code != 404:
+                  raise
+
+          if already_published and not dry_run:
+              raise SystemExit(
+                  f"Release {release_tag} already exists on {repo_slug}; use dry_run=true or bump version."
+              )
+
+          source_url = f"https://github.com/iic-jku/snp2le/archive/refs/tags/{upstream_tag}.tar.gz"
+          h = hashlib.sha256()
+          source_size = 0
+          req = urllib.request.Request(source_url, headers={"User-Agent": "plain-analog-snp2le-ci/1"})
+          with urllib.request.urlopen(req, timeout=180) as resp:
+              while True:
+                  chunk = resp.read(262144)
+                  if not chunk:
+                      break
+                  h.update(chunk)
+                  source_size += len(chunk)
+          actual_sha = h.hexdigest()
+          if actual_sha != expected_sha:
+              raise SystemExit(
+                  f"Upstream snp2le source SHA-256 mismatch: expected {expected_sha}, got {actual_sha}"
+              )
+
+          should_publish = (not dry_run) and (not already_published)
+          summary = [
+              "## PlainAnalog EM M0: Headless `snp2le` Build & Runtime Matrix Plan",
+              "",
+              f"- **Target Permanent Release**: `{release_tag}` (`publish={str(should_publish).lower()}`, `--latest=false`)",
+              f"- **Upstream Source**: `iic-jku/snp2le` `{upstream_tag}` (`{source_size}` bytes, `sha256:{actual_sha}`)",
+              f"- **Derived Distribution / CLI**: `plainanalog-snp2le-headless` / `pa-snp2le` (Apache-2.0, Qt-free)",
+              f"- **EM Runtime Matrix**: `palace-solver=={palace_ver}`, `gmsh=={gmsh_ver}` (`verify={str(verify_matrix).lower()}`)",
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write("\n".join(summary) + "\n")
+          print("\n".join(summary))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"should_publish={'true' if should_publish else 'false'}\n")
+              fh.write(f"upstream_version={ver}\n")
+              fh.write(f"upstream_tag={upstream_tag}\n")
+              fh.write(f"release_tag={release_tag}\n")
+              fh.write(f"source_url={source_url}\n")
+              fh.write(f"source_sha256={actual_sha}\n")
+              fh.write(f"source_size={source_size}\n")
+              fh.write(f"palace_version={palace_ver}\n")
+              fh.write(f"gmsh_version={gmsh_ver}\n")
+              fh.write(f"ngspice_bundle_tag={ng_tag}\n")
+              fh.write(f"verify_runtime_matrix={'true' if verify_matrix else 'false'}\n")
+          PY
+
+  build-and-smoke-snp2le:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python build backend tools (zero Qt)
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade pip build setuptools wheel
+
+      - name: Download pinned upstream snp2le source archive
+        env:
+          SRC_URL: ${{ needs.prepare.outputs.source_url }}
+          SRC_SHA: ${{ needs.prepare.outputs.source_sha256 }}
+          UP_TAG: ${{ needs.prepare.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          ARC="${RUNNER_TEMP}/snp2le-${UP_TAG}.tar.gz"
+          curl -fLsS --retry 3 -o "${ARC}" "${SRC_URL}"
+          echo "${SRC_SHA}  ${ARC}" | sha256sum -c -
+          echo "UPSTREAM_TARBALL=${ARC}" >> "${GITHUB_ENV}"
+
+      - name: Build plainanalog-snp2le-headless wheel and sdist
+        env:
+          UP_VER: ${{ needs.prepare.outputs.upstream_version }}
+          UP_TAG: ${{ needs.prepare.outputs.upstream_tag }}
+          SRC_URL: ${{ needs.prepare.outputs.source_url }}
+          SRC_SHA: ${{ needs.prepare.outputs.source_sha256 }}
+        run: |
+          set -euo pipefail
+          python3 scripts/build_snp2le_headless.py build \
+            --upstream-version "${UP_VER}" \
+            --upstream-tag "${UP_TAG}" \
+            --source-url "${SRC_URL}" \
+            --source-sha256 "${SRC_SHA}" \
+            --source-tarball "${UPSTREAM_TARBALL}" \
+            --no-isolation \
+            --out dist/snp2le \
+            --report-json dist/build-report.json
+
+      - name: Fetch PlainAnalog headless ngspice-47 for synthesized SPICE subckt verification
+        env:
+          NG_TAG: ${{ needs.prepare.outputs.ngspice_bundle_tag }}
+        run: |
+          set -euo pipefail
+          NG_VER="${NG_TAG#v}"
+          BUNDLE_NAME="plainanalog-tools-${NG_VER}-linux-x86_64-core.tar.gz"
+          BUNDLE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${NG_TAG}/${BUNDLE_NAME}"
+          NG_ARC="${RUNNER_TEMP}/${BUNDLE_NAME}"
+          NG_PFX="${RUNNER_TEMP}/ngspice-smoke-pfx"
+          mkdir -p "${NG_PFX}"
+          curl -fLsS --retry 3 -o "${NG_ARC}" "${BUNDLE_URL}"
+          tar -xzf "${NG_ARC}" -C "${NG_PFX}" --strip-components=1 \
+            "plainanalog-tools-${NG_VER}-linux-x86_64-core/bin/ngspice" \
+            "plainanalog-tools-${NG_VER}-linux-x86_64-core/lib/ngspice" \
+            "plainanalog-tools-${NG_VER}-linux-x86_64-core/share/ngspice"
+          python3 - "${NG_PFX}" <<'PY'
+          import pathlib, sys, bootstrap
+          bootstrap.relocate_ngspice_unix(pathlib.Path(sys.argv[1]))
+          PY
+          "${NG_PFX}/bin/ngspice" --version | sed -n '1,3p'
+          echo "NGSPICE_BIN=${NG_PFX}/bin/ngspice" >> "${GITHUB_ENV}"
+
+      - name: Out-of-tree clean-venv smoke test + ngspice simulation + upstream non-GUI pytest
+        env:
+          UP_VER: ${{ needs.prepare.outputs.upstream_version }}
+          SRC_SHA: ${{ needs.prepare.outputs.source_sha256 }}
+        run: |
+          set -euo pipefail
+          WHL="$(ls dist/snp2le/plainanalog_snp2le_headless-${UP_VER}-*.whl)"
+          python3 scripts/build_snp2le_headless.py smoke-test \
+            --wheel "${WHL}" \
+            --expected-version "${UP_VER}" \
+            --upstream-tests-tarball "${UPSTREAM_TARBALL}" \
+            --source-sha256 "${SRC_SHA}" \
+            --ngspice "${NGSPICE_BIN}" \
+            --report-json dist/smoke-report.json
+
+      - name: Upload built plainanalog-snp2le-headless dist artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: snp2le-headless-dist
+          path: |
+            dist/snp2le/plainanalog_snp2le_headless-*.whl
+            dist/snp2le/plainanalog_snp2le_headless-*.tar.gz
+
+      - name: Upload build and smoke reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: snp2le-headless-reports
+          path: |
+            dist/build-report.json
+            dist/smoke-report.json
+
+  verify-em-runtime-matrix:
+    needs: [prepare, build-and-smoke-snp2le]
+    if: needs.prepare.outputs.verify_runtime_matrix == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x86_64
+            os: windows-latest
+            expect_gmsh_wheel: "true"
+            run_almalinux9: false
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            expect_gmsh_wheel: "true"
+            run_almalinux9: true
+          - platform: linux-aarch64
+            os: ubuntu-24.04-arm
+            expect_gmsh_wheel: "false"
+            run_almalinux9: true
+          - platform: macos-arm64
+            os: macos-15
+            expect_gmsh_wheel: "true"
+            run_almalinux9: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download built plainanalog-snp2le-headless wheel
+        uses: actions/download-artifact@v4
+        with:
+          name: snp2le-headless-dist
+          path: dist/snp2le
+
+      - name: Verify palace-solver, gmsh, and pa-snp2le in clean venv (${{ matrix.platform }})
+        shell: bash
+        env:
+          PLAT: ${{ matrix.platform }}
+          PALACE_VER: ${{ needs.prepare.outputs.palace_version }}
+          GMSH_VER: ${{ needs.prepare.outputs.gmsh_version }}
+          EXPECT_GMSH: ${{ matrix.expect_gmsh_wheel }}
+        run: |
+          set -euo pipefail
+          WHL="$(ls dist/snp2le/plainanalog_snp2le_headless-*.whl)"
+          if [ "${PLAT}" = "linux-x86_64" ]; then
+            python scripts/verify_em_runtime.py \
+              --platform-label "${PLAT}" \
+              --palace-version "${PALACE_VER}" \
+              --gmsh-version "${GMSH_VER}" \
+              --expect-gmsh-wheel "${EXPECT_GMSH}" \
+              --snp2le-wheel "${WHL}" \
+              --allow-gmsh-missing-os-gl \
+              --report-json "reports/em-runtime-${PLAT}.json"
+          else
+            python scripts/verify_em_runtime.py \
+              --platform-label "${PLAT}" \
+              --palace-version "${PALACE_VER}" \
+              --gmsh-version "${GMSH_VER}" \
+              --expect-gmsh-wheel "${EXPECT_GMSH}" \
+              --snp2le-wheel "${WHL}" \
+              --report-json "reports/em-runtime-${PLAT}.json"
+          fi
+
+      - name: Verify palace-solver + pa-snp2le on bare AlmaLinux 9 EL9 container (${{ matrix.platform }})
+        if: matrix.run_almalinux9
+        shell: bash
+        env:
+          PLAT: ${{ matrix.platform }}
+          PALACE_VER: ${{ needs.prepare.outputs.palace_version }}
+          GMSH_VER: ${{ needs.prepare.outputs.gmsh_version }}
+          EXPECT_GMSH: ${{ matrix.expect_gmsh_wheel }}
+        run: |
+          set -euo pipefail
+          WHL_NAME="$(basename "$(ls dist/snp2le/plainanalog_snp2le_headless-*.whl)")"
+          mkdir -p reports
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work:ro" \
+            -v "${GITHUB_WORKSPACE}/reports:/out" \
+            -e "PLAT=${PLAT}-almalinux9" \
+            -e "PALACE_VER=${PALACE_VER}" \
+            -e "GMSH_VER=${GMSH_VER}" \
+            -e "EXPECT_GMSH=${EXPECT_GMSH}" \
+            -e "WHL_NAME=${WHL_NAME}" \
+            almalinux:9 \
+            bash -euo pipefail -c '
+              dnf -q install -y python3.12 python3.12-pip >/dev/null
+              echo "=== Bare AlmaLinux 9 baseline ==="
+              ldd --version | sed -n "1p"
+              python3.12 --version
+              python3.12 /work/scripts/verify_em_runtime.py \
+                --platform-label "${PLAT}" \
+                --palace-version "${PALACE_VER}" \
+                --gmsh-version "${GMSH_VER}" \
+                --expect-gmsh-wheel "${EXPECT_GMSH}" \
+                --allow-gmsh-missing-os-gl \
+                --snp2le-wheel "/work/dist/snp2le/${WHL_NAME}" \
+                --report-json "/out/em-runtime-${PLAT}.json"
+            '
+
+      - name: Upload EM runtime verification report (${{ matrix.platform }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: em-runtime-report-${{ matrix.platform }}
+          path: reports/em-runtime-*.json
+
+  summarize-and-publish:
+    needs: [prepare, build-and-smoke-snp2le, verify-em-runtime-matrix]
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.build-and-smoke-snp2le.result == 'success' &&
+      (needs.verify-em-runtime-matrix.result == 'success' || needs.verify-em-runtime-matrix.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download snp2le-headless dist artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: snp2le-headless-dist
+          path: release-assets
+
+      - name: Download build/smoke and EM runtime matrix reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "*report*"
+          path: collected-reports
+          merge-multiple: true
+
+      - name: Render EM M0 verification summary table
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          UP_VER: ${{ needs.prepare.outputs.upstream_version }}
+          SRC_SHA: ${{ needs.prepare.outputs.source_sha256 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          rep_dir = pathlib.Path("collected-reports")
+          lines = [
+              f"## EM M0 Verification Results (`{os.environ['RELEASE_TAG']}`)",
+              "",
+          ]
+          smoke_p = rep_dir / "smoke-report.json"
+          if smoke_p.is_file():
+              sm = json.loads(smoke_p.read_text(encoding="utf-8"))
+              up = sm.get("upstream_non_gui_pytest") or {}
+              ng = sm.get("ngspice_check") or {}
+              lines.extend([
+                  "### `plainanalog-snp2le-headless` Out-of-Tree Clean-Venv Gate",
+                  f"- **Wheel**: `{sm.get('wheel')}` (`{sm.get('cli_version_banner')}`)",
+                  f"- **GUI Disabled Exit Codes**: `no_args={sm['gui_disabled_exit_codes']['no_args']}`, `single_file={sm['gui_disabled_exit_codes']['single_file']}`",
+                  f"- **`laylark-palace` Shorthand (`pa-snp2le -b -i ... -o ...`)**: `{sm['synthesized_spice']['laylark_shorthand']['bytes']} B` (`{sm['synthesized_spice']['laylark_shorthand']['elements']}` SPICE elements)",
+                  f"- **Headless `ngspice-47` Subckt Simulation**: `ok={ng.get('ok')}` (`subckt={ng.get('subckt_name')}`, `ports={ng.get('port_count')}`)",
+                  f"- **Upstream Non-GUI Pytest (11 files)**: `{up.get('summary')}`",
+                  "",
+              ])
+
+          runtime_files = sorted(rep_dir.glob("em-runtime-*.json"))
+          if runtime_files:
+              lines.extend([
+                  "### 4-Platform EM Runtime Matrix (`palace-solver` + `gmsh` + `pa-snp2le`)",
+                  "",
+                  "| Target | `palace-solver` | Wheel Size | `palace --version` | `gmsh 4.15.2` | `pa-snp2le` | Linux `ldd` Notes |",
+                  "|---|---|---|---|---|---|---|",
+              ])
+              for rf in runtime_files:
+                  d = json.loads(rf.read_text(encoding="utf-8"))
+                  ps = d.get("palace_solver") or {}
+                  gm = d.get("gmsh") or {}
+                  sn = d.get("snp2le_headless") or {}
+                  pal_status = "PASS" if ps.get("ok") else "FAIL"
+                  pal_sz = f"{ps.get('wheel_mib', '?')} MiB (unpacked {ps.get('unpacked_mib', '?')} MiB)"
+                  pal_ver = ps.get("version_output", "")
+                  if gm.get("status") == "no_pypi_wheel_expected":
+                      gm_col = "No PyPI wheel (expected)"
+                  elif gm.get("ok") and gm.get("status") == "ok":
+                      gm_col = f"PASS `{gm.get('api_version')}` ({gm.get('wheel_mib')} MiB)"
+                  elif gm.get("status") == "missing_os_gl_libs":
+                      gm_col = f"Wheel {gm.get('wheel_mib')} MiB (needs X11/GL libs)"
+                  else:
+                      gm_col = f"FAIL ({gm.get('status')})"
+                  sn_col = f"PASS ({sn.get('spice_bytes', 0)} B)" if sn.get("ok") else "FAIL"
+                  notes = []
+                  if ps.get("linux_elf_checked"):
+                      notes.append(f"palace ELFs={ps['linux_elf_checked']} missing={len(ps.get('linux_ldd_missing') or {})}")
+                  if gm.get("linux_ldd_missing"):
+                      miss_libs = sorted({m.split("=>")[0].strip() for vals in gm["linux_ldd_missing"].values() for m in vals})
+                      notes.append("gmsh missing: " + ", ".join(miss_libs[:6]))
+                  lines.append(
+                      f"| `{d['platform']}` | **{pal_status}** | {pal_sz} | `{pal_ver}` | {gm_col} | {sn_col} | {'; '.join(notes) or '—'} |"
+                  )
+              lines.append("")
+
+          md = "\n".join(lines) + "\n"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write(md)
+          print(md)
+          PY
+
+      - name: Generate unified SHA256SUMS
+        if: needs.prepare.outputs.should_publish == 'true'
+        run: |
+          set -euo pipefail
+          cd release-assets
+          rm -f SHA256SUMS SHA256SUMS.sigstore.json
+          sha256sum plainanalog_snp2le_headless-*.whl plainanalog_snp2le_headless-*.tar.gz | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Install Cosign
+        if: needs.prepare.outputs.should_publish == 'true'
+        uses: sigstore/cosign-installer@v3
+
+      - name: Keyless-sign and verify SHA256SUMS (Sigstore OIDC)
+        if: needs.prepare.outputs.should_publish == 'true'
+        run: |
+          set -euo pipefail
+          cd release-assets
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob \
+            --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/build-snp2le-headless\\.yml@" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            SHA256SUMS
+
+      - name: Generate GitHub SLSA Build Provenance Attestations
+        if: needs.prepare.outputs.should_publish == 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/plainanalog_snp2le_headless-*.whl
+            release-assets/plainanalog_snp2le_headless-*.tar.gz
+            release-assets/SHA256SUMS
+
+      - name: Publish snp2le-headless permanent GitHub Release (not marked latest)
+        if: needs.prepare.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UP_VER: ${{ needs.prepare.outputs.upstream_version }}
+          UP_TAG: ${{ needs.prepare.outputs.upstream_tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          SRC_URL: ${{ needs.prepare.outputs.source_url }}
+          SRC_SHA: ${{ needs.prepare.outputs.source_sha256 }}
+          SRC_SIZE: ${{ needs.prepare.outputs.source_size }}
+        run: |
+          set -euo pipefail
+          cat > "${RUNNER_TEMP}/snp2le-notes.md" <<EOF
+          # PlainAnalog Headless \`snp2le\` (\`${RELEASE_TAG}\`)
+
+          Qt-free, headless batch CLI repackaging (\`plainanalog-snp2le-headless\`, CLI \`pa-snp2le\`) of upstream [\`iic-jku/snp2le\`](https://github.com/iic-jku/snp2le) \`${UP_TAG}\`, built reproducibly in CI with zero persistent fork and verified out-of-tree in a clean zero-Qt/zero-X11 Python \`venv\`.
+
+          ## CLI Usage
+          \`\`\`bash
+          # Standard upstream batch grammar
+          pa-snp2le -b convert design.s2p --mode universal --order 6 -o design.spice
+          pa-snp2le -b convert ind.s2p --mode structure --structure inductor-pi -o ind.spice
+          pa-snp2le -b list-structures
+
+          # PlainAnalog / laylark-palace zero-friction shorthand
+          pa-snp2le -b -i design.s2p -o design.spice
+          \`\`\`
+          *(Invoking \`pa-snp2le\` without \`-b\` exits with code \`2\` because GUI mode and PySide6 are removed.)*
+
+          ## Upstream Provenance & Apache-2.0 Section 4(b) Modifications
+          - **Upstream Repository**: https://github.com/iic-jku/snp2le (tag \`${UP_TAG}\`)
+          - **Upstream Source Archive**: ${SRC_URL} (\`${SRC_SIZE}\` bytes, \`sha256:${SRC_SHA}\`)
+          - **License**: Apache License 2.0 (\`Apache-2.0\`, \`Copyright 2026 Simon Dorrer\`; original \`LICENSE\` preserved intact)
+          - **Deleted**: \`snp2le/gui/\`, \`snp2le/app.py\`
+          - **Modified** (each carries an inline Section 4(b) Modification Notice, summarized in \`PLAINANALOG-CHANGES.txt\`):
+            - \`pyproject.toml\`: renamed distribution to \`plainanalog-snp2le-headless\` and CLI entry point to \`pa-snp2le\`; removed both platform-conditional \`PySide6-Essentials\` dependencies, Qt classifier, and \`snp2le.gui\` package-data
+            - \`snp2le/__main__.py\`: headless batch-only dispatcher (GUI invocations exit \`2\`; supports both \`-b convert\` and \`-b -i <in> -o <out>\`)
+            - \`snp2le/__init__.py\`, \`MANIFEST.in\`, \`requirements.txt\`: removed GUI/PySide6 references and added provenance notice
+
+          ## Cryptographic Verification
+          \`\`\`bash
+          sha256sum -c --ignore-missing SHA256SUMS
+          cosign verify-blob \\
+            --bundle SHA256SUMS.sigstore.json \\
+            --certificate-identity-regexp '^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/build-snp2le-headless\\.yml@' \\
+            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \\
+            SHA256SUMS
+          gh attestation verify plainanalog_snp2le_headless-${UP_VER}-py3-none-any.whl --repo ${GITHUB_REPOSITORY}
+          \`\`\`
+          EOF
+          gh release create "${RELEASE_TAG}" release-assets/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "PlainAnalog Headless snp2le (${RELEASE_TAG})" \
+            --notes-file "${RUNNER_TEMP}/snp2le-notes.md" \
+            --latest=false

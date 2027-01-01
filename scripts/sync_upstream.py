@@ -323,7 +323,9 @@ def select_rolling_releases_to_prune(
     """Select older dated rolling releases to prune while preserving milestones and drafts.
 
     Matches ONLY dated rolling tags (`^vX.Y.Z-YYYYMMDD(.N)?$`). Milestone tags
-    (`v0.1.0`, `v0.2.0`), drafts, and non-matching tags are NEVER deleted.
+    (`v0.1.0`, `v0.2.0`), permanent auxiliary runtime tags (`pv-engine-v*`,
+    `ngspice-osdi-v*`, `snp2le-headless-v*`), drafts, and non-matching tags are
+    NEVER deleted.
     """
     if keep < 1:
         raise ValueError(f"--keep must be >= 1, got {keep}")

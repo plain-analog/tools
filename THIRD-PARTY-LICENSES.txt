@@ -117,11 +117,19 @@ file-format, or standalone Python module boundaries without relicensing them.
 - `gf180mcuD` (optional complete pack): GlobalFoundries GF180MCU PDK, Apache License 2.0 (see `ORIGIN.md` and `LICENSE-*` inside the PDK pack).
 - `ihp_sg13g2` (optional complete pack): IHP SG13G2 Open PDK, Apache License 2.0 (see `ORIGIN.md` and `LICENSE` inside the PDK pack).
 
-## 8. Optional Online-Only Python Scientific Toolboxes
+## 8. Optional Online-Only Python Scientific Toolboxes & Auxiliary Runtimes
 - **ADCToolbox (`toolbox-adc`)**:
   - Upstream: https://github.com/Arcadia-1/ADCToolbox (Pinned Release: `v0.9.4`, PyPI `adctoolbox==0.9.4`)
   - License: MIT License
   - Notes: Installed on demand only in online mode into an isolated managed Python `venv` under `<prefix>/engines/toolbox-adc/venv/` (together with its official `adctoolbox-user-guide` Agent Skill); never bundled in PlainAnalog `-core` or `-full` offline bundles. Scientific Python dependencies (`numpy`, `scipy`, `matplotlib`) remain governed by their respective upstream BSD/PSF licenses.
+- **`plainanalog-snp2le-headless` (CLI `pa-snp2le`, Permanent Release `snp2le-headless-v0.2.2`)**:
+  - Upstream: https://github.com/iic-jku/snp2le (Pinned Release Tag: `v0.2.2`, source archive `https://github.com/iic-jku/snp2le/archive/refs/tags/v0.2.2.tar.gz`, SHA-256 `b258376caf985e306dafc23addb3bbf692730971a52edb721faca083e22f8fe3`)
+  - License: Apache License 2.0 (`Apache-2.0`, `Copyright 2026 Simon Dorrer`, JKU IIC)
+  - Apache-2.0 Section 4(b) Derivative Modifications: Built reproducibly in CI (`scripts/build_snp2le_headless.py`) from the pinned upstream tarball with zero persistent fork. Removes `snp2le/gui/` and `snp2le/app.py`, removes both platform-conditional `PySide6-Essentials` dependencies, Qt classifier, and GUI package-data from `pyproject.toml`, renames the Python distribution to `plainanalog-snp2le-headless` and CLI entry point to `pa-snp2le`, and replaces `snp2le/__main__.py` with a headless batch-only dispatcher (exiting with status `2` on GUI invocations without `-b`). Upstream `LICENSE` and `LICENSES/Apache-2.0.txt` are preserved verbatim, every modified file carries an inline Section 4(b) Modification Notice, and `PLAINANALOG-CHANGES.txt` is packaged in both the wheel and sdist.
+- **AWS Palace Solver Wheels & Gmsh 4.x (EM Runtime Matrix Verification)**:
+  - `palace-solver` (`0.20.0.post2`, https://github.com/benvial/palace-solver packaging https://github.com/awslabs/palace): Apache License 2.0 (`Apache-2.0`).
+  - `gmsh` (`4.15.2`, `<5.0`, https://gmsh.info): GNU General Public License v2.0 or later (`GPL-2.0-or-later`).
+  - Notes: Neither runtime is bundled in PlainAnalog `-core` or `-full` offline bundles.
 
 ## 9. External `Compatible` Tools (`compatible.json`)
 - External tools listed in `compatible.json` (such as `Analog Canvas`, `AGPL-3.0-only`, https://github.com/cascode-ai/analog-canvas) are **never bundled or redistributed** in PlainAnalog `-core` or `-full` offline bundles; they remain independent upstream projects verified only for plain-text format interoperability.
