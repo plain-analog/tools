@@ -275,6 +275,7 @@ jobs:
           sudo apt-get install -y build-essential llvm-dev libclang-dev clang
           export LLVM_SYS_181_PREFIX=/usr/lib/llvm-18
           export PATH="/usr/lib/llvm-18/bin:${PATH}"
+          export RUSTFLAGS="--cap-lints=warn"
           OV_SRC="${RUNNER_TEMP}/openvaf-src"
           git clone --depth 1 --branch "${OV_TAG}" --recurse-submodules https://github.com/OpenVAF/OpenVAF-Reloaded.git "${OV_SRC}"
           cargo build --manifest-path "${OV_SRC}/Cargo.toml" --release --package openvaf-driver --no-default-features --features llvm18
