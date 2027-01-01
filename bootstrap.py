@@ -80,6 +80,7 @@ NGSPICE_UNIX_WRAPPER = r'''#!/usr/bin/env sh
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 PREFIX="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)"
 export SPICE_SCRIPTS="${SPICE_SCRIPTS:-${PREFIX}/share/ngspice/scripts}"
+export NGSPICE_OSDI_DIR="${NGSPICE_OSDI_DIR:-${PREFIX}/lib/ngspice}"
 exec "${PREFIX}/lib/ngspice/bin/ngspice" "$@"
 '''
 
@@ -461,6 +462,7 @@ def write_env_scripts(prefix: Path) -> Dict[str, str]:
         f'# PlainAnalog environment activation (run: . "{posix_prefix}/env.sh")',
         f'export PLAIN_ANALOG_HOME="{posix_prefix}"',
         'export SPICE_SCRIPTS="${SPICE_SCRIPTS:-${PLAIN_ANALOG_HOME}/share/ngspice/scripts}"',
+        'export NGSPICE_OSDI_DIR="${NGSPICE_OSDI_DIR:-${PLAIN_ANALOG_HOME}/lib/ngspice}"',
     ]
     for env_var, rel in viewer_envs:
         sh_lines.append(f'export {env_var}="${{PLAIN_ANALOG_HOME}}/{rel.as_posix()}"')
@@ -481,6 +483,9 @@ def write_env_scripts(prefix: Path) -> Dict[str, str]:
         'if (-not $env:SPICE_SCRIPTS) {',
         '    $env:SPICE_SCRIPTS = Join-Path $env:PLAIN_ANALOG_HOME "share\\ngspice\\scripts"',
         '}',
+        'if (-not $env:NGSPICE_OSDI_DIR) {',
+        '    $env:NGSPICE_OSDI_DIR = Join-Path $env:PLAIN_ANALOG_HOME "lib\\ngspice"',
+        '}',
     ]
     for env_var, rel in viewer_envs:
         win_rel = "\\".join(rel.parts)
@@ -499,6 +504,7 @@ def write_env_scripts(prefix: Path) -> Dict[str, str]:
         f'REM PlainAnalog environment activation (run: call "{win_prefix}\\env.cmd")',
         f'set "PLAIN_ANALOG_HOME={win_prefix}"',
         'if not defined SPICE_SCRIPTS set "SPICE_SCRIPTS=%PLAIN_ANALOG_HOME%\\share\\ngspice\\scripts"',
+        'if not defined NGSPICE_OSDI_DIR set "NGSPICE_OSDI_DIR=%PLAIN_ANALOG_HOME%\\lib\\ngspice"',
     ]
     for env_var, rel in viewer_envs:
         win_rel = "\\".join(rel.parts)
@@ -786,6 +792,57 @@ def extract_ngspice_windows_minimal(archive_7z: Path, dest_prefix: Path, quiet: 
             raise RuntimeError("Extracted ngspice archive missing Spice64/bin/ngspice_con.exe")
 
         return copy_ngspice_minimal_tree(spice_root, dest_prefix, is_windows=True, quiet=quiet)
+
+
+def install_ngspice_osdi_archive(
+    archive_path: Path, archive_type: str, dest_prefix: Path, quiet: bool
+) -> Dict[str, Any]:
+    """Install prebuilt *.osdi compact model plugins into <dest_prefix>/lib/ngspice/."""
+    lib_dir = dest_prefix / "lib" / "ngspice"
+    share_dir = dest_prefix / "share" / "ngspice"
+    lib_dir.mkdir(parents=True, exist_ok=True)
+    share_dir.mkdir(parents=True, exist_ok=True)
+
+    installed_models: List[str] = []
+    license_dest: Optional[Path] = None
+    with tempfile.TemporaryDirectory(prefix="pa-ngspice-osdi-") as td:
+        tmp = Path(td)
+        if archive_type == "zip":
+            safe_extract_zip(archive_path, tmp)
+        elif archive_type in ("tar.gz", "tgz"):
+            safe_extract_tar(archive_path, tmp)
+        else:
+            raise RuntimeError(f"Unsupported OSDI archive format: {archive_type}")
+
+        for f in sorted(tmp.rglob("*")):
+            if not f.is_file():
+                continue
+            if f.suffix.lower() == ".osdi":
+                dst = lib_dir / f.name
+                shutil.copy2(f, dst)
+                mark_executable(dst)
+                if f.name not in installed_models:
+                    installed_models.append(f.name)
+            elif f.name == "LICENSES-OSDI.txt":
+                license_dest = share_dir / "LICENSES-OSDI.txt"
+                shutil.copy2(f, license_dest)
+
+    if not installed_models:
+        raise RuntimeError(f"OSDI archive {archive_path.name} contained no *.osdi plugin files")
+
+    installed_models.sort()
+    log_info(
+        f"  [installed] ngspice OSDI plugins ({len(installed_models)}): {', '.join(installed_models)}",
+        quiet,
+    )
+    info: Dict[str, Any] = {
+        "models": installed_models,
+        "count": len(installed_models),
+        "dir": str(lib_dir),
+    }
+    if license_dest is not None:
+        info["license_file"] = str(license_dest)
+    return info
 
 
 def relocate_ngspice_unix(prefix: Path) -> None:
@@ -2452,6 +2509,10 @@ def _estimate_tool_platform_bytes(spec: Dict[str, Any], plat: str, cp: str) -> T
     if isinstance(eng, dict) and isinstance(eng.get("size"), int):
         total += eng["size"]
         avail = True
+    osdi = (spec.get("osdi_artifacts") or {}).get(plat)
+    if isinstance(osdi, dict) and isinstance(osdi.get("size"), int):
+        total += osdi["size"]
+        avail = True
     return total, avail
 
 
@@ -2733,6 +2794,14 @@ def verify_manifest_data(
                 if isinstance(art, dict):
                     _validate_artifact(f"tools.{tid}.engine_artifacts.{p_key}", art)
 
+        osdi_artifacts = tspec.get("osdi_artifacts", {})
+        if isinstance(osdi_artifacts, dict):
+            for p_key, art in osdi_artifacts.items():
+                if p_key not in platforms:
+                    errors.append(f"tools.{tid}.osdi_artifacts.{p_key}: unknown platform")
+                if isinstance(art, dict):
+                    _validate_artifact(f"tools.{tid}.osdi_artifacts.{p_key}", art)
+
         wheels = tspec.get("python_wheels", {})
         if isinstance(wheels, dict):
             for p_key, py_map in wheels.items():
@@ -2950,7 +3019,7 @@ def render_compatibility_markdown(manifest: Dict[str, Any]) -> str:
         "",
         "## Minimal Engine Packaging Notes",
         "",
-        "- **ngspice (`47`)**: Strips GUI executables, PDF manuals, and example trees. Keeps only the headless simulator binary (`ngspice`), `spinit` scripts, XSPICE code models (`*.cm`), and OSDI compact model plugins (`*.osdi`) (~19 MiB uncompressed on Windows). Linux and macOS Full Offline Bundles compile relocatable minimal headless `ngspice-47` from verified `ngspice-47.tar.gz`.",
+        "- **ngspice (`47`)**: Strips GUI executables, PDF manuals, and example trees. Keeps only the headless simulator binary (`ngspice`), `spinit` scripts, XSPICE code models (`*.cm`), and OSDI compact model plugins (`*.osdi`: 19 bundled on Windows; portable `--target_cpu generic` OSDI 0.4 `psp103`, `psp103_nqs`, `r3_cmc`, `mosvar` plugins installed to `<prefix>/lib/ngspice/` on Linux and macOS with `NGSPICE_OSDI_DIR` exported by the wrapper and `env.*`). Linux and macOS Offline Bundles compile relocatable minimal headless `ngspice-47` from verified `ngspice-47.tar.gz`.",
         "- **`pa-verify` (Headless Physical Verification CLI, runtime `"
         + str(tools.get("pa-verify", {}).get("version", "0.30.14"))
         + "`)**: Read-only DRC/LVS/2.5D-PEX CLI (`pa-verify drc|lvs|pex|self-test|version`) powered by unmodified official zero-dependency PyPI `klayout` wheels (`GPL-3.0-or-later`, 13–28 MiB) plus the auto-tracked Qt-less headless `pv-engine` (`strmrun` + bundled Ruby) encapsulated under `<prefix>/engines/pv-runtime/`. Layout authoring uses Laylark 0.2 (`laylark`); verification engines remain swappable with external tools such as Magic/Netgen or commercial verifiers.",
@@ -3435,16 +3504,23 @@ def run_doctor(
                     f"toa reported {found_sub}/{expected_sub} sub-tools (expected all 9 toa-* binaries in prefix/bin)"
                 )
 
-        if tid == "ngspice" and src == "prefix":
+        if tid == "ngspice":
             spinit = prefix / "share" / "ngspice" / "scripts" / "spinit"
             lib_dir = prefix / "lib" / "ngspice"
             cms = list(lib_dir.glob("*.cm")) if lib_dir.is_dir() else []
-            osdis = list(lib_dir.glob("*.osdi")) if lib_dir.is_dir() else []
-            details["spinit_present"] = spinit.is_file()
-            details["codemodels_count"] = len(cms)
-            details["osdi_count"] = len(osdis)
-            if not spinit.is_file():
-                warnings.append("ngspice installed in prefix without share/ngspice/scripts/spinit")
+            osdi_names = sorted(p.name for p in lib_dir.glob("*.osdi")) if lib_dir.is_dir() else []
+            if src == "prefix":
+                details["spinit_present"] = spinit.is_file()
+                details["codemodels_count"] = len(cms)
+                details["osdi_count"] = len(osdi_names)
+                details["osdi_models"] = osdi_names
+                details["osdi_dir"] = str(lib_dir)
+                if not spinit.is_file():
+                    warnings.append("ngspice installed in prefix without share/ngspice/scripts/spinit")
+            elif osdi_names:
+                details["osdi_count"] = len(osdi_names)
+                details["osdi_models"] = osdi_names
+                details["osdi_dir"] = str(lib_dir)
 
         tools_report[tid] = {
             "status": "ok",
@@ -4039,6 +4115,29 @@ def cmd_install_online(
                     warnings.append(msg)
                     actions.append({"tool": tid, "action": "missing_hint", "note": msg})
                     log_info(f"  [warn] {msg}", quiet)
+
+            osdi_art = (spec.get("osdi_artifacts") or {}).get(plat)
+            if isinstance(osdi_art, dict) and osdi_art.get("url"):
+                actions.append({
+                    "tool": tid,
+                    "action": "download_osdi_plugins",
+                    "url": osdi_art["url"],
+                    "sha256": osdi_art["sha256"],
+                })
+                if not dry_run:
+                    osdi_arc = download_verified(
+                        osdi_art["url"],
+                        osdi_art["sha256"],
+                        cache_dir,
+                        osdi_art["filename"],
+                        quiet=quiet,
+                        expected_size=osdi_art.get("size"),
+                    )
+                    osdi_info = install_ngspice_osdi_archive(osdi_arc, osdi_art["archive_type"], prefix, quiet)
+                    ng_rec = installed_tools.setdefault(tid, {"version": spec["version"], "source": "osdi-only"})
+                    if isinstance(ng_rec, dict):
+                        ng_rec["osdi_models"] = osdi_info["count"]
+                        ng_rec["osdi_plugins"] = {"sha256": osdi_art["sha256"], **osdi_info}
             continue
 
         if spec.get("category") == "viewer":
@@ -4830,6 +4929,34 @@ def cmd_bundle(
                             f"ngspice for {target_platform} was not provided via --local-bin ngspice=<staged-dir>; "
                             "CI should compile ngspice-47.tar.gz and pass --local-bin ngspice=<dir>"
                         )
+
+                osdi_art = (ng_spec.get("osdi_artifacts") or {}).get(target_platform)
+                osdi_info: Optional[Dict[str, Any]] = None
+                if "ngspice-osdi" in local_bins and local_bins["ngspice-osdi"].is_file():
+                    lo_arc = local_bins["ngspice-osdi"]
+                    lo_type = "zip" if lo_arc.name.lower().endswith(".zip") else "tar.gz"
+                    osdi_info = {
+                        "source": "local-bin",
+                        **install_ngspice_osdi_archive(lo_arc, lo_type, stage, quiet),
+                    }
+                elif isinstance(osdi_art, dict) and osdi_art.get("url"):
+                    osdi_arc = download_verified(
+                        osdi_art["url"],
+                        osdi_art["sha256"],
+                        cache_dir,
+                        osdi_art["filename"],
+                        quiet=quiet,
+                        expected_size=osdi_art.get("size"),
+                    )
+                    osdi_info = {
+                        "sha256": osdi_art["sha256"],
+                        **install_ngspice_osdi_archive(osdi_arc, osdi_art["archive_type"], stage, quiet),
+                    }
+                if osdi_info is not None:
+                    ng_entry = bundled_tools.setdefault("ngspice", {"version": ng_spec["version"]})
+                    if isinstance(ng_entry, dict):
+                        ng_entry["osdi_models"] = osdi_info["count"]
+                        ng_entry["osdi_plugins"] = osdi_info
 
                 pv_spec = manifest["tools"]["pa-verify"]
                 plat_wheels = pv_spec.get("python_wheels", {}).get(target_platform, {})

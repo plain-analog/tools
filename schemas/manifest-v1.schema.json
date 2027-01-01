@@ -176,6 +176,7 @@
         "packaging": { "type": "string" },
         "checksums_url": { "type": "string", "pattern": "^https://" },
         "engine_checksums_url": { "type": "string", "pattern": "^https://" },
+        "osdi_checksums_url": { "type": "string", "pattern": "^https://" },
         "local_override_supported": { "type": "boolean" },
         "binaries": {
           "type": "array",
@@ -208,6 +209,10 @@
           "additionalProperties": { "$ref": "#/$defs/downloadArtifact" }
         },
         "engine_artifacts": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/downloadArtifact" }
+        },
+        "osdi_artifacts": {
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/downloadArtifact" }
         },

@@ -1934,5 +1934,214 @@ class ModularToolboxesAndTwoTierBundleTests(unittest.TestCase):
         self.assertEqual(res_arm["skipped_tiers"][0]["tier"], "full")
 
 
+class NgspiceOsdiPluginTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory(prefix="pa-osdi-unit-")
+        self.root = Path(self._td.name).resolve()
+        self.prefix = self.root / "prefix"
+
+    def tearDown(self) -> None:
+        self._td.cleanup()
+
+    def _make_osdi_tar(self, plat: str) -> Path:
+        src = self.root / f"osdi_src_{plat}"
+        (src / "lib" / "ngspice").mkdir(parents=True, exist_ok=True)
+        for name in ("psp103.osdi", "psp103_nqs.osdi", "r3_cmc.osdi", "mosvar.osdi"):
+            (src / "lib" / "ngspice" / name).write_bytes(f"stub-{plat}-{name}\n".encode("utf-8"))
+        (src / "LICENSES-OSDI.txt").write_text("Si2 CMC / Apache-2.0 / ECL-2.0\n", encoding="utf-8")
+        tar_path = self.root / f"ngspice-osdi-v0.4.0-{plat}.tar.gz"
+        with tarfile.open(tar_path, "w:gz") as tf:
+            tf.add(src, arcname=f"ngspice-osdi-v0.4.0-{plat}")
+        return tar_path
+
+    def test_env_scripts_and_unix_wrapper_export_ngspice_osdi_dir(self) -> None:
+        self.assertIn(
+            'export NGSPICE_OSDI_DIR="${NGSPICE_OSDI_DIR:-${PREFIX}/lib/ngspice}"',
+            bootstrap.NGSPICE_UNIX_WRAPPER,
+        )
+        scripts = bootstrap.write_env_scripts(self.prefix)
+        sh_txt = Path(scripts["sh"]).read_text(encoding="utf-8")
+        ps1_txt = Path(scripts["ps1"]).read_text(encoding="utf-8")
+        cmd_txt = Path(scripts["cmd"]).read_text(encoding="utf-8")
+
+        self.assertIn('export NGSPICE_OSDI_DIR="${NGSPICE_OSDI_DIR:-${PLAIN_ANALOG_HOME}/lib/ngspice}"', sh_txt)
+        self.assertIn('if (-not $env:NGSPICE_OSDI_DIR)', ps1_txt)
+        self.assertIn('Join-Path $env:PLAIN_ANALOG_HOME "lib\\ngspice"', ps1_txt)
+        self.assertIn('if not defined NGSPICE_OSDI_DIR set "NGSPICE_OSDI_DIR=%PLAIN_ANALOG_HOME%\\lib\\ngspice"', cmd_txt)
+
+    def test_install_osdi_archive_doctor_reporting_and_manifest_validation(self) -> None:
+        tar_path = self._make_osdi_tar("linux-x86_64")
+        info = bootstrap.install_ngspice_osdi_archive(tar_path, "tar.gz", self.prefix, quiet=True)
+        expected = ["mosvar.osdi", "psp103.osdi", "psp103_nqs.osdi", "r3_cmc.osdi"]
+        self.assertEqual(info["count"], 4)
+        self.assertEqual(info["models"], expected)
+        for name in expected:
+            self.assertTrue((self.prefix / "lib" / "ngspice" / name).is_file())
+        self.assertTrue((self.prefix / "share" / "ngspice" / "LICENSES-OSDI.txt").is_file())
+
+        # Doctor reports osdi_count, osdi_models, osdi_dir for both prefix AND system ngspice
+        manifest = bootstrap.load_manifest(bootstrap.DEFAULT_MANIFEST)
+        skills_idx = bootstrap.load_skills_index()
+        (self.prefix / "share" / "ngspice" / "scripts").mkdir(parents=True, exist_ok=True)
+        (self.prefix / "share" / "ngspice" / "scripts" / "spinit").write_text("unset osdi_enabled\n", encoding="utf-8")
+        for src_kind in ("prefix", "system_path"):
+            with (
+                mock.patch.object(
+                    bootstrap,
+                    "find_tool_binary",
+                    side_effect=lambda b, p, pl, sk=src_kind: (
+                        (p / "bin" / "ngspice", sk) if b == "ngspice" else (None, "none")
+                    ),
+                ),
+                mock.patch.object(bootstrap, "run_cmd", return_value=(0, "ngspice-47", "")),
+            ):
+                rep = bootstrap.run_doctor(manifest, self.prefix, strict=False, skills_index=skills_idx, ignore_skills=True)
+            ng_det = rep["tools"]["ngspice"]["details"]
+            self.assertEqual(ng_det["osdi_count"], 4)
+            self.assertEqual(ng_det["osdi_models"], expected)
+            self.assertEqual(ng_det["osdi_dir"], str(self.prefix / "lib" / "ngspice"))
+            try:
+                import jsonschema  # type: ignore
+
+                schema = json.loads((REPO_ROOT / "schemas" / "doctor-v1.schema.json").read_text(encoding="utf-8"))
+                jsonschema.validate(instance=rep, schema=schema)
+            except ImportError:
+                pass
+
+        # verify_manifest_data validates osdi_artifacts entries and rejects bad digests
+        import copy
+
+        bad_m = copy.deepcopy(manifest)
+        bad_m["tools"]["ngspice"]["osdi_artifacts"] = {
+            "linux-x86_64": {
+                "url": "https://example.invalid/ngspice-osdi.tar.gz",
+                "filename": "ngspice-osdi.tar.gz",
+                "archive_type": "tar.gz",
+                "size": 123,
+                "sha256": "not-a-valid-sha",
+            }
+        }
+        vres = bootstrap.verify_manifest_data(bad_m, skills_index=skills_idx, check_urls=False)
+        self.assertFalse(vres["ok"])
+        self.assertTrue(any("osdi_artifacts.linux-x86_64" in e for e in vres["errors"]))
+
+    def test_online_unix_install_and_bundle_stage_osdi_artifacts(self) -> None:
+        tar_path = self._make_osdi_tar("linux-x86_64")
+        tar_sha = _sha256_bytes(tar_path.read_bytes())
+        tar_url = "https://example.invalid/ngspice-osdi-v0.4.0-linux-x86_64.tar.gz"
+        fake_manifest = {
+            "schema": "plain-analog-tools/1",
+            "distribution": {"name": "plain-analog-tools", "version": "0.1.0"},
+            "platforms": ["linux-x86_64"],
+            "toolboxes": {
+                "plain-core": {"name": "Core", "description": "Core", "required": True, "tools": ["toa"]},
+                "open-sim": {"name": "Sim", "description": "Sim", "required": False, "tools": ["ngspice"]},
+            },
+            "profiles": {
+                "core": {"toolboxes": ["plain-core", "open-sim"], "tools": ["toa", "ngspice"], "pdks": []},
+                "full": {"toolboxes": ["plain-core", "open-sim"], "tools": ["toa", "ngspice"], "pdks": []},
+            },
+            "tools": {
+                "toa": {"status": "upcoming", "version": "0.0.0", "artifacts": {}},
+                "rnl": {"status": "upcoming", "version": "0.0.0", "artifacts": {}},
+                "laylark": {"status": "upcoming", "version": "0.0.0", "artifacts": {}},
+                "seancer": {"status": "upcoming", "version": "0.0.0", "artifacts": {}},
+                "ngspice": {
+                    "name": "ngspice",
+                    "role": "sim",
+                    "category": "open-engine",
+                    "status": "available",
+                    "required": True,
+                    "license": "BSD-3-Clause",
+                    "version": "47",
+                    "artifacts": {"linux-x86_64": {"acquisition": "bundle_or_source_or_system"}},
+                    "osdi_artifacts": {
+                        "linux-x86_64": {
+                            "url": tar_url,
+                            "filename": tar_path.name,
+                            "archive_type": "tar.gz",
+                            "size": tar_path.stat().st_size,
+                            "sha256": tar_sha,
+                        }
+                    },
+                },
+                "pa-verify": {
+                    "status": "available",
+                    "version": "0.30.14",
+                    "python_wheels": {"linux-x86_64": {}},
+                },
+            },
+            "pdks": {},
+        }
+        fake_skills = {"schema": "plain-analog-skills/1", "skills": {}}
+
+        def _fake_dl(url, sha256, cache_dir, filename, quiet=False, expected_size=None):
+            if url == tar_url:
+                return tar_path
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        # 1. Online install on Unix (system ngspice on PATH) installs all 4 .osdi into prefix/lib/ngspice/
+        pfx_on = self.root / "pfx-unix-online"
+        with (
+            mock.patch.object(bootstrap, "detect_platform", return_value="linux-x86_64"),
+            mock.patch.object(bootstrap, "download_verified", side_effect=_fake_dl),
+            mock.patch.object(bootstrap.shutil, "which", return_value="/usr/bin/ngspice"),
+        ):
+            r_on = bootstrap.cmd_install_online(
+                manifest=fake_manifest,
+                skills_index=fake_skills,
+                prefix=pfx_on,
+                profile_name="core",
+                requested_pdks=["none"],
+                local_bins={},
+                local_pdks={},
+                local_skills={},
+                skip_skills=True,
+                skills_targets=["none"],
+                skills_dirs=[],
+                configure_path=False,
+                shell_profile=None,
+                build_ngspice=False,
+                dry_run=False,
+                quiet=True,
+                selected_toolboxes=["plain-core", "open-sim"],
+            )
+        self.assertTrue(r_on["ok"])
+        self.assertEqual(
+            sorted(p.name for p in (pfx_on / "lib" / "ngspice").glob("*.osdi")),
+            ["mosvar.osdi", "psp103.osdi", "psp103_nqs.osdi", "r3_cmc.osdi"],
+        )
+        self.assertTrue((pfx_on / "share" / "ngspice" / "LICENSES-OSDI.txt").is_file())
+
+        # 2. Bundle build on linux-x86_64 stages all 4 .osdi into the -core tarball
+        out_dist = self.root / "dist-unix-osdi"
+        with mock.patch.object(bootstrap, "download_verified", side_effect=_fake_dl):
+            r_bun = bootstrap.cmd_bundle(
+                manifest=fake_manifest,
+                skills_index=fake_skills,
+                target_platform="linux-x86_64",
+                out_dir=out_dist,
+                version_override="0.1.0-osdi",
+                include_engines=True,
+                include_viewers=False,
+                include_skills=False,
+                include_default_pdks=False,
+                include_pdks={},
+                local_bins={},
+                local_skills={},
+                python_tags=None,
+                lite_only=False,
+                quiet=True,
+                tier="core",
+            )
+        core_art = [a for a in r_bun["artifacts"] if a["tier"] == "core"][0]
+        with tarfile.open(core_art["path"], "r:gz") as tf:
+            names = set(tf.getnames())
+        root_p = "plainanalog-tools-0.1.0-osdi-linux-x86_64-core"
+        for name in ("psp103.osdi", "psp103_nqs.osdi", "r3_cmc.osdi", "mosvar.osdi"):
+            self.assertIn(f"{root_p}/lib/ngspice/{name}", names)
+        self.assertIn(f"{root_p}/share/ngspice/LICENSES-OSDI.txt", names)
+
+
 if __name__ == "__main__":
     unittest.main()

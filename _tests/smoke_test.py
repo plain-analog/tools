@@ -217,10 +217,56 @@ def check_ngspice(prefix: Path, env: Dict[str, str]) -> Dict[str, Any]:
         if abs(vmid - 0.5) > 1e-4 or abs(vout - 2.0) > 1e-4:
             return {"name": "ngspice", "status": "fail", "detail": f"unexpected voltages v(mid)={vmid}, v(out)={vout}"}
 
+        osdi_note = ""
+        osdi_dir = prefix / "lib" / "ngspice"
+        core_osdis = ("psp103.osdi", "psp103_nqs.osdi", "r3_cmc.osdi", "mosvar.osdi")
+        if osdi_dir.is_dir() and all((osdi_dir / f).is_file() for f in core_osdis):
+            osdi_env = env.copy()
+            osdi_env["NGSPICE_OSDI_DIR"] = str(osdi_dir.resolve())
+            cir_osdi = Path(td) / "smoke_osdi.cir"
+            cir_osdi.write_text(
+                "* PlainAnalog smoke test: verify OSDI loading via NGSPICE_OSDI_DIR\n"
+                ".model m_psp psp103va type=1\n"
+                ".model m_nqs pspnqs103va type=1\n"
+                ".model m_r3 r3_cmc rsh=100\n"
+                ".model m_mv mosvar\n"
+                "Vdd p_src 0 DC 1.2\n"
+                "R_p p_src d_psp 100\n"
+                "Vg g_all 0 DC 1.2\n"
+                "N_psp d_psp g_all 0 0 m_psp w=2u l=0.13u\n"
+                "R_n p_src d_nqs 100\n"
+                "N_nqs d_nqs g_all 0 0 m_nqs w=2u l=0.13u\n"
+                "Vr r_in 0 DC 1.0\n"
+                "R_ref r_in r_mid 1k\n"
+                "N_r3 r_mid 0 0 0 m_r3 w=1u l=10u\n"
+                "Vmv mv_src 0 DC 0.8\n"
+                "R_mv mv_src mv_g 10k\n"
+                "N_mv mv_g 0 0 m_mv w=2u l=1u\n"
+                ".control\n"
+                "pre_osdi psp103.osdi\n"
+                "pre_osdi psp103_nqs.osdi\n"
+                "pre_osdi r3_cmc.osdi\n"
+                "pre_osdi mosvar.osdi\n"
+                "op\n"
+                "print v(d_psp) v(d_nqs) v(r_mid) v(mv_g)\n"
+                "quit\n"
+                ".endc\n"
+                ".end\n",
+                encoding="utf-8",
+            )
+            rc3, out3, err3 = run_proc([str(exe), "-b", str(cir_osdi)], env=osdi_env, timeout=30)
+            comb3 = f"{out3}\n{err3}"
+            if rc3 != 0 or re.search(r"(?im)^(error|fatal):", comb3) or "couldn't be loaded" in comb3.lower():
+                return {"name": "ngspice", "status": "fail", "detail": f"OSDI smoke failed (rc={rc3}): {(err3 or out3)[-400:]}"}
+            m_r = re.search(r"v\(r_mid\)\s*=\s*([0-9eE+\-.]+)", comb3)
+            if not m_r or not (0.35 < float(m_r.group(1)) < 0.65):
+                return {"name": "ngspice", "status": "fail", "detail": f"OSDI r3_cmc check failed: {comb3[-300:]}"}
+            osdi_note = f"; 4 OSDI plugins verified (v(r_mid)={float(m_r.group(1)):.3f}V)"
+
     return {
         "name": "ngspice",
         "status": "pass",
-        "detail": f"ngspice-{ver_str} batch DC + XSPICE gain verified (v(mid)={vmid:.3f}V, v(out)={vout:.3f}V)",
+        "detail": f"ngspice-{ver_str} batch DC + XSPICE gain verified (v(mid)={vmid:.3f}V, v(out)={vout:.3f}V){osdi_note}",
     }
 
 

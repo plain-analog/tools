@@ -54,10 +54,36 @@ file-format, or standalone Python module boundaries without relicensing them.
     - `libomp140.x86_64.dll` (Microsoft Visual C++ / LLVM OpenMP runtime)
     - `sndfile.dll` (libsndfile, LGPL-2.1-or-later — dynamically linked)
     - `samplerate.dll` (libsamplerate, BSD-2-Clause — dynamically linked)
-  - Bundled OSDI compact models (BSIM, PSP, HICUM, VBIC, EKV, ASM-HEMT, etc.)
-    retain their respective upstream open-source licenses as distributed by
-    ngspice.
-  - Full upstream source code is available from:
+  - Bundled OSDI compact models (Windows `ngspice-47_64.7z` plus Unix
+    `ngspice-osdi-v0.4.0` plugins `psp103.osdi`, `psp103_nqs.osdi`,
+    `r3_cmc.osdi`, and `mosvar.osdi` compiled from `IHP-GmbH/IHP-Open-PDK`
+    `v.0.4.0` Verilog-A sources via OpenVAF-Reloaded `v24.0.2mob`) retain
+    their respective upstream open-source licenses:
+    - **PSP103 & PSP103_NQS** (Version 103.8.2 / JUNCAP 200.6.2): Silicon
+      Integration Initiative (Si2) Compact Model Coalition In-Code Statement
+      (Copyright NXP Semiconductors, Delft University of Technology, and
+      CEA-Leti). Perpetual, irrevocable, worldwide, non-exclusive,
+      royalty-free license to modify, copy, and redistribute in source and
+      binary form, provided users do not charge for the model code itself,
+      acknowledge NXP/TU Delft/CEA in product documentation, and retain the
+      copyright notice, disclaimer, and list of conditions. Software is
+      provided "as is" without warranty.
+    - **R3_CMC** (Version 1.1.2): Apache License 2.0 (Copyright 2025 IHP Open
+      PDK Authors) incorporating original R3_CMC code (Copyright 2023 Silicon
+      Integration Initiative, Inc.) under Educational Community License,
+      Version 2.0 (`ECL-2.0`, https://opensource.org/licenses/ECL-2.0).
+    - **MOSVAR** (Version 1.3.0): Silicon Integration Initiative (Si2) /
+      Arizona State University / Freescale Semiconductor In-Code Statement
+      (Copyright 2008 ASU and Freescale Semiconductor; Copyright 2015 Si2).
+      Perpetual, irrevocable, worldwide, non-exclusive, royalty-free license
+      to modify, copy, and redistribute, provided users do not charge for the
+      code itself, acknowledge the developers in product documentation, obey
+      applicable export regulations, and reproduce the copyright notice.
+      Software is provided "as is" without warranty.
+    - Full verbatim notices for the Unix OSDI plugin archives are also
+      shipped in `LICENSES-OSDI.txt` inside each `ngspice-osdi-v*.tar.gz`
+      archive and installed to `<prefix>/share/ngspice/LICENSES-OSDI.txt`.
+  - Full upstream ngspice source code is available from:
     https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/ngspice-47.tar.gz
 
 ## 6. KLayout Runtime Wheels & Headless `pv-engine` (Backing `pa-verify`)

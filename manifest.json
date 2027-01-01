@@ -648,7 +648,38 @@
           "system_install_hint": "brew install ngspice  # or download the PlainAnalog macOS x86_64 Full Offline Bundle"
         }
       },
-      "notes": "Windows online install downloads and strips ngspice-47_64.7z to ~19 MiB (requires 7z or py7zr; the Full Offline Bundle repackages it as a plain .zip with zero extra decompressors). Linux and macOS Full Offline Bundles include a precompiled minimal headless ngspice-47 built from verified ngspice-47.tar.gz."
+      "osdi_checksums_url": "https://github.com/plain-analog/tools/releases/download/ngspice-osdi-v0.4.0/SHA256SUMS",
+      "osdi_artifacts": {
+        "linux-x86_64": {
+          "url": "https://github.com/plain-analog/tools/releases/download/ngspice-osdi-v0.4.0/ngspice-osdi-v0.4.0-linux-x86_64.tar.gz",
+          "filename": "ngspice-osdi-v0.4.0-linux-x86_64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 758106,
+          "sha256": "2cd93939c9ad5af64ffc890a82666b62fb5d6d5c23af303685a5c1e86eb7aded"
+        },
+        "linux-aarch64": {
+          "url": "https://github.com/plain-analog/tools/releases/download/ngspice-osdi-v0.4.0/ngspice-osdi-v0.4.0-linux-aarch64.tar.gz",
+          "filename": "ngspice-osdi-v0.4.0-linux-aarch64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 634944,
+          "sha256": "ca6afff32293cbd8624859ab680b59eba9b4e61c15306966d357379eb8baa3b3"
+        },
+        "macos-arm64": {
+          "url": "https://github.com/plain-analog/tools/releases/download/ngspice-osdi-v0.4.0/ngspice-osdi-v0.4.0-macos-arm64.tar.gz",
+          "filename": "ngspice-osdi-v0.4.0-macos-arm64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 561526,
+          "sha256": "3e6c1afec0e2cd593190621fe1dd70f61d46b72dc0926474dd45f8b517d0803a"
+        },
+        "macos-x86_64": {
+          "url": "https://github.com/plain-analog/tools/releases/download/ngspice-osdi-v0.4.0/ngspice-osdi-v0.4.0-macos-x86_64.tar.gz",
+          "filename": "ngspice-osdi-v0.4.0-macos-x86_64.tar.gz",
+          "archive_type": "tar.gz",
+          "size": 691518,
+          "sha256": "10b66ae2bdb714e8c8fa6f3c7144e4ab8b12e11aae57b55fbe3c4a09555ac289"
+        }
+      },
+      "notes": "Windows online install downloads and strips ngspice-47_64.7z to ~19 MiB (including 19 OSDI plugins; requires 7z or py7zr). Linux and macOS installs and Offline Bundles include portable (--target_cpu generic) OSDI 0.4 plugins (psp103, psp103_nqs, r3_cmc, mosvar) from ngspice-osdi-v0.4.0 under <prefix>/lib/ngspice/ with NGSPICE_OSDI_DIR exported automatically."
     },
     "pa-verify": {
       "name": "pa-verify (Headless Physical Verification CLI)",

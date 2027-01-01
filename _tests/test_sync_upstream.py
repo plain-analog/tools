@@ -570,6 +570,7 @@ class SyncUpstreamTests(unittest.TestCase):
             {"tag_name": "v0.2.0", "draft": False, "published_at": "2026-12-25T00:00:00Z"},
             {"tag_name": "pv-engine-v0.30.14", "draft": False, "published_at": "2026-12-21T01:00:00Z"},
             {"tag_name": "pv-engine-v0.30.15", "draft": False, "published_at": "2026-12-26T01:00:00Z"},
+            {"tag_name": "ngspice-osdi-v0.4.0", "draft": False, "published_at": "2027-01-01T13:45:00Z"},
             {"tag_name": "v0.1.0-20261201", "draft": True, "published_at": ""},
             {"tag_name": "custom-preview", "draft": False, "published_at": "2026-12-21T00:00:00Z"},
             {"tag_name": "v0.1.0-20261220", "draft": False, "published_at": "2026-12-20T03:00:00Z"},
@@ -589,7 +590,15 @@ class SyncUpstreamTests(unittest.TestCase):
         )
         self.assertEqual(
             set(plan["preserved_non_rolling"]),
-            {"v0.1.0", "v0.2.0", "pv-engine-v0.30.14", "pv-engine-v0.30.15", "v0.1.0-20261201", "custom-preview"},
+            {
+                "v0.1.0",
+                "v0.2.0",
+                "pv-engine-v0.30.14",
+                "pv-engine-v0.30.15",
+                "ngspice-osdi-v0.4.0",
+                "v0.1.0-20261201",
+                "custom-preview",
+            },
         )
 
         # Explicitly protected tag is never marked for deletion even if older than keep window
