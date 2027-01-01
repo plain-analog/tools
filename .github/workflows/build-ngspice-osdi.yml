@@ -1,0 +1,431 @@
+name: Build ngspice OSDI Compact Model Plugins
+
+on:
+  workflow_dispatch:
+    inputs:
+      osdi_version:
+        description: "Release version suffix (publishes permanent tag ngspice-osdi-v<ver>)"
+        type: string
+        required: false
+        default: "0.4.0"
+      ihp_pdk_tag:
+        description: "Pinned IHP-GmbH/IHP-Open-PDK tag providing Verilog-A sources"
+        type: string
+        required: false
+        default: "v.0.4.0"
+      openvaf_tag:
+        description: "Pinned OpenVAF/OpenVAF-Reloaded tag (v24.0.2mob emits OSDI 0.4)"
+        type: string
+        required: false
+        default: "v24.0.2mob"
+      ngspice_bundle_tag:
+        description: "Published plain-analog/tools release tag providing real headless ngspice-47 for smoke testing"
+        type: string
+        required: false
+        default: "v0.1.0-20270101"
+      dry_run:
+        description: "Compile and smoke-test all 4 Unix platforms without publishing a GitHub Release"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: build-ngspice-osdi
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      should_publish: ${{ steps.prep.outputs.should_publish }}
+      osdi_version: ${{ steps.prep.outputs.osdi_version }}
+      osdi_tag: ${{ steps.prep.outputs.osdi_tag }}
+      ihp_pdk_tag: ${{ steps.prep.outputs.ihp_pdk_tag }}
+      openvaf_tag: ${{ steps.prep.outputs.openvaf_tag }}
+      ngspice_bundle_tag: ${{ steps.prep.outputs.ngspice_bundle_tag }}
+      source_url: ${{ steps.prep.outputs.source_url }}
+      source_sha256: ${{ steps.prep.outputs.source_sha256 }}
+      source_size: ${{ steps.prep.outputs.source_size }}
+    steps:
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve pinned source archive digest and check target release tag
+        id: prep
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_SLUG: ${{ github.repository }}
+          INPUT_VER: ${{ inputs.osdi_version }}
+          INPUT_IHP_TAG: ${{ inputs.ihp_pdk_tag }}
+          INPUT_OV_TAG: ${{ inputs.openvaf_tag }}
+          INPUT_NG_TAG: ${{ inputs.ngspice_bundle_tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, re, urllib.error, urllib.request
+
+          ver = os.environ["INPUT_VER"].strip().lstrip("v")
+          if not re.match(r"^\d+\.\d+\.\d+$", ver):
+              raise SystemExit(f"Invalid osdi_version: {ver!r}")
+          ihp_tag = os.environ["INPUT_IHP_TAG"].strip()
+          ov_tag = os.environ["INPUT_OV_TAG"].strip()
+          ng_tag = os.environ["INPUT_NG_TAG"].strip()
+          dry_run = os.environ.get("INPUT_DRY_RUN") == "true"
+          repo_slug = os.environ["REPO_SLUG"]
+          token = os.environ.get("GH_TOKEN", "")
+          osdi_tag = f"ngspice-osdi-v{ver}"
+
+          headers = {"User-Agent": "plain-analog-osdi-ci/1", "Accept": "application/vnd.github+json"}
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          already_published = False
+          try:
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo_slug}/releases/tags/{osdi_tag}",
+                  headers=headers,
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  json.loads(resp.read().decode("utf-8"))
+              already_published = True
+          except urllib.error.HTTPError as exc:
+              if exc.code != 404:
+                  raise
+
+          if already_published and not dry_run:
+              raise SystemExit(f"Release {osdi_tag} already exists on {repo_slug}; bump osdi_version or use dry_run=true.")
+
+          source_url = f"https://github.com/IHP-GmbH/IHP-Open-PDK/archive/refs/tags/{ihp_tag}.tar.gz"
+          h = hashlib.sha256()
+          source_size = 0
+          req = urllib.request.Request(source_url, headers={"User-Agent": "plain-analog-osdi-ci/1"})
+          with urllib.request.urlopen(req, timeout=180) as resp:
+              while True:
+                  chunk = resp.read(262144)
+                  if not chunk:
+                      break
+                  h.update(chunk)
+                  source_size += len(chunk)
+          source_sha256 = h.hexdigest()
+
+          should_publish = (not dry_run) and (not already_published)
+          summary = [
+              "## ngspice OSDI Plugins Build Plan",
+              "",
+              f"- **Target Tag**: `{osdi_tag}` (`publish={str(should_publish).lower()}`)",
+              f"- **Verilog-A Source**: `IHP-GmbH/IHP-Open-PDK` `{ihp_tag}` (`{source_size}` bytes, `sha256:{source_sha256}`)",
+              f"- **Compiler**: `OpenVAF/OpenVAF-Reloaded` `{ov_tag}` (`-D__NGSPICE__ --target_cpu generic`)",
+              f"- **Smoke-Test ngspice**: `plain-analog/tools` `{ng_tag}` `-core`",
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write("\n".join(summary) + "\n")
+          print("\n".join(summary))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"should_publish={'true' if should_publish else 'false'}\n")
+              fh.write(f"osdi_version={ver}\n")
+              fh.write(f"osdi_tag={osdi_tag}\n")
+              fh.write(f"ihp_pdk_tag={ihp_tag}\n")
+              fh.write(f"openvaf_tag={ov_tag}\n")
+              fh.write(f"ngspice_bundle_tag={ng_tag}\n")
+              fh.write(f"source_url={source_url}\n")
+              fh.write(f"source_sha256={source_sha256}\n")
+              fh.write(f"source_size={source_size}\n")
+          PY
+
+  build-osdi:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            ov_asset: openvaf-r-v24.0.2mob-linux-x86_64.tar.gz
+            ov_sha256: b12b7b1726d103e18c2588c3a1f91f8475cf03df8a3bde14d919797d221e3110
+          - platform: linux-aarch64
+            os: ubuntu-24.04-arm
+            ov_asset: ""
+            ov_sha256: ""
+          - platform: macos-arm64
+            os: macos-15
+            ov_asset: openvaf-r-v24.0.2mob-macos-aarch64.tar.gz
+            ov_sha256: 022d5659257239af98f5e8ee59e2fe4403e1b2e694a06461152d5251c0ad0196
+          - platform: macos-x86_64
+            os: macos-15-intel
+            ov_asset: openvaf-r-v24.0.2mob-macos-x86_64.tar.gz
+            ov_sha256: 25df00f3fbf7478b77eebe11ae2e4bc5c929001a3428e221ef87a6b705e94c0a
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download and verify IHP-Open-PDK Verilog-A sources
+        shell: bash
+        env:
+          SRC_URL: ${{ needs.prepare.outputs.source_url }}
+          SRC_SHA256: ${{ needs.prepare.outputs.source_sha256 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, os, pathlib, tarfile, urllib.request
+
+          rtmp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          arc = rtmp / "ihp-open-pdk.tar.gz"
+          req = urllib.request.Request(os.environ["SRC_URL"], headers={"User-Agent": "plain-analog-osdi-ci/1"})
+          h = hashlib.sha256()
+          with urllib.request.urlopen(req, timeout=180) as resp, arc.open("wb") as out:
+              while True:
+                  chunk = resp.read(262144)
+                  if not chunk:
+                      break
+                  out.write(chunk)
+                  h.update(chunk)
+          actual = h.hexdigest()
+          expected = os.environ["SRC_SHA256"].lower()
+          if actual != expected:
+              raise SystemExit(f"SHA-256 mismatch for IHP source: expected {expected}, got {actual}")
+
+          dest = rtmp / "va-src"
+          dest.mkdir(parents=True, exist_ok=True)
+          keep_sub = (
+              "/ihp-sg13g2/libs.tech/verilog-a/psp103/",
+              "/ihp-sg13g2/libs.tech/verilog-a/r3_cmc/",
+              "/ihp-sg13g2/libs.tech/verilog-a/mosvar/",
+          )
+          extracted = 0
+          with tarfile.open(arc, "r:gz") as tf:
+              for m in tf.getmembers():
+                  if not m.isfile():
+                      continue
+                  if any(k in m.name for k in keep_sub):
+                      rel = m.name.split("/ihp-sg13g2/libs.tech/verilog-a/", 1)[1]
+                      target = (dest / rel).resolve()
+                      if dest.resolve() not in target.parents:
+                          raise SystemExit(f"Unsafe path in tar: {m.name}")
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with tf.extractfile(m) as src, target.open("wb") as dst:
+                          dst.write(src.read())
+                      extracted += 1
+          assert extracted > 0, "No Verilog-A files extracted from IHP-Open-PDK archive"
+          print(f"Verified and extracted {extracted} Verilog-A source files to {dest}")
+          PY
+
+      - name: Install prebuilt OpenVAF-Reloaded (${{ matrix.platform }})
+        if: matrix.ov_asset != ''
+        shell: bash
+        env:
+          OV_TAG: ${{ needs.prepare.outputs.openvaf_tag }}
+          OV_ASSET: ${{ matrix.ov_asset }}
+          OV_SHA256: ${{ matrix.ov_sha256 }}
+          TARGET_PLAT: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          if [ "${TARGET_PLAT}" = "linux-x86_64" ]; then
+            sudo apt-get update
+            sudo apt-get install -y libllvm18
+          fi
+          URL="https://github.com/OpenVAF/OpenVAF-Reloaded/releases/download/${OV_TAG}/${OV_ASSET}"
+          ARC="${RUNNER_TEMP}/${OV_ASSET}"
+          curl -fLsS --retry 3 -o "${ARC}" "${URL}"
+          python3 - "${ARC}" "${OV_SHA256}" <<'PY'
+          import hashlib, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          exp = sys.argv[2].lower()
+          got = hashlib.sha256(p.read_bytes()).hexdigest()
+          if got != exp:
+              raise SystemExit(f"OpenVAF SHA-256 mismatch: expected {exp}, got {got}")
+          print(f"Verified {p.name} sha256={got[:16]}...")
+          PY
+          OV_DIR="${RUNNER_TEMP}/openvaf-prebuilt"
+          mkdir -p "${OV_DIR}"
+          tar -xzf "${ARC}" -C "${OV_DIR}"
+          OV_BIN="$(find "${OV_DIR}" -type f -name 'openvaf-r' | head -n 1)"
+          test -n "${OV_BIN}"
+          chmod +x "${OV_BIN}"
+          if [[ "${TARGET_PLAT}" == macos-* ]]; then
+            xattr -dr com.apple.quarantine "${OV_DIR}" 2>/dev/null || true
+          fi
+          "${OV_BIN}" --version
+          echo "OPENVAF_BIN=${OV_BIN}" >> "${GITHUB_ENV}"
+
+      - name: Set up Rust toolchain (linux-aarch64 OpenVAF build)
+        if: matrix.ov_asset == ''
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build OpenVAF-Reloaded natively (linux-aarch64, LLVM 18)
+        if: matrix.ov_asset == ''
+        shell: bash
+        env:
+          OV_TAG: ${{ needs.prepare.outputs.openvaf_tag }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential llvm-dev libclang-dev clang
+          export LLVM_SYS_181_PREFIX=/usr/lib/llvm-18
+          export PATH="/usr/lib/llvm-18/bin:${PATH}"
+          OV_SRC="${RUNNER_TEMP}/openvaf-src"
+          git clone --depth 1 --branch "${OV_TAG}" --recurse-submodules https://github.com/OpenVAF/OpenVAF-Reloaded.git "${OV_SRC}"
+          cargo build --manifest-path "${OV_SRC}/Cargo.toml" --release --package openvaf-driver --no-default-features --features llvm18
+          OV_BIN="${OV_SRC}/target/release/openvaf-r"
+          "${OV_BIN}" --version
+          echo "OPENVAF_BIN=${OV_BIN}" >> "${GITHUB_ENV}"
+
+      - name: Compile 4 IHP OSDI plugins and stage archive (${{ matrix.platform }})
+        shell: bash
+        env:
+          OSDI_VER: ${{ needs.prepare.outputs.osdi_version }}
+          IHP_TAG: ${{ needs.prepare.outputs.ihp_pdk_tag }}
+          OV_TAG: ${{ needs.prepare.outputs.openvaf_tag }}
+          SRC_URL: ${{ needs.prepare.outputs.source_url }}
+          SRC_SHA256: ${{ needs.prepare.outputs.source_sha256 }}
+          TARGET_PLAT: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          python3 scripts/stage_ngspice_osdi.py build \
+            --platform "${TARGET_PLAT}" \
+            --version "${OSDI_VER}" \
+            --va-root "${RUNNER_TEMP}/va-src" \
+            --openvaf "${OPENVAF_BIN}" \
+            --ihp-tag "${IHP_TAG}" \
+            --openvaf-tag "${OV_TAG}" \
+            --source-url "${SRC_URL}" \
+            --source-sha256 "${SRC_SHA256}" \
+            --out "dist/${TARGET_PLAT}"
+
+      - name: Smoke-test all 4 compiled .osdi plugins with real published ngspice-47
+        shell: bash
+        env:
+          OSDI_VER: ${{ needs.prepare.outputs.osdi_version }}
+          NG_TAG: ${{ needs.prepare.outputs.ngspice_bundle_tag }}
+          TARGET_PLAT: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          NG_VER="${NG_TAG#v}"
+          BUNDLE_NAME="plainanalog-tools-${NG_VER}-${TARGET_PLAT}-core.tar.gz"
+          BUNDLE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${NG_TAG}/${BUNDLE_NAME}"
+          NG_ARC="${RUNNER_TEMP}/${BUNDLE_NAME}"
+          NG_PFX="${RUNNER_TEMP}/ngspice-smoke-pfx"
+          mkdir -p "${NG_PFX}"
+          curl -fLsS --retry 3 -o "${NG_ARC}" "${BUNDLE_URL}"
+          tar -xzf "${NG_ARC}" -C "${NG_PFX}" --strip-components=1 \
+            "plainanalog-tools-${NG_VER}-${TARGET_PLAT}-core/bin/ngspice" \
+            "plainanalog-tools-${NG_VER}-${TARGET_PLAT}-core/lib/ngspice" \
+            "plainanalog-tools-${NG_VER}-${TARGET_PLAT}-core/share/ngspice"
+          python3 - "${NG_PFX}" <<'PY'
+          import pathlib, sys, bootstrap
+          bootstrap.relocate_ngspice_unix(pathlib.Path(sys.argv[1]))
+          PY
+          "${NG_PFX}/bin/ngspice" --version
+          ARCHIVE="dist/${TARGET_PLAT}/ngspice-osdi-v${OSDI_VER}-${TARGET_PLAT}.tar.gz"
+          python3 scripts/stage_ngspice_osdi.py smoke-test \
+            --ngspice "${NG_PFX}/bin/ngspice" \
+            --archive "${ARCHIVE}"
+
+      - name: Upload ngspice-osdi platform archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ngspice-osdi-${{ matrix.platform }}
+          path: dist/${{ matrix.platform }}/ngspice-osdi-v*.tar.gz
+
+  publish-osdi:
+    needs: [prepare, build-osdi]
+    if: needs.prepare.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download all 4 platform OSDI archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ngspice-osdi-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd release-assets
+          rm -f SHA256SUMS SHA256SUMS.sigstore.json
+          sha256sum ngspice-osdi-v*.tar.gz | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Keyless-sign and verify SHA256SUMS (Sigstore OIDC)
+        run: |
+          set -euo pipefail
+          cd release-assets
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob \
+            --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/build-ngspice-osdi\\.yml@" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            SHA256SUMS
+
+      - name: Generate GitHub SLSA Build Provenance Attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/ngspice-osdi-v*.tar.gz
+            release-assets/SHA256SUMS
+
+      - name: Publish ngspice-osdi GitHub Release (not marked latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OSDI_VER: ${{ needs.prepare.outputs.osdi_version }}
+          OSDI_TAG: ${{ needs.prepare.outputs.osdi_tag }}
+          IHP_TAG: ${{ needs.prepare.outputs.ihp_pdk_tag }}
+          OV_TAG: ${{ needs.prepare.outputs.openvaf_tag }}
+          SRC_URL: ${{ needs.prepare.outputs.source_url }}
+          SRC_SHA256: ${{ needs.prepare.outputs.source_sha256 }}
+          SRC_SIZE: ${{ needs.prepare.outputs.source_size }}
+        run: |
+          set -euo pipefail
+          cat > "${RUNNER_TEMP}/osdi-notes.md" <<EOF
+          # PlainAnalog ngspice OSDI Compact Model Plugins (\`${OSDI_TAG}\`)
+
+          Prebuilt, portable (\`--target_cpu generic\`) OSDI 0.4 compact model plugins for Linux (\`x86_64\`, \`aarch64\`) and macOS (\`arm64\`, \`x86_64\`):
+          - \`psp103.osdi\` (PSP 103.8.2 MOSFET)
+          - \`psp103_nqs.osdi\` (PSP 103.8.2 NQS MOSFET)
+          - \`r3_cmc.osdi\` (CMC R3 1.1.2 3-terminal resistor)
+          - \`mosvar.osdi\` (MOSVAR 1.3.0 MOS varactor)
+
+          *(Windows \`x86_64\` already ships these 4 plugins inside upstream \`ngspice-47_64.7z\`.)*
+
+          ## Upstream Source & Licensing
+          - **Verilog-A Source**: \`IHP-GmbH/IHP-Open-PDK\` \`${IHP_TAG}\` (\`ihp-sg13g2/libs.tech/verilog-a/\`)
+          - **Source Archive**: ${SRC_URL} (\`${SRC_SIZE}\` bytes, \`sha256:${SRC_SHA256}\`)
+          - **Compiler**: \`OpenVAF/OpenVAF-Reloaded\` \`${OV_TAG}\` (\`-D__NGSPICE__ --target_cpu generic\`, OSDI 0.4 ABI, smoke-tested against PlainAnalog headless \`ngspice-47\`)
+          - **Licenses**: Si2 CMC In-Code Statement (\`psp103\`, \`psp103_nqs\`, \`mosvar\`), Apache-2.0 & ECL-2.0 (\`r3_cmc\`). Full notices are bundled in \`LICENSES-OSDI.txt\` inside each archive.
+
+          ## Cryptographic Verification
+          \`\`\`bash
+          sha256sum -c --ignore-missing SHA256SUMS
+          cosign verify-blob \\
+            --bundle SHA256SUMS.sigstore.json \\
+            --certificate-identity-regexp '^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/build-ngspice-osdi\\.yml@' \\
+            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \\
+            SHA256SUMS
+          gh attestation verify ngspice-osdi-v${OSDI_VER}-<platform>.tar.gz --repo ${GITHUB_REPOSITORY}
+          \`\`\`
+          EOF
+          gh release create "${OSDI_TAG}" release-assets/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "PlainAnalog ngspice OSDI Plugins (${OSDI_TAG})" \
+            --notes-file "${RUNNER_TEMP}/osdi-notes.md" \
+            --latest=false
