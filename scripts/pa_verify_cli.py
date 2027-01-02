@@ -908,15 +908,17 @@ def _emit_pex_spice(
         subckt_header_end = -1
         subckt_end = -1
         subckt_ports: List[str] = []
+        subckt_name = top_name
         target_lo = top_name.lower()
 
         # Locate matching .subckt (prefer matching top_name, fallback to first .subckt)
-        first_subckt: Optional[Tuple[int, int, int, List[str]]] = None
+        first_subckt: Optional[Tuple[int, int, int, List[str], str]] = None
         i = 0
         while i < len(raw_lines):
             toks = raw_lines[i].strip().split()
             if toks and toks[0].lower() == ".subckt" and len(toks) >= 2:
-                sname = toks[1].lower()
+                sname_raw = toks[1]
+                sname = sname_raw.lower()
                 ports = [t for t in toks[2:] if "=" not in t]
                 hdr_end = i
                 while hdr_end + 1 < len(raw_lines) and raw_lines[hdr_end + 1].lstrip().startswith("+"):
@@ -930,16 +932,22 @@ def _emit_pex_spice(
                         break
                     j += 1
                 if first_subckt is None:
-                    first_subckt = (i, hdr_end, j, ports)
+                    first_subckt = (i, hdr_end, j, ports, sname_raw)
                 if sname == target_lo:
-                    subckt_start, subckt_header_end, subckt_end, subckt_ports = i, hdr_end, j, ports
+                    subckt_start, subckt_header_end, subckt_end, subckt_ports, subckt_name = (
+                        i,
+                        hdr_end,
+                        j,
+                        ports,
+                        sname_raw,
+                    )
                     break
                 i = j + 1
                 continue
             i += 1
 
         if subckt_start < 0 and first_subckt is not None:
-            subckt_start, subckt_header_end, subckt_end, subckt_ports = first_subckt
+            subckt_start, subckt_header_end, subckt_end, subckt_ports, subckt_name = first_subckt
 
         if subckt_start < 0:
             raise ValueError(f"No .subckt definition found in schematic {schematic_path}")
@@ -1045,6 +1053,7 @@ def _emit_pex_spice(
                 body_lines = rewired_body
 
         # Emit grounded capacitors (omitting unattached synthetic n_pex_* islands to prevent floating singular matrices)
+        gnd_caps_emitted = 0
         for net_name in sorted(gnd_caps_fF.keys()):
             c_val = gnd_caps_fF[net_name]
             if c_val <= 1e-6 or net_name.lower() == sub_lo:
@@ -1060,8 +1069,10 @@ def _emit_pex_spice(
                 int_node = split_nets[net_name.lower()]
                 cap_lines.append(f"C_pex_gnd_{sid}_a {mapped} {sch_sub} {_format_spice_cap_fF(half)}")
                 cap_lines.append(f"C_pex_gnd_{sid}_b {int_node} {sch_sub} {_format_spice_cap_fF(half)}")
+                gnd_caps_emitted += 2
             else:
                 cap_lines.append(f"C_pex_gnd_{sid} {mapped} {sch_sub} {_format_spice_cap_fF(c_val)}")
+                gnd_caps_emitted += 1
 
         for (n1, n2) in sorted(ovl_caps_fF.keys()):
             c_val = ovl_caps_fF[(n1, n2)]
@@ -1100,6 +1111,7 @@ def _emit_pex_spice(
             )
 
         pex_notes: List[str] = []
+        pex_warnings: List[str] = []
         if stripped_rnl_count > 0:
             pex_notes.append(
                 f"* [pa-verify pex] stripped {stripped_rnl_count} schematic RNL comment line(s) from extracted netlist"
@@ -1110,6 +1122,19 @@ def _emit_pex_spice(
                 f"(total C={round(omitted_cap_fF, 4):.6g} fF, R={round(omitted_res_ohm, 4):.6g} ohm) "
                 "not matched to schematic nets"
             )
+        if (
+            gnd_caps_emitted > 0
+            and sub_lo not in sch_net_map
+            and sub_lo not in port_set_lo
+            and sub_lo not in {"0", "gnd", "gnd!"}
+        ):
+            sub_warn = (
+                f"substrate_net '{substrate_net}' is not referenced in schematic subcircuit '{subckt_name}'; "
+                f"tie it in the testbench (e.g. .global {substrate_net} and Vsub {substrate_net} 0 0) "
+                "or override substrate_net via --stack to avoid a floating node."
+            )
+            pex_notes.append(f"* NOTE: {sub_warn}")
+            pex_warnings.append(sub_warn)
 
         pex_block = [
             "* --- PlainAnalog pa-verify pex (2.5D) ---",
@@ -1133,6 +1158,7 @@ def _emit_pex_spice(
             "omitted_cap_fF": round(omitted_cap_fF, 4),
             "omitted_res_ohm": round(omitted_res_ohm, 4),
             "stripped_rnl_lines": stripped_rnl_count,
+            "warnings": pex_warnings,
         }
 
     # Standalone parasitic subcircuit output (when --schematic is omitted)
@@ -1201,6 +1227,7 @@ def _emit_pex_spice(
         "omitted_cap_fF": 0.0,
         "omitted_res_ohm": 0.0,
         "stripped_rnl_lines": 0,
+        "warnings": [],
     }
 
 
@@ -1599,6 +1626,7 @@ def run_pex_extraction(
         "omitted_cap_fF": emit_info["omitted_cap_fF"],
         "omitted_res_ohm": emit_info["omitted_res_ohm"],
         "stripped_rnl_lines": emit_info["stripped_rnl_lines"],
+        "warnings": list(emit_info.get("warnings") or []),
         "per_net_cap_fF": per_net_cap_rounded,
         "per_net_res_ohm": {k: net_res_ohm[k] for k in sorted(net_res_ohm)},
         "out_file": str(out_path.resolve()),
@@ -2023,6 +2051,8 @@ def _cmd_pex(
             f"nets={result['nets_extracted']} C_total={result['total_cap_fF']} fF "
             f"caps={result['capacitors_count']} res={result['resistors_count']} -> {result['out_file']}"
         )
+        for warn in result.get("warnings") or []:
+            print(f"pa-verify pex [NOTE] {warn}", file=sys.stderr)
     return 0
 
 

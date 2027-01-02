@@ -4,12 +4,12 @@
     "name": "plain-analog-tools",
     "version": "0.1.0",
     "channel": "stable",
-    "updated_at": "2027-01-01",
+    "updated_at": "2027-01-02",
     "default_prefix": "~/.plain-analog",
     "repository": "https://github.com/plain-analog/tools",
     "license": "MIT",
-    "build_date": "2027-01-01",
-    "release_tag": "v0.1.0-20270101.4"
+    "build_date": "2027-01-02",
+    "release_tag": "v0.1.0-20270102"
   },
   "platforms": [
     "windows-x86_64",
@@ -992,16 +992,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.4.0",
-      "release_tag": "v0.4.0",
+      "version": "0.5.0",
+      "release_tag": "v0.5.0",
       "local_override_supported": true,
       "notes": "Default reference synthetic PDK (ted-team/openpdk, MIT) included in the minimal profile and Full Offline Bundles. Override with a local checkout via --local-pdk mock180=/path/to/pdks/mock180.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.4.0/mock180-0.4.0-complete.tar.gz",
-        "filename": "mock180-0.4.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.5.0/mock180-0.5.0-complete.tar.gz",
+        "filename": "mock180-0.5.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 85345,
-        "sha256": "41ab4e0abeda58e029dc5006bcd7b7f402a6b3300c17ca71dd1661763a665fc0"
+        "size": 408801,
+        "sha256": "d9d944fd5534e1cbd9d32fccaa0809457e4c345f9674db030871fff41cfd31e3"
       }
     },
     "mock130": {
@@ -1013,16 +1013,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.4.0",
-      "release_tag": "v0.4.0",
+      "version": "0.5.0",
+      "release_tag": "v0.5.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 130 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock130 or override with --local-pdk mock130=/path/to/pdks/mock130.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.4.0/mock130-0.4.0-complete.tar.gz",
-        "filename": "mock130-0.4.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.5.0/mock130-0.5.0-complete.tar.gz",
+        "filename": "mock130-0.5.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 84376,
-        "sha256": "f48e57fd2d75c89738fb2deca82aa83df81b364c35ceafc9b4cc35c35bd66a10"
+        "size": 399095,
+        "sha256": "30c9c3acb5c12f9fd4b14b7bf6064fc287a510f45517dcdb560a586895b43578"
       }
     },
     "mock90": {
@@ -1034,16 +1034,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.4.0",
-      "release_tag": "v0.4.0",
+      "version": "0.5.0",
+      "release_tag": "v0.5.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 90 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock90 or override with --local-pdk mock90=/path/to/pdks/mock90.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.4.0/mock90-0.4.0-complete.tar.gz",
-        "filename": "mock90-0.4.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.5.0/mock90-0.5.0-complete.tar.gz",
+        "filename": "mock90-0.5.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 86898,
-        "sha256": "ecc5f32aaef82ef34e8b1f825339c2ae616d2c2c7173e21b18dcb989d3331427"
+        "size": 393598,
+        "sha256": "d039cc9564ca4863380745309fb05aa19747cd8937d19be1ecdb17b027971af6"
       }
     },
     "mock65": {
@@ -1055,16 +1055,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.4.0",
-      "release_tag": "v0.4.0",
+      "version": "0.5.0",
+      "release_tag": "v0.5.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 65 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock65 or override with --local-pdk mock65=/path/to/pdks/mock65.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.4.0/mock65-0.4.0-complete.tar.gz",
-        "filename": "mock65-0.4.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.5.0/mock65-0.5.0-complete.tar.gz",
+        "filename": "mock65-0.5.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 87861,
-        "sha256": "23411163d4ee5c77d93d2cfb83e4baaf5db6e3fd0d6919a23705fb6f99da1fea"
+        "size": 396445,
+        "sha256": "ca739fe589868087b489827812cca13d863adbca091e2372cf85210d07d2e441"
       }
     },
     "mock40": {
@@ -1076,16 +1076,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.4.0",
-      "release_tag": "v0.4.0",
+      "version": "0.5.0",
+      "release_tag": "v0.5.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 40 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock40 or override with --local-pdk mock40=/path/to/pdks/mock40.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.4.0/mock40-0.4.0-complete.tar.gz",
-        "filename": "mock40-0.4.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.5.0/mock40-0.5.0-complete.tar.gz",
+        "filename": "mock40-0.5.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 88007,
-        "sha256": "ccba0a8d03af9a5cc9ab683a9f447e318a2af3721fd52d6dc91c912e5c9471a1"
+        "size": 380610,
+        "sha256": "ff06f42a3fe45e3e89682da2ce560c14251f3b4905bae3c38dfb24b85a5bdaf7"
       }
     },
     "mock28": {
@@ -1097,16 +1097,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.4.0",
-      "release_tag": "v0.4.0",
+      "version": "0.5.0",
+      "release_tag": "v0.5.0",
       "local_override_supported": true,
       "notes": "Optional synthetic 28 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock28 or override with --local-pdk mock28=/path/to/pdks/mock28.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.4.0/mock28-0.4.0-complete.tar.gz",
-        "filename": "mock28-0.4.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.5.0/mock28-0.5.0-complete.tar.gz",
+        "filename": "mock28-0.5.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 88693,
-        "sha256": "b5b226addd1188c4511633dcc25ad9ed6f46617f58c7e2a709184a94fd4fc258"
+        "size": 372071,
+        "sha256": "05270dc97b58f414c8e21e2d459b22cab2b9872656f3e915cc91b06e57a17a59"
       }
     },
     "sky130A": {
@@ -1118,16 +1118,16 @@
       "license": "Apache-2.0",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.4.0",
-      "release_tag": "v0.4.0",
+      "version": "0.5.0",
+      "release_tag": "v0.5.0",
       "local_override_supported": true,
       "notes": "Optional SkyWater SKY130A complete pack (included in full profile or via --pdk sky130A). Pre-bundled with SHA-256-verified Apache-2.0 SPICE models for offline ngspice simulation.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.4.0/sky130A-0.4.0-complete.tar.gz",
-        "filename": "sky130A-0.4.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.5.0/sky130A-0.5.0-complete.tar.gz",
+        "filename": "sky130A-0.5.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 6818293,
-        "sha256": "ed0db281ceac67e627f7d363ecf90f5a544cfe138f0f8cd9b653e8661e68279e"
+        "size": 6818282,
+        "sha256": "18163aae1fef82245b3bbb5d9074822c8495125ed6ad7376b9a60bcdf20d92c5"
       }
     },
     "gf180mcuD": {
@@ -1139,16 +1139,16 @@
       "license": "Apache-2.0",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.4.0",
-      "release_tag": "v0.4.0",
+      "version": "0.5.0",
+      "release_tag": "v0.5.0",
       "local_override_supported": true,
       "notes": "Optional GlobalFoundries GF180MCUD complete pack (included in full profile or via --pdk gf180mcuD). Pre-bundled with SHA-256-verified Apache-2.0 SPICE models for offline ngspice simulation.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.4.0/gf180mcuD-0.4.0-complete.tar.gz",
-        "filename": "gf180mcuD-0.4.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.5.0/gf180mcuD-0.5.0-complete.tar.gz",
+        "filename": "gf180mcuD-0.5.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 509236,
-        "sha256": "01a33a39a88203facd44cc55e0d35d8c3fbcbdf6a62046d01592e51beec36e63"
+        "size": 509235,
+        "sha256": "a54b550b0e8c4c60b96ef918160942a864218e0ecaf10c09187866d75f2294f4"
       }
     },
     "ihp_sg13g2": {
@@ -1160,16 +1160,16 @@
       "license": "Apache-2.0",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.4.0",
-      "release_tag": "v0.4.0",
+      "version": "0.5.0",
+      "release_tag": "v0.5.0",
       "local_override_supported": true,
       "notes": "Optional IHP SG13G2 130 nm SiGe BiCMOS complete pack (included in full profile or via --pdk ihp_sg13g2). Pre-bundled with SHA-256-verified Apache-2.0 SPICE models and KLayout DRC/LVS decks; simulates out of the box with bundled ngspice OSDI plugins (psp103, psp103_nqs, r3_cmc, mosvar).",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.4.0/ihp_sg13g2-0.4.0-complete.tar.gz",
-        "filename": "ihp_sg13g2-0.4.0-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.5.0/ihp_sg13g2-0.5.0-complete.tar.gz",
+        "filename": "ihp_sg13g2-0.5.0-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 383262,
-        "sha256": "485c5fc2cbeead9e28223d0dcd53e2e609f2662662ea666d33f6d629fff20e06"
+        "size": 383265,
+        "sha256": "c494b19496bfcfcb42fe734d5f81d0a7b8829583a61c24b62c465752b223e23f"
       }
     }
   }

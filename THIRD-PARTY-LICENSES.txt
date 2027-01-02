@@ -111,8 +111,8 @@ file-format, or standalone Python module boundaries without relicensing them.
     - **zlib** (zlib License, https://zlib.net/) and standard C/C++ compiler runtime libraries where dynamically linked on Windows/macOS/Linux.
 
 ## 7. Open PDK Packs (`plain-analog/pdks`)
-- Upstream: https://github.com/plain-analog/pdks (Pinned Release: `v0.4.0`)
-- Synthetic teaching PDKs (`mock180` default; optional `mock130`, `mock90`, `mock65`, `mock40`, `mock28`): Derived from `ted-team/openpdk`, MIT License (placeholder/teaching use only; not for tapeout).
+- Upstream: https://github.com/plain-analog/pdks (Pinned Release: `v0.5.0`)
+- Synthetic teaching PDKs (`mock180` default; optional `mock130`, `mock90`, `mock65`, `mock40`, `mock28`): Derived from `ted-team/openpdk` (BSIM4.8.1 5-corner + Spectre MC) and `ted-team/openstd` (82 native BWP12T standard cells with 3-corner Liberty and 21 portable aliases), MIT License (placeholder/teaching use only; not for tapeout).
 - `sky130A` (optional complete pack): SkyWater SKY130 PDK, Apache License 2.0 (KLayout MR DRC deck: GPL-3.0-only; see `ORIGIN.md` and `LICENSE-*` inside the PDK pack).
 - `gf180mcuD` (optional complete pack): GlobalFoundries GF180MCU PDK, Apache License 2.0 (see `ORIGIN.md` and `LICENSE-*` inside the PDK pack).
 - `ihp_sg13g2` (optional complete pack): IHP SG13G2 Open PDK, Apache License 2.0 (see `ORIGIN.md` and `LICENSE` inside the PDK pack).

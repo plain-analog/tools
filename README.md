@@ -86,9 +86,9 @@ Under the hood, both `install.sh` and `install.ps1` delegate directly to [`boots
 3. **Version-Locked AI Agent Skills** (`skills/`)
    - Ships the master [`plain-analog`](skills/plain-analog/SKILL.md) workflow skill plus verified upstream **`toa`** (`v0.3.4`), **`rnl`** (`core-v0.7.1`), **`laylark`** (`core-v0.2.4`), and **`seancer-client`** (`client/v0.4.2`, indexed as `seancer`) skills — installed automatically alongside their matching toolboxes with zero overrides.
    - Automatically installs skills into `<prefix>/skills/<name>/` and safely syncs into already-existing coding agent harnesses (`~/.codex/skills`, `~/.claude/skills`, `~/.agents/skills`) by default without overwriting unrelated user skills. Passing `--skills-dir <dir>` without `--skills-target` syncs only to `<dir>` (pass `--skills-target auto` as well to sync both).
-4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.4.0`)**
-   - Default synthetic reference PDK: **`mock180`** (1P4M, 180 nm, 1.8 V, MIT via `ted-team/openpdk`), installed automatically in `core`.
-   - All **9 complete open PDKs** (`mock180`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`, MIT; plus 3 open foundry complete packs **`sky130A`**, **`gf180mcuD`**, and **`ihp_sg13g2`**, Apache-2.0 with pre-bundled verified SPICE models) are pre-bundled inside every Core and Full Offline Bundle for 100% air-gapped offline installation via `--profile core`, `--profile full`, `--pdk <ids>`, `--pdk all`, or `--pdk none`.
+4. **Open PDK Packs ([`plain-analog/pdks`](https://github.com/plain-analog/pdks) `v0.5.0`)**
+   - Default synthetic reference PDK: **`mock180`** (1P4M, 180 nm, 1.8 V, MIT via `ted-team/openpdk` BSIM4.8.1 5-corner + Spectre MC and `ted-team/openstd` 82 native BWP12T standard cells with 3-corner Liberty & 21 portable aliases), installed automatically in `core`.
+   - All **9 complete open PDKs** (`mock180`, `mock130`, `mock90`, `mock65`, `mock40`, `mock28`, MIT with BSIM4.8.1 5-corner + Spectre MC & 82 native BWP12T cells; plus 3 open foundry complete packs **`sky130A`**, **`gf180mcuD`**, and **`ihp_sg13g2`**, Apache-2.0 with pre-bundled verified SPICE models) are pre-bundled inside every Core and Full Offline Bundle for 100% air-gapped offline installation via `--profile core`, `--profile full`, `--pdk <ids>`, `--pdk all`, or `--pdk none`.
 
 ---
 

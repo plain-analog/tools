@@ -246,6 +246,118 @@ class PaVerifyDispatchAndParserTests(unittest.TestCase):
             self.assertEqual(info_sa["omitted_cap_fF"], 0.0)
             self.assertEqual(info_sa["omitted_res_ohm"], 0.0)
             self.assertEqual(info_sa["stripped_rnl_lines"], 0)
+            self.assertEqual(info_sa["warnings"], [])
+
+    def test_emit_pex_floating_substrate_warning_positive_and_negative(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pa-test-pex-subwarn-") as td:
+            root = Path(td)
+
+            # Positive case: passive RC subckt without VSS port emits default substrate_net='VSS' caps
+            rc_sch = root / "rc.sp"
+            rc_sch.write_text(
+                ".subckt rc vin vout ref\n"
+                "R1 vin vout 1k\n"
+                "C1 vout ref 100f\n"
+                ".ends rc\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            out_rc = root / "rc_pex.sp"
+            info_rc = pa_verify_cli._emit_pex_spice(
+                top_name="rc",
+                mode="c",
+                substrate_net="VSS",
+                gnd_caps_fF={"vin": 1.5, "vout": 2.0},
+                ovl_caps_fF={},
+                lat_caps_fF={},
+                net_res_ohm={},
+                schematic_path=rc_sch,
+                out_path=out_rc,
+            )
+            spice_rc = out_rc.read_text(encoding="utf-8")
+            expected_warn = (
+                "substrate_net 'VSS' is not referenced in schematic subcircuit 'rc'; "
+                "tie it in the testbench (e.g. .global VSS and Vsub VSS 0 0) "
+                "or override substrate_net via --stack to avoid a floating node."
+            )
+            self.assertEqual(info_rc["warnings"], [expected_warn])
+            self.assertIn(f"* NOTE: {expected_warn}", spice_rc)
+            # SPICE topology stays completely unchanged
+            self.assertIn("C_pex_gnd_vin vin VSS 1.5f", spice_rc)
+            self.assertIn("C_pex_gnd_vout vout VSS 2f", spice_rc)
+
+            # Negative case 1: inverter with VSS port does NOT trigger warning
+            inv_sch = root / "inv.sp"
+            inv_sch.write_text(
+                ".subckt inv in out vdd vss\n"
+                "M1 out in vss vss nch w=1u l=0.2u\n"
+                "M2 out in vdd vdd pch w=2u l=0.2u\n"
+                ".ends inv\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            out_inv = root / "inv_pex.sp"
+            info_inv = pa_verify_cli._emit_pex_spice(
+                top_name="inv",
+                mode="c",
+                substrate_net="VSS",
+                gnd_caps_fF={"in": 1.2, "out": 2.4},
+                ovl_caps_fF={},
+                lat_caps_fF={},
+                net_res_ohm={},
+                schematic_path=inv_sch,
+                out_path=out_inv,
+            )
+            self.assertEqual(info_inv["warnings"], [])
+            self.assertNotIn("* NOTE: substrate_net", out_inv.read_text(encoding="utf-8"))
+
+            # Negative case 2: passive RC overriding substrate_net to 'ref' does NOT trigger warning
+            out_ref = root / "rc_ref_pex.sp"
+            info_ref = pa_verify_cli._emit_pex_spice(
+                top_name="rc",
+                mode="c",
+                substrate_net="ref",
+                gnd_caps_fF={"vin": 1.5, "vout": 2.0},
+                ovl_caps_fF={},
+                lat_caps_fF={},
+                net_res_ohm={},
+                schematic_path=rc_sch,
+                out_path=out_ref,
+            )
+            self.assertEqual(info_ref["warnings"], [])
+            self.assertNotIn("* NOTE: substrate_net", out_ref.read_text(encoding="utf-8"))
+
+            # Negative case 3: global ground substrate_net ('0', 'GND', 'gnd!') does NOT trigger warning
+            for gnd_net in ("0", "GND", "gnd!"):
+                out_g = root / f"rc_{gnd_net.replace('!', 'b')}_pex.sp"
+                info_g = pa_verify_cli._emit_pex_spice(
+                    top_name="rc",
+                    mode="c",
+                    substrate_net=gnd_net,
+                    gnd_caps_fF={"vin": 1.5},
+                    ovl_caps_fF={},
+                    lat_caps_fF={},
+                    net_res_ohm={},
+                    schematic_path=rc_sch,
+                    out_path=out_g,
+                )
+                self.assertEqual(info_g["warnings"], [], gnd_net)
+
+            # Negative case 4: zero grounded caps emitted does NOT trigger warning
+            out_empty = root / "rc_nocap_pex.sp"
+            info_empty = pa_verify_cli._emit_pex_spice(
+                top_name="rc",
+                mode="c",
+                substrate_net="VSS",
+                gnd_caps_fF={},
+                ovl_caps_fF={("vin", "vout"): 0.5},
+                lat_caps_fF={},
+                net_res_ohm={},
+                schematic_path=rc_sch,
+                out_path=out_empty,
+            )
+            self.assertEqual(info_empty["warnings"], [])
+            self.assertNotIn("* NOTE: substrate_net", out_empty.read_text(encoding="utf-8"))
 
 
 @unittest.skipUnless(_has_klayout_db(), "klayout.db not installed in current Python environment")
@@ -720,6 +832,87 @@ class PaVerifyPex25DTests(unittest.TestCase):
             self.assertGreater(res_bad["mismatches"], 0)
             self.assertEqual(res_bad["schematic_devices"], 1)
             self.assertEqual(res_bad["extracted_devices"], 0)
+
+    def test_pex_run_extraction_floating_substrate_warning_and_stack_override(self) -> None:
+        import klayout.db as db  # type: ignore
+
+        with tempfile.TemporaryDirectory(prefix="pa-test-pex-subwarn-e2e-") as td:
+            root = Path(td)
+            pdk_dir, pdk_meta, inv_gds, inv_sch = self._build_fixture(root)
+
+            # 1. Inverter fixture with VSS port -> zero warnings
+            out_inv = root / "inv_pex.sp"
+            res_inv = pa_verify_cli.run_pex_extraction(
+                pdk_dir=pdk_dir,
+                pdk_meta=pdk_meta,
+                gds_path=inv_gds,
+                out_path=out_inv,
+                schematic_path=inv_sch,
+                top_cell="INV",
+                mode="c",
+                coupling=True,
+            )
+            self.assertTrue(res_inv["ok"])
+            self.assertEqual(res_inv["warnings"], [])
+
+            # 2. Passive RC fixture (rc vin vout ref) without VSS port -> emits warning + SPICE note
+            ly = db.Layout()
+            ly.dbu = 0.001
+            top = ly.create_cell("rc")
+            m1 = ly.layer(10, 0)
+            m1_lbl = ly.layer(10, 5)
+            top.shapes(m1).insert(db.Box(0, 0, 1000, 5000))
+            top.shapes(m1_lbl).insert(db.Text("vin", db.Trans(500, 2500)))
+            top.shapes(m1).insert(db.Box(2000, 0, 3000, 5000))
+            top.shapes(m1_lbl).insert(db.Text("vout", db.Trans(2500, 2500)))
+            rc_gds = root / "rc.gds"
+            ly.write(str(rc_gds))
+
+            rc_sch = root / "rc.sp"
+            rc_sch.write_text(
+                ".subckt rc vin vout ref\n"
+                "R1 vin vout 1k\n"
+                "C1 vout ref 100f\n"
+                ".ends rc\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            out_rc = root / "rc_pex.sp"
+            res_rc = pa_verify_cli.run_pex_extraction(
+                pdk_dir=pdk_dir,
+                pdk_meta=pdk_meta,
+                gds_path=rc_gds,
+                out_path=out_rc,
+                schematic_path=rc_sch,
+                top_cell="rc",
+                mode="c",
+                coupling=True,
+            )
+            self.assertTrue(res_rc["ok"])
+            self.assertEqual(len(res_rc["warnings"]), 1)
+            self.assertIn("substrate_net 'VSS' is not referenced in schematic subcircuit 'rc'", res_rc["warnings"][0])
+            self.assertIn("* NOTE: substrate_net 'VSS' is not referenced in schematic subcircuit 'rc'", out_rc.read_text(encoding="utf-8"))
+
+            # 3. Overriding substrate_net via --stack to 'ref' clears warning cleanly
+            stack_data = json.loads((pdk_dir / "verification" / "pex" / "stack.json").read_text(encoding="utf-8"))
+            stack_data["substrate_net"] = "ref"
+            stack_ref = root / "stack_ref.json"
+            stack_ref.write_text(json.dumps(stack_data, indent=2), encoding="utf-8")
+            out_rc_ref = root / "rc_ref_pex.sp"
+            res_rc_ref = pa_verify_cli.run_pex_extraction(
+                pdk_dir=pdk_dir,
+                pdk_meta=pdk_meta,
+                gds_path=rc_gds,
+                out_path=out_rc_ref,
+                schematic_path=rc_sch,
+                top_cell="rc",
+                mode="c",
+                coupling=True,
+                stack_override=str(stack_ref),
+            )
+            self.assertTrue(res_rc_ref["ok"])
+            self.assertEqual(res_rc_ref["warnings"], [])
+            self.assertNotIn("* NOTE: substrate_net", out_rc_ref.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
