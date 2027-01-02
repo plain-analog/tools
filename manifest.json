@@ -9,7 +9,7 @@
     "repository": "https://github.com/plain-analog/tools",
     "license": "MIT",
     "build_date": "2027-01-02",
-    "release_tag": "v0.1.0-20270102.3"
+    "release_tag": "v0.1.0-20270102.4"
   },
   "platforms": [
     "windows-x86_64",
@@ -992,16 +992,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.6.1",
-      "release_tag": "v0.6.1",
+      "version": "0.6.2",
+      "release_tag": "v0.6.2",
       "local_override_supported": true,
       "notes": "Default reference synthetic PDK (ted-team/openpdk, MIT) included in the minimal profile and Full Offline Bundles. Override with a local checkout via --local-pdk mock180=/path/to/pdks/mock180.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.1/mock180-0.6.1-complete.tar.gz",
-        "filename": "mock180-0.6.1-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.2/mock180-0.6.2-complete.tar.gz",
+        "filename": "mock180-0.6.2-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 409645,
-        "sha256": "649c84175138d41b6c2ffdc1b9d8c0c79366bdf487f4130a226725ba0f19854b"
+        "size": 415823,
+        "sha256": "158a790c46f98a76697866e0fd527a3e9ec95dc2a756639f819f1fa522801055"
       }
     },
     "mock130": {
@@ -1013,16 +1013,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.6.1",
-      "release_tag": "v0.6.1",
+      "version": "0.6.2",
+      "release_tag": "v0.6.2",
       "local_override_supported": true,
       "notes": "Optional synthetic 130 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock130 or override with --local-pdk mock130=/path/to/pdks/mock130.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.1/mock130-0.6.1-complete.tar.gz",
-        "filename": "mock130-0.6.1-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.2/mock130-0.6.2-complete.tar.gz",
+        "filename": "mock130-0.6.2-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 399582,
-        "sha256": "6ac0d428fac5d1fa384773603b2fa59bdabe8b223eb9e61229c56157adf2e4fe"
+        "size": 405499,
+        "sha256": "8ba5b80184346c0da453c84ffed00b959ddb16a7751b3a2db4a1b752416668c4"
       }
     },
     "mock90": {
@@ -1034,16 +1034,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.6.1",
-      "release_tag": "v0.6.1",
+      "version": "0.6.2",
+      "release_tag": "v0.6.2",
       "local_override_supported": true,
       "notes": "Optional synthetic 90 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock90 or override with --local-pdk mock90=/path/to/pdks/mock90.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.1/mock90-0.6.1-complete.tar.gz",
-        "filename": "mock90-0.6.1-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.2/mock90-0.6.2-complete.tar.gz",
+        "filename": "mock90-0.6.2-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 394320,
-        "sha256": "8417708cd1fe8f9e387084921fb73832f1fb1b0e98420347aca50a7aa56ec986"
+        "size": 400650,
+        "sha256": "3dfda50461d2c031781b1bf2193374c116139b7fae15657755efb0dd2cd5a255"
       }
     },
     "mock65": {
@@ -1055,16 +1055,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.6.1",
-      "release_tag": "v0.6.1",
+      "version": "0.6.2",
+      "release_tag": "v0.6.2",
       "local_override_supported": true,
       "notes": "Optional synthetic 65 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock65 or override with --local-pdk mock65=/path/to/pdks/mock65.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.1/mock65-0.6.1-complete.tar.gz",
-        "filename": "mock65-0.6.1-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.2/mock65-0.6.2-complete.tar.gz",
+        "filename": "mock65-0.6.2-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 397164,
-        "sha256": "ca0b949f0e255e95be9b656c210a5853a04b7d4cfe0dd9369a1a2511c641bcb7"
+        "size": 403023,
+        "sha256": "f7cf3c4137a3de486e127e841c4d91d9b41ac601478856a748d94676f89c4e06"
       }
     },
     "mock40": {
@@ -1076,16 +1076,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.6.1",
-      "release_tag": "v0.6.1",
+      "version": "0.6.2",
+      "release_tag": "v0.6.2",
       "local_override_supported": true,
       "notes": "Optional synthetic 40 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock40 or override with --local-pdk mock40=/path/to/pdks/mock40.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.1/mock40-0.6.1-complete.tar.gz",
-        "filename": "mock40-0.6.1-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.2/mock40-0.6.2-complete.tar.gz",
+        "filename": "mock40-0.6.2-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 381441,
-        "sha256": "ec60191d674b796653071bb8412ee415d060e9b890154ed5b9f35adf94938082"
+        "size": 388432,
+        "sha256": "4998fa36f69ff77bdf4d8be3d6c4f70e6ad5cba7fcc53a7db6ae494ed3912240"
       }
     },
     "mock28": {
@@ -1097,16 +1097,16 @@
       "license": "MIT",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.6.1",
-      "release_tag": "v0.6.1",
+      "version": "0.6.2",
+      "release_tag": "v0.6.2",
       "local_override_supported": true,
       "notes": "Optional synthetic 28 nm teaching PDK pack (ted-team/openpdk, MIT). Install via --pdk mock28 or override with --local-pdk mock28=/path/to/pdks/mock28.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.1/mock28-0.6.1-complete.tar.gz",
-        "filename": "mock28-0.6.1-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.2/mock28-0.6.2-complete.tar.gz",
+        "filename": "mock28-0.6.2-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 372848,
-        "sha256": "d65c57f4959b604858cdda6544d20f304d782d8f09cc76327bb2400722ae2ebd"
+        "size": 380549,
+        "sha256": "466cd1f3eed216504ff4d0643016c606d05115d9fa946dc5fe2e6c7c5a20674e"
       }
     },
     "sky130A": {
@@ -1118,16 +1118,16 @@
       "license": "Apache-2.0",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.6.1",
-      "release_tag": "v0.6.1",
+      "version": "0.6.2",
+      "release_tag": "v0.6.2",
       "local_override_supported": true,
       "notes": "Optional SkyWater SKY130A complete pack (included in full profile or via --pdk sky130A). Pre-bundled with SHA-256-verified Apache-2.0 SPICE models for offline ngspice simulation.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.1/sky130A-0.6.1-complete.tar.gz",
-        "filename": "sky130A-0.6.1-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.2/sky130A-0.6.2-complete.tar.gz",
+        "filename": "sky130A-0.6.2-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 6817706,
-        "sha256": "d4cb86783d2dde394e4995552c65be0e551e6f1cc1bce17e1c9945f00f4d1e48"
+        "size": 6817672,
+        "sha256": "a3a30ff748024a7e1ed2a6c908b3807013250740645b171385c88a7710e533dc"
       }
     },
     "gf180mcuD": {
@@ -1139,16 +1139,16 @@
       "license": "Apache-2.0",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.6.1",
-      "release_tag": "v0.6.1",
+      "version": "0.6.2",
+      "release_tag": "v0.6.2",
       "local_override_supported": true,
       "notes": "Optional GlobalFoundries GF180MCUD complete pack (included in full profile or via --pdk gf180mcuD). Pre-bundled with SHA-256-verified Apache-2.0 SPICE models for offline ngspice simulation.",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.1/gf180mcuD-0.6.1-complete.tar.gz",
-        "filename": "gf180mcuD-0.6.1-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.2/gf180mcuD-0.6.2-complete.tar.gz",
+        "filename": "gf180mcuD-0.6.2-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 508699,
-        "sha256": "ddf6a3601efb14b5a2b6d4f54e463345ccd82a26dc69cbf3f537391e78f69e51"
+        "size": 508695,
+        "sha256": "f43ebeede513aba5906b4dab42088ab0a7f226e099012814f4c4a574c9cfbc05"
       }
     },
     "ihp_sg13g2": {
@@ -1160,16 +1160,16 @@
       "license": "Apache-2.0",
       "upstream_repo": "plain-analog/pdks",
       "pdk_schema": "plain-analog-pdk/1",
-      "version": "0.6.1",
-      "release_tag": "v0.6.1",
+      "version": "0.6.2",
+      "release_tag": "v0.6.2",
       "local_override_supported": true,
       "notes": "Optional IHP SG13G2 130 nm SiGe BiCMOS complete pack (included in full profile or via --pdk ihp_sg13g2). Pre-bundled with SHA-256-verified Apache-2.0 SPICE models and KLayout DRC/LVS decks; simulates out of the box with bundled ngspice OSDI plugins (psp103, psp103_nqs, r3_cmc, mosvar).",
       "artifact": {
-        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.1/ihp_sg13g2-0.6.1-complete.tar.gz",
-        "filename": "ihp_sg13g2-0.6.1-complete.tar.gz",
+        "url": "https://github.com/plain-analog/pdks/releases/download/v0.6.2/ihp_sg13g2-0.6.2-complete.tar.gz",
+        "filename": "ihp_sg13g2-0.6.2-complete.tar.gz",
         "archive_type": "tar.gz",
-        "size": 385157,
-        "sha256": "02ca7192ac648aad6e5dd9e106165ff6894c855342d0f27aa1658e9e4281376c"
+        "size": 385155,
+        "sha256": "851743f68ccae336d013fe0678717f8acc0d8a683bb6adbdfeee2b08d6a14d56"
       }
     }
   }
