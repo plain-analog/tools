@@ -4,7 +4,7 @@
 
 - **Manifest Schema**: `plain-analog-tools/1`
 - **Distribution**: `plain-analog-tools` `0.1.0` (`stable`)
-- **Release Tag**: `v0.1.0-20270102`
+- **Release Tag**: `v0.1.0-20270102.2`
 - **Build Date**: `2027-01-02`
 - **Updated**: `2027-01-02`
 - **Default Prefix**: `~/.plain-analog`
@@ -19,7 +19,7 @@
 | `rnl-viewer` | viewer | `0.7.2` | `—` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
 | `laylark` | plain-text-core | `0.2.4` | `0.2` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
 | `laylark-viewer` | viewer | `0.2.4` | `—` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
-| `seancer` | remote-scheduler | `0.4.2` | `—` | **available** | `MIT` | [`many-question/seancer`](https://github.com/many-question/seancer) |
+| `seancer` | remote-scheduler | `0.4.4` | `—` | **available** | `MIT` | [`many-question/seancer`](https://github.com/many-question/seancer) |
 | `ngspice` | open-engine | `47` | `—` | **available** | `BSD-3-Clause` | [`ngspice/ngspice`](https://github.com/ngspice/ngspice) |
 | `pa-verify` | open-engine | `0.30.14` | `—` | **available** | `GPL-3.0-or-later` | [`KLayout/klayout`](https://github.com/KLayout/klayout) |
 | `adctoolbox` | python-toolbox | `0.9.4` | `—` | **available** | `MIT` | [`Arcadia-1/ADCToolbox`](https://github.com/Arcadia-1/ADCToolbox) |
@@ -43,15 +43,15 @@
 
 | PDK ID | Default Profile | Version | Status | License | Upstream |
 |---|---|---|---|---|---|
-| `mock180` | Yes (`core`) | `0.5.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock130` | Optional (`--pdk`) | `0.5.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock90` | Optional (`--pdk`) | `0.5.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock65` | Optional (`--pdk`) | `0.5.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock40` | Optional (`--pdk`) | `0.5.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `mock28` | Optional (`--pdk`) | `0.5.0` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `sky130A` | Optional (`full`) | `0.5.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `gf180mcuD` | Optional (`full`) | `0.5.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
-| `ihp_sg13g2` | Optional (`full`) | `0.5.0` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock180` | Yes (`core`) | `0.6.1` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock130` | Optional (`--pdk`) | `0.6.1` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock90` | Optional (`--pdk`) | `0.6.1` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock65` | Optional (`--pdk`) | `0.6.1` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock40` | Optional (`--pdk`) | `0.6.1` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `mock28` | Optional (`--pdk`) | `0.6.1` | **available** | `MIT` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `sky130A` | Optional (`full`) | `0.6.1` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `gf180mcuD` | Optional (`full`) | `0.6.1` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
+| `ihp_sg13g2` | Optional (`full`) | `0.6.1` | **available** | `Apache-2.0` | [`plain-analog/pdks`](https://github.com/plain-analog/pdks) |
 
 ## Toolboxes
 

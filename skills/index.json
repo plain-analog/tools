@@ -13,7 +13,7 @@
       "source_type": "bundled_local",
       "local_path": "skills/plain-analog",
       "upstream_repo": "plain-analog/tools",
-      "release_tag": "v0.1.0-20270102",
+      "release_tag": "v0.1.0-20270102.2",
       "repo_skill_path": "skills/plain-analog/SKILL.md",
       "description": "Master PlainAnalog workflow skill covering environment checks, sub-skill routing, ngspice simulation, pa-verify DRC/LVS execution, and PDK mounting.",
       "source_archive": null,
@@ -112,7 +112,7 @@
     "seancer": {
       "tool": "seancer",
       "install_name": "seancer-client",
-      "tool_version": "0.4.2",
+      "tool_version": "0.4.4",
       "format_version": null,
       "status": "available",
       "required": false,
@@ -120,16 +120,16 @@
       "local_override_supported": true,
       "source_type": "upstream_archive",
       "upstream_repo": "many-question/seancer",
-      "release_tag": "client/v0.4.2",
+      "release_tag": "client/v0.4.4",
       "repo_skill_path": "seancer-client/SKILL.md",
       "description": "Seancer remote EDA job scheduler client skill (optional for local open-only flows).",
       "source_archive": {
-        "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.2/seancer-client-skill-v0.4.2.tar.gz",
-        "filename": "seancer-client-skill-v0.4.2.tar.gz",
+        "url": "https://github.com/many-question/seancer/releases/download/client/v0.4.4/seancer-client-skill-v0.4.4.tar.gz",
+        "filename": "seancer-client-skill-v0.4.4.tar.gz",
         "archive_type": "tar.gz",
-        "size": 26075,
-        "sha256": "147ba220abd7b950d1db39cf95904d5f58d989effc0fd6e730868bad5feda00b",
-        "extract_subdir": "seancer-client-skill-v0.4.2/seancer-client"
+        "size": 26114,
+        "sha256": "2892010b3383341716b7063e5836ca1279dc0c5e34db0f94b5f24843380095b2",
+        "extract_subdir": "seancer-client-skill-v0.4.4/seancer-client"
       },
       "release_archives": {}
     },
