@@ -47,18 +47,21 @@ python3 bootstrap.py install --profile core --skills-target auto --json
 python3 bootstrap.py install --profile full --skills-target auto --json
 ```
 
-### Upgrading In Place
+### Checking for Updates & Upgrading In Place
 
-To refresh an existing prefix to newer rolling releases (reusing `<prefix>/.cache` via SHA-256, preserving your prior profile/toolboxes from `<prefix>/installed.json`, and refreshing existing managed targets in `<prefix>/skills/deployed.json`):
+To check whether newer pinned tools, engines, skills, or open PDKs are available (read-only) and upgrade an existing prefix in place (reusing `<prefix>/.cache` via SHA-256, preserving your prior profile/toolboxes from `<prefix>/installed.json`, and refreshing existing managed targets in `<prefix>/skills/deployed.json`):
 
 ```bash
-# Online rolling upgrade
-git -C /path/to/plain-analog-tools pull --ff-only && python3 /path/to/plain-analog-tools/bootstrap.py upgrade --json
+# Read-only update check against the latest upstream manifest (plain-analog-updates/1)
+python3 bootstrap.py check-updates --json
+
+# One-command online rolling upgrade (fetches the latest manifest.json + skills/index.json; online mode only)
+python3 bootstrap.py upgrade --latest --json
 
 # Incrementally add another toolbox (e.g. desktop viewers or local engines) to an existing prefix
 python3 /path/to/plain-analog-tools/bootstrap.py upgrade --toolbox viewers --json
 
-# Offline bundle upgrade (-core for headless, or -full when desktop viewers are needed)
+# Air-gapped / offline bundle upgrade (download the latest -core or -full offline bundle from GitHub Releases)
 python3 bootstrap.py upgrade --bundle /path/to/plainanalog-tools-<ver>-<platform>-core.tar.gz --json
 ```
 

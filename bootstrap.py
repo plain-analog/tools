@@ -37,6 +37,9 @@ TOOLBOXES_SCHEMA = "plain-analog-toolboxes/1"
 MANIFEST_SCHEMA = "plain-analog-tools/1"
 COMPATIBLE_SCHEMA = "plain-analog-compatible/1"
 COMPATIBLE_LIST_SCHEMA = "plain-analog-compatible-list/1"
+UPDATES_SCHEMA = "plain-analog-updates/1"
+DEFAULT_UPDATES_REPO = "plain-analog/tools"
+DEFAULT_UPDATES_REF = "main"
 DOCTOR_SCHEMA = "plain-analog-doctor/1"
 PDK_SCHEMA = "plain-analog-pdk/1"
 SKILLS_SCHEMA = "plain-analog-skills/1"
@@ -1779,8 +1782,9 @@ def write_skill_marker(
     source: str,
     sha256: Optional[str] = None,
     install_name: Optional[str] = None,
+    release_tag: Optional[str] = None,
 ) -> None:
-    marker = {
+    marker: Dict[str, Any] = {
         "schema": "plain-analog-skill-marker/1",
         "managed_by": SKILL_MANAGED_BY,
         "skill": skill_name,
@@ -1790,6 +1794,8 @@ def write_skill_marker(
         "sha256": sha256,
         "installed_at": utc_now_iso(),
     }
+    if release_tag:
+        marker["release_tag"] = release_tag
     _write_text(skill_dir / SKILL_MARKER_NAME, json.dumps(marker, indent=2) + "\n", newline="\n")
 
 
@@ -2041,6 +2047,8 @@ def install_skills_into_prefix(
     dry_run: bool,
     quiet: bool,
     selected_tools: Optional[List[str]] = None,
+    remote_bundled_skills: Optional[Dict[str, str]] = None,
+    write_skills_index_payload: bool = False,
 ) -> Dict[str, Any]:
     skills_root = prefix / "skills"
     installed: Dict[str, Any] = {}
@@ -2050,10 +2058,16 @@ def install_skills_into_prefix(
     if not dry_run:
         skills_root.mkdir(parents=True, exist_ok=True)
         src_skills_meta_dir = (bundle_root / "skills") if (bundle_root and (bundle_root / "skills").is_dir()) else (SCRIPT_DIR / "skills")
-        for meta_name in ("index.json", "README.md"):
-            mf = src_skills_meta_dir / meta_name
-            if mf.is_file() and mf.resolve() != (skills_root / meta_name).resolve():
-                shutil.copy2(mf, skills_root / meta_name)
+        if write_skills_index_payload:
+            _write_text(skills_root / "index.json", json.dumps(skills_index, indent=2) + "\n", newline="\n")
+            readme_f = src_skills_meta_dir / "README.md"
+            if readme_f.is_file() and readme_f.resolve() != (skills_root / "README.md").resolve():
+                shutil.copy2(readme_f, skills_root / "README.md")
+        else:
+            for meta_name in ("index.json", "README.md"):
+                mf = src_skills_meta_dir / meta_name
+                if mf.is_file() and mf.resolve() != (skills_root / meta_name).resolve():
+                    shutil.copy2(mf, skills_root / meta_name)
 
     skill_entries = skills_index.get("skills", {})
     install_name_to_id: Dict[str, str] = {
@@ -2125,7 +2139,12 @@ def install_skills_into_prefix(
                 if not dry_run:
                     count = copy_skill_tree(bundled_skill_dir, dst_dir)
                     write_skill_marker(
-                        dst_dir, sname, ver, source="offline-bundle", install_name=dir_name
+                        dst_dir,
+                        sname,
+                        ver,
+                        source="offline-bundle",
+                        install_name=dir_name,
+                        release_tag=spec.get("release_tag"),
                     )
                     cleanup_legacy_managed_skill_dir(skills_root, sname, dir_name, dry_run=False, quiet=quiet)
                     log_info(f"  [skill] {dir_name} ({ver}) <- bundle ({count} files)", quiet)
@@ -2134,6 +2153,7 @@ def install_skills_into_prefix(
                         "install_name": dir_name,
                         "path": str(dst_dir / "SKILL.md"),
                         "version": ver,
+                        "release_tag": spec.get("release_tag"),
                         "file_count": count,
                     }
                 continue
@@ -2159,6 +2179,76 @@ def install_skills_into_prefix(
 
         stype = spec.get("source_type")
         if stype == "bundled_local":
+            remote_src = (remote_bundled_skills or {}).get(sname)
+            if isinstance(remote_src, str) and remote_src.strip():
+                if _is_url(remote_src):
+                    actions.append({
+                        "skill": sname,
+                        "install_name": dir_name,
+                        "action": "download_remote_bundled_skill",
+                        "url": remote_src,
+                    })
+                    if dry_run:
+                        continue
+                    try:
+                        skill_text = _fetch_text_from_url(remote_src, timeout=30)
+                        if dst_dir.exists():
+                            shutil.rmtree(dst_dir)
+                        dst_dir.mkdir(parents=True, exist_ok=True)
+                        _write_text(dst_dir / "SKILL.md", skill_text, newline="\n")
+                        write_skill_marker(
+                            dst_dir,
+                            sname,
+                            ver,
+                            source="remote-latest",
+                            install_name=dir_name,
+                            release_tag=spec.get("release_tag"),
+                        )
+                        cleanup_legacy_managed_skill_dir(skills_root, sname, dir_name, dry_run=False, quiet=quiet)
+                        log_info(f"  [skill] {dir_name} ({ver}) <- {remote_src}", quiet)
+                        installed[sname] = {
+                            "source": "remote-latest",
+                            "install_name": dir_name,
+                            "path": str(dst_dir / "SKILL.md"),
+                            "version": ver,
+                            "release_tag": spec.get("release_tag"),
+                            "file_count": 1,
+                        }
+                        continue
+                    except Exception as exc:
+                        warnings.append(
+                            f"Could not fetch remote skill '{sname}' from {remote_src} ({exc}); falling back to local copy"
+                        )
+                else:
+                    rpath = Path(remote_src).expanduser().resolve()
+                    if (rpath / "SKILL.md").is_file():
+                        actions.append({
+                            "skill": sname,
+                            "install_name": dir_name,
+                            "action": "install_bundled_local",
+                            "source": str(rpath),
+                        })
+                        if not dry_run:
+                            count = copy_skill_tree(rpath, dst_dir)
+                            write_skill_marker(
+                                dst_dir,
+                                sname,
+                                ver,
+                                source="remote-latest",
+                                install_name=dir_name,
+                                release_tag=spec.get("release_tag"),
+                            )
+                            cleanup_legacy_managed_skill_dir(skills_root, sname, dir_name, dry_run=False, quiet=quiet)
+                            log_info(f"  [skill] {dir_name} ({ver}) -> {dst_dir} ({count} files)", quiet)
+                            installed[sname] = {
+                                "source": "remote-latest",
+                                "install_name": dir_name,
+                                "path": str(dst_dir / "SKILL.md"),
+                                "version": ver,
+                                "release_tag": spec.get("release_tag"),
+                                "file_count": count,
+                            }
+                        continue
             local_rel = spec.get("local_path") or f"skills/{sname}"
             src_dir = (SCRIPT_DIR / local_rel).resolve()
             actions.append({
@@ -2170,7 +2260,12 @@ def install_skills_into_prefix(
             if not dry_run:
                 count = copy_skill_tree(src_dir, dst_dir)
                 write_skill_marker(
-                    dst_dir, sname, ver, source="bundled-local", install_name=dir_name
+                    dst_dir,
+                    sname,
+                    ver,
+                    source="bundled-local",
+                    install_name=dir_name,
+                    release_tag=spec.get("release_tag"),
                 )
                 cleanup_legacy_managed_skill_dir(skills_root, sname, dir_name, dry_run=False, quiet=quiet)
                 log_info(f"  [skill] {dir_name} ({ver}) -> {dst_dir} ({count} files)", quiet)
@@ -2179,6 +2274,7 @@ def install_skills_into_prefix(
                     "install_name": dir_name,
                     "path": str(dst_dir / "SKILL.md"),
                     "version": ver,
+                    "release_tag": spec.get("release_tag"),
                     "file_count": count,
                 }
             continue
@@ -2211,6 +2307,7 @@ def install_skills_into_prefix(
                     source="upstream-archive",
                     sha256=src_arc["sha256"],
                     install_name=dir_name,
+                    release_tag=spec.get("release_tag"),
                 )
                 cleanup_legacy_managed_skill_dir(skills_root, sname, dir_name, dry_run=False, quiet=quiet)
                 log_info(f"  [skill] {dir_name} ({ver}) verified & installed -> {dst_dir} ({count} files)", quiet)
@@ -2219,6 +2316,7 @@ def install_skills_into_prefix(
                     "install_name": dir_name,
                     "path": str(dst_dir / "SKILL.md"),
                     "version": ver,
+                    "release_tag": spec.get("release_tag"),
                     "sha256": src_arc["sha256"],
                     "file_count": count,
                 }
@@ -4435,6 +4533,8 @@ def cmd_install_online(
     quiet: bool,
     selected_toolboxes: Optional[List[str]] = None,
     pdk_base_profile: Optional[str] = None,
+    remote_bundled_skills: Optional[Dict[str, str]] = None,
+    write_skills_index_payload: bool = False,
 ) -> Dict[str, Any]:
     plat = detect_platform()
     cp = python_cp_tag()
@@ -4642,7 +4742,11 @@ def cmd_install_online(
                     ng_rec = installed_tools.setdefault(tid, {"version": spec["version"], "source": "osdi-only"})
                     if isinstance(ng_rec, dict):
                         ng_rec["osdi_models"] = osdi_info["count"]
-                        ng_rec["osdi_plugins"] = {"sha256": osdi_art["sha256"], **osdi_info}
+                        ng_rec["osdi_plugins"] = {
+                            "sha256": osdi_art["sha256"],
+                            "filename": osdi_art.get("filename"),
+                            **osdi_info,
+                        }
             continue
 
         if spec.get("category") == "viewer":
@@ -4661,7 +4765,12 @@ def cmd_install_online(
                     expected_size=art.get("size"),
                 )
                 vdir = install_viewer_artifact(tid, art, arc, prefix, quiet)
-                installed_tools[tid] = {"version": spec["version"], "path": str(vdir), "sha256": art["sha256"]}
+                installed_tools[tid] = {
+                    "version": spec["version"],
+                    "release_tag": spec.get("release_tag"),
+                    "path": str(vdir),
+                    "sha256": art["sha256"],
+                }
             continue
 
         if spec.get("packaging") == "python-venv":
@@ -4725,6 +4834,8 @@ def cmd_install_online(
             dry_run=dry_run,
             quiet=quiet,
             selected_tools=selected_tools,
+            remote_bundled_skills=remote_bundled_skills,
+            write_skills_index_payload=write_skills_index_payload,
         )
         warnings.extend(skills_res.get("warnings", []))
 
@@ -4751,9 +4862,12 @@ def cmd_install_online(
             arc = download_verified(
                 art["url"], art["sha256"], cache_dir, art["filename"], quiet=quiet, expected_size=art.get("size")
             )
-            installed_pdks[pid] = extract_pdk_archive(
+            pdk_rec = extract_pdk_archive(
                 arc, art["archive_type"], pid, prefix, quiet, sha256=art["sha256"]
             )
+            if pspec.get("release_tag"):
+                pdk_rec["release_tag"] = pspec["release_tag"]
+            installed_pdks[pid] = pdk_rec
 
     pdk_toa_index: Optional[Dict[str, Any]] = None
     env_scripts: Dict[str, str] = {}
@@ -4773,6 +4887,7 @@ def cmd_install_online(
         "dry_run": dry_run,
         "timestamp": utc_now_iso(),
         "distribution_version": manifest["distribution"]["version"],
+        "distribution_release_tag": manifest["distribution"].get("release_tag") or f"v{manifest['distribution']['version']}",
         "platform": plat,
         "python_cp": cp,
         "profile": eff_profile,
@@ -4965,6 +5080,7 @@ def cmd_install_offline(
         verified_files = verify_bundle_checksums(root, quiet)
         meta_path = root / "bundle-meta.json"
         bundle_meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+        bundle_manifest = load_manifest(root / "manifest.json") if (root / "manifest.json").is_file() else manifest
         bundle_tier = str(bundle_meta.get("tier") or ("core" if bundle_meta.get("include_viewers") is False else ""))
         if bundle_meta.get("platform") and bundle_meta["platform"] != plat:
             warnings.append(
@@ -5041,7 +5157,13 @@ def cmd_install_offline(
                 if wheels_dir.is_dir():
                     matches = sorted(wheels_dir.glob(f"klayout-*-{cp}-*.whl"))
                     if matches:
-                        installed_tools["pa-verify"] = install_pv_runtime_wheel(matches[0], prefix, plat, quiet)
+                        pv_spec = bundle_manifest.get("tools", {}).get("pa-verify") or {}
+                        pv_info = {
+                            "version": pv_spec.get("version"),
+                            "source": "bundle",
+                            **install_pv_runtime_wheel(matches[0], prefix, plat, quiet),
+                        }
+                        installed_tools["pa-verify"] = pv_info
                     else:
                         avail = [p.name for p in sorted(wheels_dir.glob("*.whl"))]
                         warnings.append(
@@ -5058,16 +5180,22 @@ def cmd_install_offline(
                         earc = eng_archives[0]
                         etype = "zip" if earc.name.lower().endswith(".zip") else "tar.gz"
                         eng_info = install_pv_engine_archive(earc, etype, prefix, quiet)
+                        eng_info["sha256"] = sha256_file(earc)
                         if isinstance(installed_tools.get("pa-verify"), dict):
                             installed_tools["pa-verify"]["pv_engine"] = eng_info
                         else:
-                            installed_tools["pa-verify"] = {"pv_engine": eng_info}
+                            pv_spec = bundle_manifest.get("tools", {}).get("pa-verify") or {}
+                            installed_tools["pa-verify"] = {
+                                "version": pv_spec.get("version"),
+                                "source": "bundle",
+                                "pv_engine": eng_info,
+                            }
 
             # Optional desktop viewers (installed only when requested by the active profile or --toolbox viewers)
             for tid in selected_viewers:
                 if tid in local_bins:
                     continue
-                vspec = manifest["tools"][tid]
+                vspec = (bundle_manifest.get("tools") or {}).get(tid) or manifest["tools"][tid]
                 v_src_dir = root / "engines" / "viewers" / tid
                 staged_files = sorted(p for p in v_src_dir.iterdir() if p.is_file()) if v_src_dir.is_dir() else []
                 if staged_files:
@@ -5085,6 +5213,7 @@ def cmd_install_offline(
                     vdir = install_viewer_artifact(tid, art_meta, chosen, prefix, quiet)
                     installed_tools[tid] = {
                         "version": vspec["version"],
+                        "release_tag": vspec.get("release_tag"),
                         "source": "bundle",
                         "path": str(vdir),
                         "filename": chosen.name,
@@ -5106,7 +5235,44 @@ def cmd_install_offline(
 
             bin_dir = prefix / "bin"
             if bin_dir.is_dir():
-                installed_tools["_bundled_binaries"] = sorted(f.name for f in bin_dir.iterdir() if f.is_file())
+                bundled_bin_names = sorted(f.name for f in bin_dir.iterdir() if f.is_file())
+                installed_tools["_bundled_binaries"] = bundled_bin_names
+                bundled_lower = {b.lower() for b in bundled_bin_names}
+                for tid, tspec in (bundle_manifest.get("tools") or {}).items():
+                    if tid in installed_tools:
+                        continue
+                    if selected_tools is not None and tid not in selected_tools:
+                        continue
+                    if tspec.get("category") == "viewer" or tspec.get("packaging") == "python-venv":
+                        continue
+                    if tid == "ngspice":
+                        ng_cands = {"ngspice", "ngspice.exe", "ngspice_con.exe"}
+                        if bundled_lower & ng_cands:
+                            ng_entry: Dict[str, Any] = {
+                                "version": tspec.get("version"),
+                                "source": "bundle",
+                            }
+                            osdi_dir = prefix / "lib" / "ngspice"
+                            osdi_files = sorted(p.name for p in osdi_dir.glob("*.osdi")) if osdi_dir.is_dir() else []
+                            if osdi_files:
+                                ng_entry["osdi_models"] = len(osdi_files)
+                                osdi_art = (tspec.get("osdi_artifacts") or {}).get(plat)
+                                if isinstance(osdi_art, dict):
+                                    ng_entry["osdi_plugins"] = {
+                                        "sha256": osdi_art.get("sha256"),
+                                        "filename": osdi_art.get("filename"),
+                                        "count": len(osdi_files),
+                                        "models": osdi_files,
+                                    }
+                            installed_tools[tid] = ng_entry
+                        continue
+                    expected_bins = [exe_name(b, plat).lower() for b in (tspec.get("binaries") or [tid])]
+                    if any(b in bundled_lower for b in expected_bins):
+                        installed_tools[tid] = {
+                            "version": tspec.get("version"),
+                            "release_tag": tspec.get("release_tag"),
+                            "source": "bundle",
+                        }
             pdks_dir = prefix / "pdks"
             if pdks_dir.is_dir():
                 for child in sorted(pdks_dir.iterdir()):
@@ -5114,12 +5280,16 @@ def cmd_install_offline(
                     if child.is_dir() and pjson.is_file() and child.name not in installed_pdks:
                         try:
                             pmeta = json.loads(pjson.read_text(encoding="utf-8"))
-                            installed_pdks[child.name] = {
+                            pspec_m = (bundle_manifest.get("pdks") or {}).get(child.name) or {}
+                            pdk_rec_b: Dict[str, Any] = {
                                 "source": "bundle",
                                 "path": str(child),
                                 "version": pmeta.get("version"),
                                 "schema": pmeta.get("schema"),
                             }
+                            if pspec_m.get("release_tag"):
+                                pdk_rec_b["release_tag"] = pspec_m["release_tag"]
+                            installed_pdks[child.name] = pdk_rec_b
                         except Exception:
                             pass
 
@@ -5151,6 +5321,17 @@ def cmd_install_offline(
         if not dry_run:
             log_info(f"  [path] {path_config['method']} ({path_config['action']}) -> {path_config['target']}", quiet)
 
+    bundle_ver_str = str(bundle_meta.get("version") or "").strip()
+    b_dist = bundle_manifest.get("distribution") or manifest["distribution"]
+    b_base_ver = str(b_dist.get("version") or manifest["distribution"]["version"])
+    if bundle_ver_str and bundle_ver_str.lstrip("v") != b_base_ver.lstrip("v"):
+        dist_release_tag = f"v{bundle_ver_str.lstrip('v')}"
+    else:
+        dist_release_tag = (
+            b_dist.get("release_tag")
+            or (f"v{bundle_ver_str.lstrip('v')}" if bundle_ver_str else None)
+            or f"v{b_base_ver.lstrip('v')}"
+        )
     result: Dict[str, Any] = {
         "schema": "plain-analog-install/1",
         "ok": True,
@@ -5158,6 +5339,8 @@ def cmd_install_offline(
         "auto_detected_bundle": auto_detected,
         "dry_run": dry_run,
         "timestamp": utc_now_iso(),
+        "distribution_version": manifest["distribution"]["version"],
+        "distribution_release_tag": dist_release_tag,
         "bundle": str(bundle_path),
         "bundle_tier": bundle_tier or None,
         "bundle_verified_files": verified_files,
@@ -5717,6 +5900,780 @@ def print_doctor_human(report: Dict[str, Any]) -> None:
             print(f"    x {e}")
 
 
+# ---------------------------------------------------------------------------
+# Remote manifest fetching, check-updates, and upgrade --latest helpers
+# ---------------------------------------------------------------------------
+
+_PV_ENGINE_TAG_RE = re.compile(r"(pv-engine-v\d+\.\d+\.\d+(?:-r[1-9]\d*)?)")
+_OSDI_TAG_RE = re.compile(r"(ngspice-osdi-v\d+\.\d+\.\d+(?:-r[1-9]\d*)?)")
+_BUNDLE_VER_RE = re.compile(r"plainanalog-tools-(\d+\.\d+\.\d+(?:-\d{8}(?:\.\d+)?)?)")
+_KLAYOUT_WHL_VER_RE = re.compile(r"klayout-(\d+\.\d+(?:\.\d+)*)-")
+
+
+def _is_url(value: str) -> bool:
+    low = value.strip().lower()
+    return low.startswith("https://") or low.startswith("http://") or low.startswith("file://")
+
+
+def _fetch_text_from_url(url: str, timeout: int = 30) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"HTTP {exc.code} fetching {url}: {exc.reason}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Network error fetching {url}: {exc.reason}") from exc
+
+
+def _extract_engine_tag(text: Optional[str]) -> Optional[str]:
+    if not text:
+        return None
+    m = _PV_ENGINE_TAG_RE.search(str(text))
+    return m.group(1) if m else None
+
+
+def _extract_osdi_tag(text: Optional[str]) -> Optional[str]:
+    if not text:
+        return None
+    m = _OSDI_TAG_RE.search(str(text))
+    return m.group(1) if m else None
+
+
+def load_remote_manifest_and_skills(
+    *,
+    repo: str = DEFAULT_UPDATES_REPO,
+    ref: str = DEFAULT_UPDATES_REF,
+    remote_manifest: Optional[str] = None,
+    local_skills_fallback: Optional[Dict[str, Any]] = None,
+    timeout: int = 30,
+) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    """Fetch/load a remote (or local-override) manifest.json and companion skills/index.json.
+
+    Strictly enforces `schema == 'plain-analog-tools/1'` (and `'plain-analog-skills/1'` when
+    a companion skills index is loaded) so schema-breaking future releases fail closed with
+    an actionable remediation message.
+    """
+    clean_repo = (repo or DEFAULT_UPDATES_REPO).strip().strip("/")
+    clean_ref = (ref or DEFAULT_UPDATES_REF).strip()
+    fallback_skills = (
+        local_skills_fallback
+        if isinstance(local_skills_fallback, dict)
+        else {"schema": SKILLS_SCHEMA, "skills": {}}
+    )
+    remote_bundled_skills: Dict[str, str] = {}
+    skills_source_label: Optional[str] = None
+
+    if remote_manifest and remote_manifest.strip():
+        raw_target = remote_manifest.strip()
+        if _is_url(raw_target):
+            manifest_source = raw_target
+            raw_text = _fetch_text_from_url(raw_target, timeout=timeout)
+            try:
+                manifest_data = json.loads(raw_text)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"Invalid JSON in remote manifest {raw_target}: {exc}") from exc
+
+            skills_data = fallback_skills
+            if raw_target.endswith("/manifest.json"):
+                base_url = raw_target[: -len("/manifest.json")]
+                cand_skills_url = f"{base_url}/skills/index.json"
+                try:
+                    s_raw = _fetch_text_from_url(cand_skills_url, timeout=timeout)
+                    s_parsed = json.loads(s_raw)
+                    if not isinstance(s_parsed, dict) or s_parsed.get("schema") != SKILLS_SCHEMA:
+                        raise RuntimeError(
+                            f"Remote skills index schema {s_parsed.get('schema') if isinstance(s_parsed, dict) else type(s_parsed).__name__!r} "
+                            f"is incompatible with this bootstrap.py (supports {SKILLS_SCHEMA!r}). "
+                            f"Run 'git pull' or download the latest plainanalog-tools-*-lite.zip from https://github.com/{clean_repo}/releases."
+                        )
+                    skills_data = s_parsed
+                    skills_source_label = cand_skills_url
+                    remote_bundled_skills["plain-analog"] = f"{base_url}/skills/plain-analog/SKILL.md"
+                except RuntimeError as exc:
+                    if "HTTP 404" in str(exc):
+                        skills_source_label = None
+                    else:
+                        raise
+        else:
+            p = Path(raw_target).expanduser().resolve()
+            if p.is_dir():
+                p = p / "manifest.json"
+            if not p.is_file():
+                raise RuntimeError(f"Remote manifest path not found: {p}")
+            manifest_source = str(p)
+            try:
+                manifest_data = json.loads(p.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"Invalid JSON in manifest {p}: {exc}") from exc
+
+            sib_skills = p.parent / "skills" / "index.json"
+            if sib_skills.is_file():
+                try:
+                    s_parsed = json.loads(sib_skills.read_text(encoding="utf-8"))
+                except json.JSONDecodeError as exc:
+                    raise RuntimeError(f"Invalid JSON in skills index {sib_skills}: {exc}") from exc
+                if not isinstance(s_parsed, dict) or s_parsed.get("schema") != SKILLS_SCHEMA:
+                    raise RuntimeError(
+                        f"Remote skills index schema {s_parsed.get('schema') if isinstance(s_parsed, dict) else type(s_parsed).__name__!r} "
+                        f"is incompatible with this bootstrap.py (supports {SKILLS_SCHEMA!r})."
+                    )
+                skills_data = s_parsed
+                skills_source_label = str(sib_skills)
+            else:
+                skills_data = fallback_skills
+            sib_pa_skill = p.parent / "skills" / "plain-analog"
+            if (sib_pa_skill / "SKILL.md").is_file():
+                remote_bundled_skills["plain-analog"] = str(sib_pa_skill)
+    else:
+        base_url = f"https://raw.githubusercontent.com/{clean_repo}/{clean_ref}"
+        manifest_source = f"{base_url}/manifest.json"
+        raw_text = _fetch_text_from_url(manifest_source, timeout=timeout)
+        try:
+            manifest_data = json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Invalid JSON in remote manifest {manifest_source}: {exc}") from exc
+
+        cand_skills_url = f"{base_url}/skills/index.json"
+        try:
+            s_raw = _fetch_text_from_url(cand_skills_url, timeout=timeout)
+            s_parsed = json.loads(s_raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Invalid JSON in remote skills index {cand_skills_url}: {exc}") from exc
+        if not isinstance(s_parsed, dict) or s_parsed.get("schema") != SKILLS_SCHEMA:
+            raise RuntimeError(
+                f"Remote skills index schema {s_parsed.get('schema') if isinstance(s_parsed, dict) else type(s_parsed).__name__!r} "
+                f"is incompatible with this bootstrap.py (supports {SKILLS_SCHEMA!r}). "
+                f"Run 'git pull' or download the latest plainanalog-tools-*-lite.zip from https://github.com/{clean_repo}/releases."
+            )
+        skills_data = s_parsed
+        skills_source_label = cand_skills_url
+        remote_bundled_skills["plain-analog"] = f"{base_url}/skills/plain-analog/SKILL.md"
+
+    if not isinstance(manifest_data, dict):
+        raise RuntimeError(f"Remote manifest {manifest_source} must be a JSON object")
+    got_schema = manifest_data.get("schema")
+    if got_schema != MANIFEST_SCHEMA:
+        raise RuntimeError(
+            f"Remote manifest schema {got_schema!r} is incompatible with this bootstrap.py "
+            f"(supports {MANIFEST_SCHEMA!r}). Update your tools checkout with 'git pull' or "
+            f"download the latest plainanalog-tools-*-lite.zip from https://github.com/{clean_repo}/releases."
+        )
+    for req_key in ("distribution", "tools", "pdks"):
+        if not isinstance(manifest_data.get(req_key), dict):
+            raise RuntimeError(f"Remote manifest {manifest_source} missing required object '{req_key}'")
+
+    source_info: Dict[str, Any] = {
+        "repo": clean_repo,
+        "ref": clean_ref,
+        "manifest": manifest_source,
+        "skills_index": skills_source_label,
+        "remote_bundled_skills": remote_bundled_skills,
+    }
+    return manifest_data, skills_data, source_info
+
+
+def validate_upgrade_latest_safety(
+    *,
+    mode: str,
+    bundle: Optional[Path],
+    script_dir: Path = SCRIPT_DIR,
+) -> None:
+    """Fail-closed guard ensuring `upgrade --latest` never violates offline air-gap guarantees."""
+    if mode == "offline" or bundle is not None:
+        raise RuntimeError(
+            "--latest requires online mode and cannot be combined with --mode offline or --bundle. "
+            "For air-gapped offline upgrades, download the latest '-core' or '-full' offline bundle "
+            "from https://github.com/plain-analog/tools/releases."
+        )
+    if mode == "auto" and detect_self_bundle_root(script_dir) is not None:
+        raise RuntimeError(
+            "--latest cannot run implicitly from inside an extracted offline bundle directory. "
+            "Pass '--mode online --latest' to explicitly fetch updates over the network, or "
+            "download and run the latest '-core'/'-full' offline bundle."
+        )
+
+
+def _probe_legacy_tool_version(
+    tid: str,
+    spec: Dict[str, Any],
+    prefix: Path,
+    plat: str,
+) -> Optional[str]:
+    """Best-effort version probe for legacy prefixes whose installed.json omitted per-tool versions."""
+    vc = spec.get("version_check") or {}
+    bin_name = vc.get("binary") or (spec.get("binaries") or [tid])[0]
+    cand = prefix / "bin" / exe_name(str(bin_name), plat)
+    if not cand.is_file():
+        return None
+    env = os.environ.copy()
+    env["PATH"] = str(prefix / "bin") + os.pathsep + env.get("PATH", "")
+    rc, out, err = run_cmd([str(cand), *(vc.get("args") or ["--version"])], timeout=8, env=env)
+    if rc != 0:
+        return None
+    combined = out or err
+    parse_mode = vc.get("parse", "stdout")
+    if parse_mode == "json":
+        for line in out.splitlines():
+            st = line.strip()
+            if not st.startswith("{"):
+                continue
+            try:
+                obj = json.loads(st)
+            except json.JSONDecodeError:
+                continue
+            field = vc.get("field", "version")
+            if field in obj:
+                return str(obj[field])
+    elif parse_mode == "regex":
+        m = re.search(vc.get("pattern", r"([0-9]+\.[0-9]+(?:\.[0-9]+)?)"), combined)
+        if m:
+            return m.group(1)
+    else:
+        first = combined.splitlines()[0].strip() if combined.splitlines() else ""
+        if first:
+            return first
+    return None
+
+
+def _detect_current_release_tag(
+    prefix: Path,
+    ledger: Dict[str, Any],
+) -> Tuple[Optional[str], bool]:
+    """Return (current_release_tag, is_explicit_release_tag) from ledger and on-disk metadata."""
+    drt = ledger.get("distribution_release_tag")
+    if isinstance(drt, str) and drt.strip():
+        return drt.strip(), True
+
+    inst_skills = ledger.get("installed_skills")
+    if isinstance(inst_skills, dict):
+        pa_sk = inst_skills.get("plain-analog")
+        if isinstance(pa_sk, dict) and isinstance(pa_sk.get("release_tag"), str) and pa_sk["release_tag"].strip():
+            return pa_sk["release_tag"].strip(), True
+
+    pa_marker = prefix / "skills" / "plain-analog" / SKILL_MARKER_NAME
+    if pa_marker.is_file():
+        try:
+            mdata = json.loads(pa_marker.read_text(encoding="utf-8"))
+            if isinstance(mdata.get("release_tag"), str) and mdata["release_tag"].strip():
+                return mdata["release_tag"].strip(), True
+        except Exception:
+            pass
+
+    bundle_str = ledger.get("bundle")
+    if isinstance(bundle_str, str) and bundle_str.strip():
+        m = _BUNDLE_VER_RE.search(bundle_str)
+        if m:
+            return f"v{m.group(1)}", True
+
+    dver = ledger.get("distribution_version")
+    if isinstance(dver, str) and dver.strip():
+        return f"v{dver.strip().lstrip('v')}", False
+
+    return None, False
+
+
+def cmd_check_updates(
+    prefix: Path,
+    remote_manifest: Dict[str, Any],
+    remote_skills_index: Dict[str, Any],
+    source_info: Dict[str, Any],
+    *,
+    include_all: bool = False,
+    plat: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Compare an installed PlainAnalog prefix against a target/remote manifest and skills index."""
+    eff_plat = plat or detect_platform()
+    ledger = load_installed_ledger(prefix)
+    is_installed = bool(ledger) or (prefix / "bin").is_dir() or (prefix / "pdks").is_dir()
+
+    dist = remote_manifest.get("distribution") or {}
+    latest_release = str(dist.get("release_tag") or f"v{dist.get('version')}")
+    current_release, explicit_release = _detect_current_release_tag(prefix, ledger) if is_installed else (None, False)
+
+    updates: List[Dict[str, Any]] = []
+    tools_report: Dict[str, Any] = {}
+    pdks_report: Dict[str, Any] = {}
+    skills_report: Dict[str, Any] = {}
+
+    if is_installed and explicit_release and current_release and current_release != latest_release:
+        updates.append({
+            "kind": "distribution",
+            "id": "plain-analog-tools",
+            "current": current_release,
+            "latest": latest_release,
+        })
+
+    # --- 1. Tools ---
+    remote_tools: Dict[str, Any] = remote_manifest.get("tools") or {}
+    ledger_tools = ledger.get("installed_tools") if isinstance(ledger.get("installed_tools"), dict) else {}
+    installed_tool_ids: set = {k for k in ledger_tools.keys() if k in remote_tools}
+
+    # Include tools implied by recorded toolboxes or present on disk (legacy offline prefixes)
+    if is_installed:
+        raw_tbs = ledger.get("toolboxes")
+        if isinstance(raw_tbs, list):
+            for tb_id in raw_tbs:
+                tb_spec = (remote_manifest.get("toolboxes") or {}).get(tb_id)
+                if isinstance(tb_spec, dict):
+                    for tid in tb_spec.get("tools") or []:
+                        if tid not in remote_tools:
+                            continue
+                        tspec = remote_tools[tid]
+                        if tspec.get("category") == "viewer":
+                            vdir = prefix / "engines" / tid
+                            if vdir.is_dir() and any(vdir.iterdir()):
+                                installed_tool_ids.add(tid)
+                        else:
+                            installed_tool_ids.add(tid)
+
+        bin_dir = prefix / "bin"
+        bin_names_lo = {f.name.lower() for f in bin_dir.iterdir() if f.is_file()} if bin_dir.is_dir() else set()
+        for tid, tspec in remote_tools.items():
+            if tid in installed_tool_ids:
+                continue
+            if tspec.get("category") == "viewer":
+                vdir = prefix / "engines" / tid
+                if vdir.is_dir() and any(vdir.iterdir()):
+                    installed_tool_ids.add(tid)
+            elif tspec.get("packaging") == "python-venv":
+                vname = str(tspec.get("venv_name") or tid)
+                if venv_python_path(prefix / "engines" / vname / "venv", eff_plat).is_file():
+                    installed_tool_ids.add(tid)
+            elif tid == "pa-verify":
+                if (prefix / "engines" / "pv-runtime" / "site-packages").is_dir() or (
+                    bin_names_lo & {"pa-verify", "pa-verify.cmd", "pa-verify.exe"}
+                ):
+                    installed_tool_ids.add(tid)
+            elif tid == "ngspice":
+                if bin_names_lo & {"ngspice", "ngspice.exe", "ngspice_con.exe"}:
+                    installed_tool_ids.add(tid)
+            else:
+                exp = {exe_name(str(b), eff_plat).lower() for b in (tspec.get("binaries") or [tid])}
+                if bin_names_lo & exp:
+                    installed_tool_ids.add(tid)
+
+    for tid, rspec in remote_tools.items():
+        rem_ver = str(rspec.get("version") or "")
+        rem_tag = rspec.get("release_tag")
+        if tid not in installed_tool_ids:
+            if include_all:
+                tools_report[tid] = {
+                    "status": "not_installed",
+                    "installed": False,
+                    "current_version": None,
+                    "latest_version": rem_ver or None,
+                    "latest_release_tag": rem_tag,
+                }
+            continue
+
+        rec = ledger_tools.get(tid) if isinstance(ledger_tools.get(tid), dict) else {}
+        src = rec.get("source")
+        if src == "local-bin":
+            tools_report[tid] = {
+                "status": "local_override",
+                "installed": True,
+                "current_version": rec.get("version"),
+                "latest_version": rem_ver or None,
+                "latest_release_tag": rem_tag,
+                "source": src,
+            }
+            continue
+
+        cur_ver: Optional[str] = str(rec["version"]) if rec.get("version") is not None else None
+        cur_tag: Optional[str] = str(rec["release_tag"]) if rec.get("release_tag") else None
+        details: Dict[str, Any] = {}
+        needs_update = False
+        cur_display = cur_ver
+        lat_display = rem_ver
+
+        if tid == "pa-verify":
+            # Resolve installed klayout runtime version + pv-engine revision
+            eng_meta_path = prefix / "engines" / "pv-runtime" / "engine-meta.json"
+            eng_meta: Dict[str, Any] = {}
+            if eng_meta_path.is_file():
+                try:
+                    eng_meta = json.loads(eng_meta_path.read_text(encoding="utf-8"))
+                except Exception:
+                    eng_meta = {}
+            if cur_ver is None:
+                whl_name = str(rec.get("wheel") or "")
+                m_w = _KLAYOUT_WHL_VER_RE.search(whl_name)
+                if m_w:
+                    cur_ver = m_w.group(1)
+                elif eng_meta.get("klayout_version"):
+                    cur_ver = str(eng_meta["klayout_version"])
+
+            pv_eng_rec = rec.get("pv_engine") if isinstance(rec.get("pv_engine"), dict) else {}
+            cur_eng_sha = pv_eng_rec.get("sha256")
+            cur_eng_tag = _extract_engine_tag(pv_eng_rec.get("engine_archive"))
+            rem_eng_art = (rspec.get("engine_artifacts") or {}).get(eff_plat) or {}
+            rem_eng_sha = rem_eng_art.get("sha256")
+            rem_eng_tag = _extract_engine_tag(rem_eng_art.get("filename") or rem_eng_art.get("url"))
+
+            eng_update = False
+            if rem_eng_art:
+                if cur_eng_sha and rem_eng_sha and str(cur_eng_sha).lower() != str(rem_eng_sha).lower():
+                    eng_update = True
+                elif cur_eng_tag and rem_eng_tag and cur_eng_tag != rem_eng_tag:
+                    eng_update = True
+                elif (
+                    not cur_eng_sha
+                    and not cur_eng_tag
+                    and eng_meta.get("klayout_version")
+                    and str(eng_meta["klayout_version"]) != rem_ver
+                ):
+                    eng_update = True
+                if cur_eng_tag or rem_eng_tag:
+                    details["pv_engine"] = {
+                        "current": cur_eng_tag,
+                        "latest": rem_eng_tag,
+                        "update_available": eng_update,
+                    }
+
+            if cur_ver is not None and rem_ver and cur_ver != rem_ver:
+                needs_update = True
+            if eng_update:
+                needs_update = True
+            cur_display = f"{cur_ver} ({cur_eng_tag})" if (eng_update and cur_eng_tag) else cur_ver
+            lat_display = f"{rem_ver} ({rem_eng_tag})" if (eng_update and rem_eng_tag) else rem_ver
+
+        elif tid == "ngspice":
+            if cur_ver is None:
+                cur_ver = _probe_legacy_tool_version("ngspice", rspec, prefix, eff_plat)
+            bin_update = bool(cur_ver and cur_ver != "system" and rem_ver and cur_ver != rem_ver)
+            rem_osdi = (rspec.get("osdi_artifacts") or {}).get(eff_plat)
+            osdi_update = False
+            if isinstance(rem_osdi, dict) and rem_osdi.get("url"):
+                osdi_rec = rec.get("osdi_plugins") if isinstance(rec.get("osdi_plugins"), dict) else {}
+                cur_osdi_sha = osdi_rec.get("sha256")
+                cur_osdi_tag = _extract_osdi_tag(osdi_rec.get("filename"))
+                rem_osdi_sha = rem_osdi.get("sha256")
+                rem_osdi_tag = _extract_osdi_tag(rem_osdi.get("filename") or rem_osdi.get("url"))
+                osdi_dir = prefix / "lib" / "ngspice"
+                disk_osdi_count = len(list(osdi_dir.glob("*.osdi"))) if osdi_dir.is_dir() else 0
+                cur_osdi_count = rec.get("osdi_models") if isinstance(rec.get("osdi_models"), int) else disk_osdi_count
+
+                if cur_osdi_sha and rem_osdi_sha and str(cur_osdi_sha).lower() != str(rem_osdi_sha).lower():
+                    osdi_update = True
+                elif cur_osdi_tag and rem_osdi_tag and cur_osdi_tag != rem_osdi_tag:
+                    osdi_update = True
+                elif cur_osdi_count == 0:
+                    osdi_update = True
+                details["osdi_plugins"] = {
+                    "current": cur_osdi_tag or (str(cur_osdi_sha)[:12] if cur_osdi_sha else f"{cur_osdi_count} plugin(s)"),
+                    "latest": rem_osdi_tag,
+                    "update_available": osdi_update,
+                }
+            needs_update = bin_update or osdi_update
+            cur_display = (
+                f"{cur_ver or 'unknown'} (osdi: {details['osdi_plugins']['current']})"
+                if (osdi_update and "osdi_plugins" in details)
+                else cur_ver
+            )
+            lat_display = (
+                f"{rem_ver} (osdi: {details['osdi_plugins']['latest']})"
+                if (osdi_update and "osdi_plugins" in details)
+                else rem_ver
+            )
+
+        else:
+            if cur_ver is None:
+                if rspec.get("packaging") == "python-venv":
+                    pv_probe = probe_python_venv_tool(tid, rspec, prefix, eff_plat)
+                    if pv_probe.get("version"):
+                        cur_ver = str(pv_probe["version"])
+                elif rspec.get("category") != "viewer":
+                    cur_ver = _probe_legacy_tool_version(tid, rspec, prefix, eff_plat)
+            cur_display = cur_ver
+            if cur_ver is not None and rem_ver and cur_ver != rem_ver:
+                needs_update = True
+            elif cur_tag and rem_tag and cur_tag != rem_tag:
+                needs_update = True
+                cur_display = cur_tag
+                lat_display = str(rem_tag)
+
+        if cur_ver is None and not needs_update:
+            status = "unknown"
+        elif needs_update:
+            status = "update-available"
+            updates.append({
+                "kind": "tool",
+                "id": tid,
+                "current": cur_display or "unknown",
+                "latest": lat_display or rem_ver,
+            })
+        else:
+            status = "up-to-date"
+
+        entry_t: Dict[str, Any] = {
+            "status": status,
+            "installed": True,
+            "current_version": cur_ver,
+            "current_release_tag": cur_tag,
+            "latest_version": rem_ver or None,
+            "latest_release_tag": rem_tag,
+        }
+        if details:
+            entry_t["details"] = details
+        tools_report[tid] = entry_t
+
+    # --- 2. PDKs ---
+    remote_pdks: Dict[str, Any] = remote_manifest.get("pdks") or {}
+    ledger_pdks = ledger.get("installed_pdks") if isinstance(ledger.get("installed_pdks"), dict) else {}
+    installed_pdk_ids: set = {k for k in ledger_pdks.keys() if k in remote_pdks}
+    pdks_root = prefix / "pdks"
+    if pdks_root.is_dir():
+        for child in sorted(pdks_root.iterdir()):
+            if child.is_dir() and (child / "pdk.json").is_file() and child.name in remote_pdks:
+                installed_pdk_ids.add(child.name)
+
+    for pid, pspec in remote_pdks.items():
+        rem_ver = str(pspec.get("version") or "")
+        rem_tag = pspec.get("release_tag")
+        if pid not in installed_pdk_ids:
+            if include_all:
+                pdks_report[pid] = {
+                    "status": "not_installed",
+                    "installed": False,
+                    "current_version": None,
+                    "latest_version": rem_ver or None,
+                    "latest_release_tag": rem_tag,
+                }
+            continue
+
+        rec = ledger_pdks.get(pid) if isinstance(ledger_pdks.get(pid), dict) else {}
+        if rec.get("source") == "local-pdk":
+            pdks_report[pid] = {
+                "status": "local_override",
+                "installed": True,
+                "current_version": rec.get("version"),
+                "latest_version": rem_ver or None,
+                "latest_release_tag": rem_tag,
+                "source": "local-pdk",
+            }
+            continue
+
+        pmeta = _load_pdk_json_dict(pdks_root / pid)
+        cur_ver = (
+            str(pmeta["version"])
+            if (isinstance(pmeta, dict) and pmeta.get("version") is not None)
+            else (str(rec["version"]) if rec.get("version") is not None else None)
+        )
+        cur_tag = str(rec["release_tag"]) if rec.get("release_tag") else None
+
+        if cur_ver is None:
+            status = "unknown"
+        elif rem_ver and cur_ver != rem_ver:
+            status = "update-available"
+            updates.append({
+                "kind": "pdk",
+                "id": pid,
+                "current": cur_ver,
+                "latest": rem_ver,
+            })
+        elif cur_tag and rem_tag and cur_tag != rem_tag:
+            status = "update-available"
+            updates.append({
+                "kind": "pdk",
+                "id": pid,
+                "current": cur_tag,
+                "latest": str(rem_tag),
+            })
+        else:
+            status = "up-to-date"
+
+        pdks_report[pid] = {
+            "status": status,
+            "installed": True,
+            "current_version": cur_ver,
+            "current_release_tag": cur_tag,
+            "latest_version": rem_ver or None,
+            "latest_release_tag": rem_tag,
+        }
+
+    # --- 3. Skills ---
+    remote_skills: Dict[str, Any] = (remote_skills_index.get("skills") or {}) if isinstance(remote_skills_index, dict) else {}
+    ledger_skills = ledger.get("installed_skills") if isinstance(ledger.get("installed_skills"), dict) else {}
+    skills_root = prefix / "skills"
+    installed_skill_ids: set = set()
+    if ledger.get("skills_installed") is not False or (skills_root.is_dir() and any(skills_root.iterdir())):
+        for sname, sspec in remote_skills.items():
+            dir_name = skill_install_name(sname, sspec)
+            if sname in ledger_skills:
+                installed_skill_ids.add(sname)
+            elif (skills_root / dir_name / "SKILL.md").is_file() or (skills_root / sname / "SKILL.md").is_file():
+                installed_skill_ids.add(sname)
+
+    for sname, sspec in remote_skills.items():
+        rem_ver = str(sspec.get("tool_version") or "")
+        rem_tag = sspec.get("release_tag")
+        dir_name = skill_install_name(sname, sspec)
+        if sname not in installed_skill_ids:
+            if include_all:
+                skills_report[sname] = {
+                    "status": "not_installed",
+                    "installed": False,
+                    "install_name": dir_name,
+                    "current_version": None,
+                    "latest_version": rem_ver or None,
+                    "latest_release_tag": rem_tag,
+                }
+            continue
+
+        rec = ledger_skills.get(sname) if isinstance(ledger_skills.get(sname), dict) else {}
+        marker_data: Dict[str, Any] = {}
+        for cand_dir in (skills_root / dir_name, skills_root / sname):
+            mf = cand_dir / SKILL_MARKER_NAME
+            if mf.is_file():
+                try:
+                    parsed_m = json.loads(mf.read_text(encoding="utf-8"))
+                    if isinstance(parsed_m, dict):
+                        marker_data = parsed_m
+                        break
+                except Exception:
+                    pass
+
+        src = marker_data.get("source") or rec.get("source")
+        if src == "local-skill":
+            skills_report[sname] = {
+                "status": "local_override",
+                "installed": True,
+                "install_name": dir_name,
+                "current_version": marker_data.get("version") or rec.get("version"),
+                "latest_version": rem_ver or None,
+                "latest_release_tag": rem_tag,
+                "source": "local-skill",
+            }
+            continue
+
+        cur_ver_raw = marker_data.get("version") or rec.get("version")
+        cur_ver = str(cur_ver_raw) if cur_ver_raw is not None else None
+        cur_tag_raw = marker_data.get("release_tag") or rec.get("release_tag")
+        cur_tag = str(cur_tag_raw) if cur_tag_raw else None
+
+        needs_sk_update = False
+        cur_disp = cur_ver
+        lat_disp = rem_ver
+        if cur_ver is not None and rem_ver and cur_ver != rem_ver:
+            needs_sk_update = True
+        elif cur_tag and rem_tag and cur_tag != rem_tag:
+            needs_sk_update = True
+            cur_disp = cur_tag
+            lat_disp = str(rem_tag)
+
+        if cur_ver is None and cur_tag is None:
+            status = "unknown"
+        elif needs_sk_update:
+            status = "update-available"
+            updates.append({
+                "kind": "skill",
+                "id": sname,
+                "current": cur_disp or "unknown",
+                "latest": lat_disp or rem_ver,
+            })
+        else:
+            status = "up-to-date"
+
+        skills_report[sname] = {
+            "status": status,
+            "installed": True,
+            "install_name": dir_name,
+            "current_version": cur_ver,
+            "current_release_tag": cur_tag,
+            "latest_version": rem_ver or None,
+            "latest_release_tag": rem_tag,
+        }
+
+    public_source = {
+        "repo": source_info.get("repo"),
+        "ref": source_info.get("ref"),
+        "manifest": source_info.get("manifest"),
+        "skills_index": source_info.get("skills_index"),
+    }
+    return {
+        "schema": UPDATES_SCHEMA,
+        "ok": True,
+        "timestamp": utc_now_iso(),
+        "platform": eff_plat,
+        "prefix": str(prefix),
+        "installed": is_installed,
+        "source": public_source,
+        "current_release": current_release,
+        "latest_release": latest_release,
+        "has_updates": len(updates) > 0,
+        "updates": updates,
+        "tools": tools_report,
+        "pdks": pdks_report,
+        "skills": skills_report,
+    }
+
+
+def print_updates_human(report: Dict[str, Any], *, include_all: bool = False) -> None:
+    print(f"PlainAnalog Update Check ({report['platform']})")
+    print(f"  Prefix  : {report['prefix']}")
+    print(f"  Source  : {report['source']['manifest']}")
+    cur_rel = report.get("current_release") or "(unknown)"
+    lat_rel = report.get("latest_release") or "(unknown)"
+    if not report.get("installed"):
+        print(f"  Release : not installed (latest: {lat_rel})")
+        print("\nNo PlainAnalog installation found at this prefix.")
+        print("  Run: python bootstrap.py install")
+    else:
+        dist_upd = next((u for u in report.get("updates") or [] if u.get("kind") == "distribution"), None)
+        if dist_upd is not None:
+            rel_tag_state = f"update-available ({dist_upd['current']} -> {dist_upd['latest']})"
+        elif cur_rel == lat_rel:
+            rel_tag_state = f"up-to-date ({cur_rel})"
+        elif cur_rel == "(unknown)":
+            rel_tag_state = f"unknown (latest: {lat_rel})"
+        else:
+            rel_tag_state = f"{cur_rel} (latest: {lat_rel})"
+        print(f"  Release : {rel_tag_state}")
+
+    def _print_section(title: str, items: Dict[str, Any], section_kind: str) -> None:
+        if not items:
+            return
+        print(f"\n  {title}:")
+        for key, info in items.items():
+            st = info.get("status", "unknown")
+            cur_v = info.get("current_version") or info.get("current_release_tag") or "-"
+            lat_v = info.get("latest_version") or info.get("latest_release_tag") or "-"
+            if st == "update-available":
+                matched = next(
+                    (
+                        u for u in report.get("updates") or []
+                        if u.get("kind") == section_kind and u.get("id") == key
+                    ),
+                    None,
+                )
+                c_txt = matched["current"] if matched else cur_v
+                l_txt = matched["latest"] if matched else lat_v
+                print(f"    {key:18s} update-available  {c_txt} -> {l_txt}")
+            elif st == "up-to-date":
+                print(f"    {key:18s} up-to-date        {cur_v}")
+            elif st == "not_installed":
+                print(f"    {key:18s} not-installed     (latest: {lat_v})")
+            elif st == "local_override":
+                print(f"    {key:18s} local-override    {cur_v}")
+            else:
+                print(f"    {key:18s} {st:16s}  {cur_v} (latest: {lat_v})")
+
+    _print_section("Tools", report.get("tools") or {}, "tool")
+    _print_section("PDKs", report.get("pdks") or {}, "pdk")
+    _print_section("Skills", report.get("skills") or {}, "skill")
+
+    if report.get("installed"):
+        print("")
+        if report.get("has_updates"):
+            repo_slug = report.get("source", {}).get("repo") or DEFAULT_UPDATES_REPO
+            print(f"Updates available ({len(report['updates'])} item(s)):")
+            print("  Online  : python bootstrap.py upgrade --latest")
+            print(f"  Offline : download the latest '-core' or '-full' offline bundle from https://github.com/{repo_slug}/releases")
+        else:
+            print("All installed PlainAnalog components are up to date.")
+
+
 def _add_install_common_args(p_sub: argparse.ArgumentParser, *, is_upgrade: bool) -> None:
     p_sub.add_argument(
         "--mode",
@@ -5790,6 +6747,53 @@ def build_parser() -> argparse.ArgumentParser:
         help="Upgrade an existing PlainAnalog prefix in place (preserves profile/toolboxes and refreshes managed skill targets)",
     )
     _add_install_common_args(p_upg, is_upgrade=True)
+    p_upg.add_argument(
+        "--latest",
+        action="store_true",
+        help="Fetch the latest manifest.json and skills/index.json online before upgrading (online mode only)",
+    )
+    p_upg.add_argument(
+        "--repo",
+        default=DEFAULT_UPDATES_REPO,
+        help=f"GitHub owner/repo for --latest (default: {DEFAULT_UPDATES_REPO})",
+    )
+    p_upg.add_argument(
+        "--ref",
+        default=DEFAULT_UPDATES_REF,
+        help=f"Git branch or tag for --latest (default: {DEFAULT_UPDATES_REF})",
+    )
+    p_upg.add_argument(
+        "--remote-manifest",
+        help="Optional local path or URL overriding remote manifest.json for --latest",
+    )
+
+    # check-updates
+    p_cu = sub.add_parser(
+        "check-updates",
+        help="Read-only check comparing installed tools, PDKs, and skills against the latest manifest",
+    )
+    p_cu.add_argument("--prefix", help="Install prefix (default: $PLAIN_ANALOG_HOME or ~/.plain-analog)")
+    p_cu.add_argument(
+        "--repo",
+        default=DEFAULT_UPDATES_REPO,
+        help=f"GitHub owner/repo to check (default: {DEFAULT_UPDATES_REPO})",
+    )
+    p_cu.add_argument(
+        "--ref",
+        default=DEFAULT_UPDATES_REF,
+        help=f"Git branch or tag to check (default: {DEFAULT_UPDATES_REF})",
+    )
+    p_cu.add_argument(
+        "--remote-manifest",
+        help="Optional local manifest.json path, bundle directory, or URL to compare against",
+    )
+    p_cu.add_argument(
+        "--all",
+        action="store_true",
+        dest="include_all",
+        help="Also display uninstalled tools, PDKs, and skills available in the target catalog",
+    )
+    p_cu.add_argument("--json", action="store_true", dest="as_json", help="Emit plain-analog-updates/1 JSON")
 
     # list-toolboxes
     p_lt = sub.add_parser("list-toolboxes", help="List available toolboxes, profiles, and open PDK packs")
@@ -5898,6 +6902,36 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "check-updates":
+        prefix = resolve_prefix(args.prefix)
+        local_sk_fallback = load_skills_index(args.manifest.parent / "skills" / "index.json")
+        try:
+            rem_manifest, rem_skills, src_info = load_remote_manifest_and_skills(
+                repo=args.repo,
+                ref=args.ref,
+                remote_manifest=args.remote_manifest,
+                local_skills_fallback=local_sk_fallback,
+            )
+            report = cmd_check_updates(
+                prefix=prefix,
+                remote_manifest=rem_manifest,
+                remote_skills_index=rem_skills,
+                source_info=src_info,
+                include_all=bool(args.include_all),
+            )
+        except Exception as exc:
+            if args.as_json:
+                print(json.dumps({"schema": UPDATES_SCHEMA, "ok": False, "prefix": str(prefix), "error": str(exc)}, indent=2))
+            else:
+                print(f"error: {exc}", file=sys.stderr)
+            return 1
+        if args.as_json:
+            print(json.dumps(report, indent=2))
+        else:
+            print_updates_human(report, include_all=bool(args.include_all))
+        return 0
+
     manifest = load_manifest(args.manifest)
     skills_index = load_skills_index(args.manifest.parent / "skills" / "index.json")
 
@@ -6082,8 +7116,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         local_pdks = parse_kv_overrides(args.local_pdk)
         local_skills = parse_kv_overrides(args.local_skill)
         quiet = bool(args.as_json or args.quiet)
-        eff_mode, bundle_path, auto_detected = resolve_install_mode(args.mode, args.bundle)
         is_upgrade = args.command == "upgrade"
+        latest_source_info: Optional[Dict[str, Any]] = None
+        remote_bundled_skills: Optional[Dict[str, str]] = None
+        write_skills_index_payload = False
+
+        if is_upgrade and getattr(args, "remote_manifest", None) and not getattr(args, "latest", False):
+            raise RuntimeError("--remote-manifest on 'upgrade' requires --latest")
+        if is_upgrade and getattr(args, "latest", False):
+            validate_upgrade_latest_safety(mode=args.mode, bundle=args.bundle)
+            manifest, skills_index, latest_source_info = load_remote_manifest_and_skills(
+                repo=args.repo,
+                ref=args.ref,
+                remote_manifest=args.remote_manifest,
+                local_skills_fallback=skills_index,
+            )
+            remote_bundled_skills = latest_source_info.get("remote_bundled_skills") or None
+            write_skills_index_payload = True
+            eff_mode, bundle_path, auto_detected = "online", None, False
+        else:
+            eff_mode, bundle_path, auto_detected = resolve_install_mode(args.mode, args.bundle)
 
         if is_upgrade:
             upg = resolve_upgrade_options(
@@ -6169,6 +7221,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 quiet=quiet,
                 selected_toolboxes=eff_toolboxes,
                 pdk_base_profile=eff_pdk_base_profile,
+                remote_bundled_skills=remote_bundled_skills,
+                write_skills_index_payload=write_skills_index_payload,
             )
         if is_upgrade and upg is not None:
             res["upgrade"] = {
@@ -6177,6 +7231,15 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "preserved_from_ledger": upg["preserved_from_ledger"],
                 "refreshed_skill_dirs": upg["refreshed_skill_dirs"],
             }
+            if latest_source_info is not None:
+                res["upgrade"]["latest"] = {
+                    "enabled": True,
+                    "repo": latest_source_info.get("repo"),
+                    "ref": latest_source_info.get("ref"),
+                    "manifest": latest_source_info.get("manifest"),
+                    "skills_index": latest_source_info.get("skills_index"),
+                    "release_tag": manifest["distribution"].get("release_tag"),
+                }
             if not args.dry_run:
                 write_installed_ledger(prefix, res)
         if args.as_json:

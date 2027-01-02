@@ -146,7 +146,8 @@ Default prefix is `~/.plain-analog` (override via `PLAIN_ANALOG_HOME` or `--pref
 - `python3 bootstrap.py list-compatible [--json]` — inspect verified external compatible tools (`compatible.json`, External · Not bundled in core/full).
 - `python3 bootstrap.py verify-manifest [--check-urls] [--json]` — validate `manifest.json` (`toolboxes`, `profiles`, artifacts), `compatible.json`, and `skills/index.json` SHA-256 digests.
 - `python3 bootstrap.py install [--mode auto|online|offline] [--bundle PATH] [--profile core|full|minimal] [--toolbox IDS|all] [--pdk IDS|all|none] [--no-path] [--no-skills] [--skills-target auto|none|codex|claude|agents|project] [--skills-dir DIR] [--dry-run] [--quiet] [--json]` — full or modular turnkey install (`--profile core` by default when `--toolbox` is omitted; `--profile minimal` is a compatibility alias).
-- `python3 bootstrap.py upgrade [--prefix DIR] [--profile core|full|minimal] [--toolbox IDS|all] [--pdk IDS|all|none] [--bundle PATH] [--no-path] [--skills-target ...] [--skills-dir DIR] [--dry-run] [--quiet] [--json]` — in-place upgrade reusing `<prefix>/.cache` (SHA-256 verified), preserving the prior profile/toolboxes from `<prefix>/installed.json` (or incrementally adding `--toolbox`), cleanly replacing upgraded viewers and PDKs, and refreshing previously recorded managed targets in `<prefix>/skills/deployed.json`.
+- `python3 bootstrap.py check-updates [--prefix DIR] [--repo OWNER/REPO] [--ref REF] [--remote-manifest PATH_OR_URL] [--all] [--json]` — read-only update check comparing installed tools, `pa-verify` `pv-engine`, `ngspice` OSDI plugins, PDKs, and skills against the latest manifest (`plain-analog-updates/1`).
+- `python3 bootstrap.py upgrade [--prefix DIR] [--latest] [--repo OWNER/REPO] [--ref REF] [--profile core|full|minimal] [--toolbox IDS|all] [--pdk IDS|all|none] [--bundle PATH] [--no-path] [--skills-target ...] [--skills-dir DIR] [--dry-run] [--quiet] [--json]` — in-place upgrade reusing `<prefix>/.cache` (SHA-256 verified), preserving the prior profile/toolboxes from `<prefix>/installed.json` (or incrementally adding `--toolbox`), cleanly replacing upgraded viewers and PDKs, and refreshing previously recorded managed targets in `<prefix>/skills/deployed.json`. Pass `--latest` (online mode only) to fetch the newest `manifest.json` and `skills/index.json` directly without running `git pull` first.
 - `python3 bootstrap.py install-skills [--skills-target ...] [--skills-dir DIR] [--local-skill NAME=PATH] [--json]` — install/verify skills and sync to coding-agent harnesses.
 - `python3 bootstrap.py doctor [--prefix DIR] [--strict] [--ignore-skills] [--json]` — verify tools, engines, skills, and PDKs (`plain-analog-doctor/1`; marks unselected optional toolboxes, their tool-bound skills, and unselected PDKs as `"skipped"` cleanly even under `--strict`).
 - `python3 bootstrap.py env [--prefix DIR] [--remove] [--shell-profile PATH] [--json]` — apply or cleanly revert PATH / shell profile configuration.
@@ -157,19 +158,28 @@ Default prefix is `~/.plain-analog` (override via `PLAIN_ANALOG_HOME` or `--pref
 
 ## Upgrading In Place
 
-To pick up newer pinned tool, engine, skill, or PDK releases without reinstalling from scratch (or to incrementally add another toolbox such as `viewers` or `open-sim` + `open-pv`), use `bootstrap.py upgrade`:
+Check whether newer pinned tools, engines, skills, or open PDKs are available without modifying disk, then upgrade in place (or incrementally add another toolbox such as `viewers` or `open-sim` + `open-pv`):
 
 ```bash
-# Online rolling upgrade from a cloned tools repo
+# Read-only update check against the latest manifest on plain-analog/tools (use --all to also see uninstalled entries)
+python3 bootstrap.py check-updates
+python3 bootstrap.py check-updates --json
+
+# One-command online rolling upgrade (fetches the latest manifest.json + skills/index.json directly; online mode only)
+python3 bootstrap.py upgrade --latest --json
+
+# Or pull a local tools checkout and upgrade against its local manifest
 git -C /path/to/plain-analog-tools pull --ff-only
 python3 /path/to/plain-analog-tools/bootstrap.py upgrade --json
 
 # Incrementally add desktop viewers to an existing prefix
 python3 /path/to/plain-analog-tools/bootstrap.py upgrade --toolbox viewers --json
 
-# Offline upgrade from a newer Core or Full Offline Bundle archive or extracted folder
+# Offline / air-gapped upgrade: download the latest Core (-core) or Full (-full) Offline Bundle from GitHub Releases
 python3 bootstrap.py upgrade --bundle /path/to/plainanalog-tools-<ver>-<platform>-core.tar.gz --json
 ```
+
+- **Fail-Closed Offline Safety**: `upgrade --latest` is strictly online-only and refuses `--mode offline`, `--bundle`, or implicit execution inside an extracted offline bundle directory. Air-gapped users should continue upgrading from a newer `-core` or `-full` offline bundle archive.
 
 - **SHA-256 Cache Reuse**: Unchanged archives already present in `<prefix>/.cache` are verified by filename + SHA-256 and reused without re-downloading.
 - **Profile, Toolbox & Skill Target Preservation**: Reads `<prefix>/installed.json` to preserve your prior `profile`, `toolboxes`, and `--pdk none` choice (mapping legacy `minimal` seamlessly to `core`), incrementally appends `--toolbox` when passed without `--profile`, and reads `<prefix>/skills/deployed.json` to refresh only previously recorded managed skill target directories (skipping deleted or unmanaged directories without creating new targets).
