@@ -4,7 +4,7 @@
 
 - **Manifest Schema**: `plain-analog-tools/1`
 - **Distribution**: `plain-analog-tools` `0.1.0` (`stable`)
-- **Release Tag**: `v0.1.0-20270102.2`
+- **Release Tag**: `v0.1.0-20270102.3`
 - **Build Date**: `2027-01-02`
 - **Updated**: `2027-01-02`
 - **Default Prefix**: `~/.plain-analog`
@@ -15,8 +15,8 @@
 |---|---|---|---|---|---|---|
 | `toa` | plain-text-core | `0.3.4` | `0.3` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
 | `toa-viewer` | viewer | `0.1.4` | `—` | **available** | `MIT` | [`true-openaccess/toa`](https://github.com/true-openaccess/toa) |
-| `rnl` | plain-text-core | `0.7.1` | `0.4` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
-| `rnl-viewer` | viewer | `0.7.2` | `—` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
+| `rnl` | plain-text-core | `0.7.2` | `0.4` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
+| `rnl-viewer` | viewer | `0.7.3` | `—` | **available** | `MIT` | [`rich-netlist/rnl`](https://github.com/rich-netlist/rnl) |
 | `laylark` | plain-text-core | `0.2.4` | `0.2` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
 | `laylark-viewer` | viewer | `0.2.4` | `—` | **available** | `MIT` | [`layout-lark/laylark`](https://github.com/layout-lark/laylark) |
 | `seancer` | remote-scheduler | `0.4.4` | `—` | **available** | `MIT` | [`many-question/seancer`](https://github.com/many-question/seancer) |

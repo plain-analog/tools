@@ -190,24 +190,24 @@ class CheckUpdatesAndUpgradeLatestTests(unittest.TestCase):
 
         rem_m = copy.deepcopy(self.manifest)
         rem_s = copy.deepcopy(self.skills_idx)
-        rem_m["distribution"]["release_tag"] = "v0.1.0-20270109"
-        rem_m["tools"]["rnl"]["version"] = "0.7.2"
-        rem_m["tools"]["rnl"]["release_tag"] = "core-v0.7.2"
-        rem_m["tools"]["rnl-viewer"]["version"] = "0.7.3"
-        rem_m["tools"]["rnl-viewer"]["release_tag"] = "viewer-v0.7.3"
+        rem_m["distribution"]["release_tag"] = "v0.1.0-20990109"
+        rem_m["tools"]["rnl"]["version"] = "99.7.2"
+        rem_m["tools"]["rnl"]["release_tag"] = "core-v99.7.2"
+        rem_m["tools"]["rnl-viewer"]["version"] = "99.7.3"
+        rem_m["tools"]["rnl-viewer"]["release_tag"] = "viewer-v99.7.3"
         rem_m["tools"]["pa-verify"]["engine_artifacts"]["linux-x86_64"]["filename"] = (
-            "pv-engine-v0.30.14-r3-linux-x86_64.tar.gz"
+            "pv-engine-v0.30.14-r99-linux-x86_64.tar.gz"
         )
         rem_m["tools"]["pa-verify"]["engine_artifacts"]["linux-x86_64"]["sha256"] = "b" * 64
         rem_m["tools"]["ngspice"]["osdi_artifacts"]["linux-x86_64"]["filename"] = (
-            "ngspice-osdi-v0.5.0-linux-x86_64.tar.gz"
+            "ngspice-osdi-v99.5.0-linux-x86_64.tar.gz"
         )
         rem_m["tools"]["ngspice"]["osdi_artifacts"]["linux-x86_64"]["sha256"] = "c" * 64
-        rem_m["pdks"]["mock180"]["version"] = "0.6.1"
-        rem_m["pdks"]["mock180"]["release_tag"] = "v0.6.1"
-        rem_s["skills"]["plain-analog"]["release_tag"] = "v0.1.0-20270109"
-        rem_s["skills"]["rnl"]["tool_version"] = "0.7.2"
-        rem_s["skills"]["rnl"]["release_tag"] = "core-v0.7.2"
+        rem_m["pdks"]["mock180"]["version"] = "99.6.1"
+        rem_m["pdks"]["mock180"]["release_tag"] = "v99.6.1"
+        rem_s["skills"]["plain-analog"]["release_tag"] = "v0.1.0-20990109"
+        rem_s["skills"]["rnl"]["tool_version"] = "99.7.2"
+        rem_s["skills"]["rnl"]["release_tag"] = "core-v99.7.2"
 
         rdir = _make_remote_dir(self.root, rem_m, rem_s)
 
@@ -229,7 +229,7 @@ class CheckUpdatesAndUpgradeLatestTests(unittest.TestCase):
         self.assertTrue(report["installed"])
         self.assertTrue(report["has_updates"])
         self.assertEqual(report["current_release"], self.manifest["distribution"]["release_tag"])
-        self.assertEqual(report["latest_release"], "v0.1.0-20270109")
+        self.assertEqual(report["latest_release"], "v0.1.0-20990109")
 
         upd_keys = {(u["kind"], u["id"]) for u in report["updates"]}
         self.assertIn(("distribution", "plain-analog-tools"), upd_keys)
@@ -407,11 +407,11 @@ class CheckUpdatesAndUpgradeLatestTests(unittest.TestCase):
         _write_json(prefix / "installed.json", legacy_ledger)
         rem_m = copy.deepcopy(self.manifest)
         rem_s = copy.deepcopy(self.skills_idx)
-        rem_m["pdks"]["mock180"]["version"] = "0.6.1"
+        rem_m["pdks"]["mock180"]["version"] = "99.6.1"
         rem_m["tools"]["pa-verify"]["engine_artifacts"]["linux-x86_64"]["filename"] = (
-            "pv-engine-v0.30.14-r9-linux-x86_64.tar.gz"
+            "pv-engine-v0.30.14-r99-linux-x86_64.tar.gz"
         )
-        rem_s["skills"]["rnl"]["tool_version"] = "0.7.2"
+        rem_s["skills"]["rnl"]["tool_version"] = "99.7.2"
         rdir_new = _make_remote_dir(self.root / "newer", rem_m, rem_s)
         m_new, s_new, src_new = bootstrap.load_remote_manifest_and_skills(
             remote_manifest=str(rdir_new),
@@ -531,18 +531,18 @@ class CheckUpdatesAndUpgradeLatestTests(unittest.TestCase):
 
         rem_m = copy.deepcopy(self.manifest)
         rem_s = copy.deepcopy(self.skills_idx)
-        rem_m["distribution"]["release_tag"] = "v0.1.0-20270109"
-        rem_m["tools"]["rnl"]["version"] = "0.7.2"
-        rem_m["tools"]["rnl"]["release_tag"] = "core-v0.7.2"
-        rem_m["pdks"]["mock180"]["version"] = "0.6.1"
-        rem_m["pdks"]["mock180"]["release_tag"] = "v0.6.1"
-        rem_s["skills"]["plain-analog"]["release_tag"] = "v0.1.0-20270109"
-        rem_s["skills"]["rnl"]["tool_version"] = "0.7.2"
-        rem_s["skills"]["rnl"]["release_tag"] = "core-v0.7.2"
-        rem_s["skills"]["rnl"]["source_archive"]["url"] = "https://example.invalid/rnl-core-v0.7.2.tar.gz"
+        rem_m["distribution"]["release_tag"] = "v0.1.0-20990109"
+        rem_m["tools"]["rnl"]["version"] = "99.7.2"
+        rem_m["tools"]["rnl"]["release_tag"] = "core-v99.7.2"
+        rem_m["pdks"]["mock180"]["version"] = "99.6.1"
+        rem_m["pdks"]["mock180"]["release_tag"] = "v99.6.1"
+        rem_s["skills"]["plain-analog"]["release_tag"] = "v0.1.0-20990109"
+        rem_s["skills"]["rnl"]["tool_version"] = "99.7.2"
+        rem_s["skills"]["rnl"]["release_tag"] = "core-v99.7.2"
+        rem_s["skills"]["rnl"]["source_archive"]["url"] = "https://example.invalid/rnl-core-v99.7.2.tar.gz"
         rem_s["skills"]["rnl"]["source_archive"]["sha256"] = "d" * 64
 
-        remote_skill_body = "---\nname: plain-analog\n---\n# Remote Updated Master Skill v0.1.0-20270109\n"
+        remote_skill_body = "---\nname: plain-analog\n---\n# Remote Updated Master Skill v0.1.0-20990109\n"
         rdir = _make_remote_dir(self.root, rem_m, rem_s, plain_analog_skill_md=remote_skill_body)
 
         before_ledger = (prefix / "installed.json").read_text(encoding="utf-8")
@@ -563,12 +563,12 @@ class CheckUpdatesAndUpgradeLatestTests(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertTrue(res["dry_run"])
         self.assertEqual(res["mode"], "online")
-        self.assertEqual(res["distribution_release_tag"], "v0.1.0-20270109")
+        self.assertEqual(res["distribution_release_tag"], "v0.1.0-20990109")
         self.assertEqual(res["profile"], "core")
         self.assertEqual(res["pdks_selected"], ["mock180"])
         self.assertTrue(res["upgrade"]["preserved_from_ledger"])
         self.assertTrue(res["upgrade"]["latest"]["enabled"])
-        self.assertEqual(res["upgrade"]["latest"]["release_tag"], "v0.1.0-20270109")
+        self.assertEqual(res["upgrade"]["latest"]["release_tag"], "v0.1.0-20990109")
         self.assertIn(str(managed_dir), res["upgrade"]["refreshed_skill_dirs"])
 
         # Dry-run must NOT mutate installed.json
@@ -600,7 +600,7 @@ class CheckUpdatesAndUpgradeLatestTests(unittest.TestCase):
         self.assertEqual(pa_actions[0]["action"], "download_remote_bundled_skill")
         rnl_actions = [a for a in url_dry["actions"] if a.get("skill") == "rnl"]
         self.assertEqual(len(rnl_actions), 1)
-        self.assertEqual(rnl_actions[0]["url"], "https://example.invalid/rnl-core-v0.7.2.tar.gz")
+        self.assertEqual(rnl_actions[0]["url"], "https://example.invalid/rnl-core-v99.7.2.tar.gz")
         self.assertEqual(rnl_actions[0]["sha256"], "d" * 64)
 
         # 2) Non-dry-run with local remote_bundled_skills writes updated skills/index.json and remote SKILL.md
@@ -621,10 +621,10 @@ class CheckUpdatesAndUpgradeLatestTests(unittest.TestCase):
             write_skills_index_payload=True,
         )
         self.assertTrue(sk_live["ok"])
-        self.assertEqual(sk_live["installed_skills"]["plain-analog"]["release_tag"], "v0.1.0-20270109")
-        self.assertIn("Remote Updated Master Skill v0.1.0-20270109", (prefix / "skills" / "plain-analog" / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertEqual(sk_live["installed_skills"]["plain-analog"]["release_tag"], "v0.1.0-20990109")
+        self.assertIn("Remote Updated Master Skill v0.1.0-20990109", (prefix / "skills" / "plain-analog" / "SKILL.md").read_text(encoding="utf-8"))
         saved_idx = json.loads((prefix / "skills" / "index.json").read_text(encoding="utf-8"))
-        self.assertEqual(saved_idx["skills"]["plain-analog"]["release_tag"], "v0.1.0-20270109")
+        self.assertEqual(saved_idx["skills"]["plain-analog"]["release_tag"], "v0.1.0-20990109")
 
     def test_upgrade_latest_fail_closed_offline_safety_guards(self) -> None:
         prefix = self.root / "prefix-guard"

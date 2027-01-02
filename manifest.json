@@ -9,7 +9,7 @@
     "repository": "https://github.com/plain-analog/tools",
     "license": "MIT",
     "build_date": "2027-01-02",
-    "release_tag": "v0.1.0-20270102.2"
+    "release_tag": "v0.1.0-20270102.3"
   },
   "platforms": [
     "windows-x86_64",
@@ -310,10 +310,10 @@
       "license": "MIT",
       "upstream_repo": "rich-netlist/rnl",
       "homepage": "https://github.com/rich-netlist/rnl",
-      "version": "0.7.1",
-      "release_tag": "core-v0.7.1",
+      "version": "0.7.2",
+      "release_tag": "core-v0.7.2",
       "format_version": "0.4",
-      "checksums_url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/SHA256SUMS.txt",
+      "checksums_url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.2/SHA256SUMS.txt",
       "binaries": [
         "rnl"
       ],
@@ -325,35 +325,35 @@
         "parse": "regex",
         "pattern": "rnl\\s+([0-9]+\\.[0-9]+\\.[0-9]+)"
       },
-      "notes": "Upstream core-v0.7.1 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin rnl=/path/to/rnl.",
+      "notes": "Upstream core-v0.7.2 publishes prebuilt binaries for windows-x86_64, linux-x86_64, macos-arm64, and macos-x86_64. On linux-aarch64, supply a locally built binary via --local-bin rnl=/path/to/rnl.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-x86_64-pc-windows-msvc.zip",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.2/rnl-x86_64-pc-windows-msvc.zip",
           "filename": "rnl-x86_64-pc-windows-msvc.zip",
           "archive_type": "zip",
-          "size": 11805546,
-          "sha256": "bb01b8e7e2d2ea3fb1f93cb8be000b073d4a9bac347e227f0489d99f7c7d8a61"
+          "size": 11808856,
+          "sha256": "7b9caf775315af59bfb32bd6c1d7326ceed75e2951996d8961b312365959248d"
         },
         "linux-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-x86_64-unknown-linux-musl.tar.gz",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.2/rnl-x86_64-unknown-linux-musl.tar.gz",
           "filename": "rnl-x86_64-unknown-linux-musl.tar.gz",
           "archive_type": "tar.gz",
-          "size": 12962075,
-          "sha256": "1df352c1d59064dacc0c962c1f836c00cddeed34735986e9f5bb6b5c68fda861"
+          "size": 12963165,
+          "sha256": "1a16c59f116b72bb94af8030476bd7cadfa9d51c1fb42c50df299123c9a90a6e"
         },
         "macos-arm64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-aarch64-apple-darwin.tar.gz",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.2/rnl-aarch64-apple-darwin.tar.gz",
           "filename": "rnl-aarch64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 11613355,
-          "sha256": "73d80f7592c962d1da973af96447597ba7df0fe833274d56a159a84bb6f34858"
+          "size": 11615066,
+          "sha256": "48030bff2d0638922979f7a5a3d9c81d1c6ae0e216976541eecf45c0c870e299"
         },
         "macos-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.1/rnl-x86_64-apple-darwin.tar.gz",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/core-v0.7.2/rnl-x86_64-apple-darwin.tar.gz",
           "filename": "rnl-x86_64-apple-darwin.tar.gz",
           "archive_type": "tar.gz",
-          "size": 12312719,
-          "sha256": "d7937934f746d10a6d1e43f0e712dc5416efb836db112aa941dd729e4d68b71d"
+          "size": 12313416,
+          "sha256": "cda48a5f6f6dd4dc5457d37f402a175013dd95b0efd774852b6d53113822533f"
         }
       }
     },
@@ -367,39 +367,39 @@
       "license": "MIT",
       "upstream_repo": "rich-netlist/rnl",
       "homepage": "https://github.com/rich-netlist/rnl",
-      "version": "0.7.2",
-      "release_tag": "viewer-v0.7.2",
-      "checksums_url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.2/SHA256SUMS.txt",
+      "version": "0.7.3",
+      "release_tag": "viewer-v0.7.3",
+      "checksums_url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.3/SHA256SUMS.txt",
       "binaries": [],
       "notes": "Optional desktop GUI artifact included only in the 'full' profile; headless flows do not require it.",
       "artifacts": {
         "windows-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.2/RNL-Viewer-0.7.2-with-packages-windows-x64.zip",
-          "filename": "RNL-Viewer-0.7.2-with-packages-windows-x64.zip",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.3/RNL-Viewer-0.7.3-with-packages-windows-x64.zip",
+          "filename": "RNL-Viewer-0.7.3-with-packages-windows-x64.zip",
           "archive_type": "zip",
-          "size": 32905767,
-          "sha256": "8d52dfc90d0f971a8f3a586ed967555648f5adec6b8293b69bec88e1f4695240"
+          "size": 32915685,
+          "sha256": "60d146f9dc622b3e30bea6330b38be4144cf78a7b36bdd9e3d2be7e8288e450d"
         },
         "linux-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.2/RNL-Viewer-0.7.2-with-packages-linux-x86_64.AppImage",
-          "filename": "RNL-Viewer-0.7.2-with-packages-linux-x86_64.AppImage",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.3/RNL-Viewer-0.7.3-with-packages-linux-x86_64.AppImage",
+          "filename": "RNL-Viewer-0.7.3-with-packages-linux-x86_64.AppImage",
           "archive_type": "raw",
-          "size": 112163320,
-          "sha256": "8271ed6cd6da63b648831db8a168ae7accbe4e69503a691ef0e3b3bb2eb5bafc"
+          "size": 112175608,
+          "sha256": "0cf63da8573b65068320b97abef382097021804903b4ebf44bc573e9cd773730"
         },
         "macos-arm64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.2/RNL-Viewer-0.7.2-with-packages-macos-arm64.dmg",
-          "filename": "RNL-Viewer-0.7.2-with-packages-macos-arm64.dmg",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.3/RNL-Viewer-0.7.3-with-packages-macos-arm64.dmg",
+          "filename": "RNL-Viewer-0.7.3-with-packages-macos-arm64.dmg",
           "archive_type": "raw",
-          "size": 33227674,
-          "sha256": "6986164ee7cda1f14fdb5ce683001ed7ce8131fda3582c148db2810f65e6edb1"
+          "size": 33242306,
+          "sha256": "4732569ead11f0ed91c768b7efa40cad254eb5fcdca2514adc348b57fe80d1d8"
         },
         "macos-x86_64": {
-          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.2/RNL-Viewer-0.7.2-with-packages-macos-x86_64.dmg",
-          "filename": "RNL-Viewer-0.7.2-with-packages-macos-x86_64.dmg",
+          "url": "https://github.com/rich-netlist/rnl/releases/download/viewer-v0.7.3/RNL-Viewer-0.7.3-with-packages-macos-x86_64.dmg",
+          "filename": "RNL-Viewer-0.7.3-with-packages-macos-x86_64.dmg",
           "archive_type": "raw",
-          "size": 34242114,
-          "sha256": "57a10ee12a931086dc6d4b289fc2d82d27abb6354c92e47a70e6ce850bce09e8"
+          "size": 34228160,
+          "sha256": "f1f2658aff76c3bcd75e557b0ec5165337ac474df82d7809ed56e34fb1141f88"
         }
       }
     },

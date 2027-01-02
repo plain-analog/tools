@@ -9,11 +9,11 @@ PlainAnalog provides a deterministic, SHA-256-verified skill suite aligned to th
 
 | Skill Key | Installed Dir (`SKILL.md` `name`) | Pinned Version | Status | Source |
 |---|---|---|---|---|
-| `plain-analog` | `plain-analog` | `0.1.0` (`v0.1.0-20270101.2`) | **available** | Bundled locally (`skills/plain-analog/SKILL.md`) |
+| `plain-analog` | `plain-analog` | `0.1.0` (`v0.1.0-20270102.3`) | **available** | Bundled locally (`skills/plain-analog/SKILL.md`) |
 | `toa` | `toa` | `0.3.4` (`v0.3.4`) | **available** | Verified upstream archive (`true-openaccess/toa` `v0.3.4`, `skills/toa/`) |
-| `rnl` | `rnl` | `0.7.1` (`core-v0.7.1`) | **available** | Verified upstream archive (`rich-netlist/rnl` `core-v0.7.1`, `skills/rnl/`) |
+| `rnl` | `rnl` | `0.7.2` (`core-v0.7.2`) | **available** | Verified upstream archive (`rich-netlist/rnl` `core-v0.7.2`, `skills/rnl/`) |
 | `laylark` | `laylark` | `0.2.4` (`core-v0.2.4`) | **available** | Verified upstream archive (`layout-lark/laylark` `core-v0.2.4`, `skills/laylark/`) |
-| `seancer` | `seancer-client` | `0.4.2` (`client/v0.4.2`) | **available** | Official release asset (`seancer-client-skill-v0.4.2.tar.gz`) |
+| `seancer` | `seancer-client` | `0.4.4` (`client/v0.4.4`) | **available** | Official release asset (`seancer-client-skill-v0.4.4.tar.gz`) |
 
 ## Installing & Syncing Skills to Coding Agents
 

@@ -13,7 +13,7 @@
       "source_type": "bundled_local",
       "local_path": "skills/plain-analog",
       "upstream_repo": "plain-analog/tools",
-      "release_tag": "v0.1.0-20270102.2",
+      "release_tag": "v0.1.0-20270102.3",
       "repo_skill_path": "skills/plain-analog/SKILL.md",
       "description": "Master PlainAnalog workflow skill covering environment checks, sub-skill routing, ngspice simulation, pa-verify DRC/LVS execution, and PDK mounting.",
       "source_archive": null,
@@ -68,22 +68,22 @@
     },
     "rnl": {
       "tool": "rnl",
-      "tool_version": "0.7.1",
+      "tool_version": "0.7.2",
       "format_version": "0.4",
       "status": "available",
       "required": true,
       "source_type": "upstream_archive",
       "upstream_repo": "rich-netlist/rnl",
-      "release_tag": "core-v0.7.1",
+      "release_tag": "core-v0.7.2",
       "repo_skill_path": "skills/rnl/SKILL.md",
       "description": "RNL (Rich Netlist) 0.4 schematic comment language, symbols, structures, and checking skill.",
       "source_archive": {
-        "url": "https://github.com/rich-netlist/rnl/archive/refs/tags/core-v0.7.1.tar.gz",
-        "filename": "rnl-core-v0.7.1-src.tar.gz",
+        "url": "https://github.com/rich-netlist/rnl/archive/refs/tags/core-v0.7.2.tar.gz",
+        "filename": "rnl-core-v0.7.2-src.tar.gz",
         "archive_type": "tar.gz",
-        "size": 13394166,
-        "sha256": "f9aaa8bc2d268a9232cbbb01104fa62ef45732f8704cf90b961df90784d4bacd",
-        "extract_subdir": "rnl-core-v0.7.1/skills/rnl"
+        "size": 13416994,
+        "sha256": "4527466281aaeac3045c57633052d933386448696629b02008d593f83c40b065",
+        "extract_subdir": "rnl-core-v0.7.2/skills/rnl"
       },
       "release_archives": {}
     },
